@@ -12,5 +12,5 @@ add_library(autoplay MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/autoplay.def)
 
 set_module_type(autoplay win32dll UNICODE)
-add_importlibs(autoplay shell32 advapi32 user32 msvcrt kernel32)
+add_importlibs(autoplay shell32 shlwapi advapi32 user32 msvcrt kernel32)
 add_cd_file(TARGET autoplay DESTINATION reactos/system32 FOR all)

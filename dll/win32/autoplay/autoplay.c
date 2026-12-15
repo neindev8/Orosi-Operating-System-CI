@@ -7,6 +7,7 @@
 
 #include <stdarg.h>
 #include <stdlib.h>
+#include <wchar.h>
 #include <windef.h>
 #include <winbase.h>
 #include <wingdi.h>
@@ -14,6 +15,7 @@
 #include <winreg.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shlwapi.h>
 #include <strsafe.h>
 
 #include "resource.h"
@@ -21,10 +23,19 @@
 /* The values the AutoPlay Control Panel item writes, with the Windows names */
 #define AUTOPLAY_KEY        L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\AutoplayHandlers"
 #define CHOSEN_KEY          AUTOPLAY_KEY L"\\UserChosenExecuteHandlers"
+#define HANDLERS_KEY        AUTOPLAY_KEY L"\\Handlers"
 #define EVENT_STORAGE       L"StorageOnArrival"
 #define HANDLER_PROMPT      L"MSPromptEachTime"
 #define HANDLER_OPENFOLDER  L"MSOpenFolder"
 #define HANDLER_NOACTION    L"MSTakeNoAction"
+
+/* What a drive holds decides which of the user's choices applies, most specific first */
+#define MAX_EVENTS          3
+#define MEDIA_PICTURES      0x1
+#define MEDIA_VIDEOS        0x2
+#define MEDIA_MUSIC         0x4
+#define SCAN_DEPTH          4
+#define SCAN_BUDGET         2000
 
 static HINSTANCE g_hInstance;
 
@@ -33,6 +44,12 @@ typedef struct _ARRIVAL
     WCHAR szRoot[4];        /* "X:\" */
     PCWSTR pszChoice;       /* what the user picked in the dialog */
 } ARRIVAL;
+
+typedef struct _SCAN
+{
+    DWORD dwMedia;          /* MEDIA_* kinds found so far */
+    UINT cBudget;           /* entries still allowed, so a big drive never holds AutoPlay up */
+} SCAN;
 
 static BOOL
 AutoPlayDisabled(PCWSTR pszRoot)
@@ -56,8 +73,219 @@ AutoPlayDisabled(PCWSTR pszRoot)
     return uType < 32 && (SHRestricted(REST_NODRIVETYPEAUTORUN) & (1u << uType)) != 0;
 }
 
+/* ---- What is on the drive ---------------------------------------------- */
+
+static BOOL
+HasFolder(PCWSTR pszRoot, PCWSTR pszName)
+{
+    WCHAR szPath[MAX_PATH];
+    DWORD dwAttr;
+
+    if (FAILED(StringCchPrintfW(szPath, _countof(szPath), L"%s%s", pszRoot, pszName)))
+        return FALSE;
+    dwAttr = GetFileAttributesW(szPath);
+    return dwAttr != INVALID_FILE_ATTRIBUTES && (dwAttr & FILE_ATTRIBUTE_DIRECTORY);
+}
+
 static VOID
-ReadChoice(PWSTR pszChoice, DWORD cchChoice)
+ScanFolder(PCWSTR pszFolder, UINT uDepth, SCAN *pScan)
+{
+    WCHAR szPattern[MAX_PATH];
+    WIN32_FIND_DATAW fd;
+    HANDLE hFind;
+
+    if (FAILED(StringCchPrintfW(szPattern, _countof(szPattern), L"%s*", pszFolder)))
+        return;
+    hFind = FindFirstFileExW(szPattern, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL, 0);
+    if (hFind == INVALID_HANDLE_VALUE)
+        return;
+
+    do
+    {
+        /* Two kinds already make it mixed content: nothing more to learn */
+        if (pScan->cBudget == 0 || (pScan->dwMedia & (pScan->dwMedia - 1)))
+            break;
+        pScan->cBudget--;
+
+        if (fd.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_REPARSE_POINT))
+            continue;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+        {
+            WCHAR szSub[MAX_PATH];
+
+            if (uDepth == 0 || !wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L".."))
+                continue;
+            if (SUCCEEDED(StringCchPrintfW(szSub, _countof(szSub), L"%s%s\\", pszFolder, fd.cFileName)))
+                ScanFolder(szSub, uDepth - 1, pScan);
+        }
+        else
+        {
+            PCWSTR pszExt = PathFindExtensionW(fd.cFileName);
+            PERCEIVED Perceived = PERCEIVED_TYPE_UNSPECIFIED;
+            INT iFlag = 0;
+
+            if (!pszExt[0])
+                continue;
+            /* The perceived type comes from the file type registry, as in Explorer */
+            AssocGetPerceivedType(pszExt, &Perceived, &iFlag, NULL);
+            if (Perceived == PERCEIVED_TYPE_IMAGE)
+                pScan->dwMedia |= MEDIA_PICTURES;
+            else if (Perceived == PERCEIVED_TYPE_VIDEO)
+                pScan->dwMedia |= MEDIA_VIDEOS;
+            else if (Perceived == PERCEIVED_TYPE_AUDIO)
+                pScan->dwMedia |= MEDIA_MUSIC;
+        }
+    } while (FindNextFileW(hFind, &fd));
+    FindClose(hFind);
+}
+
+/* Pictures, videos or music alone have their own choice; more than one kind is mixed */
+static PCWSTR
+ContentEvent(PCWSTR pszRoot)
+{
+    SCAN Scan = { 0, SCAN_BUDGET };
+
+    ScanFolder(pszRoot, SCAN_DEPTH, &Scan);
+    switch (Scan.dwMedia)
+    {
+        case 0:
+            return NULL;
+        case MEDIA_PICTURES:
+            return L"ShowPicturesOnArrival";
+        case MEDIA_VIDEOS:
+            return L"PlayVideoFilesOnArrival";
+        case MEDIA_MUSIC:
+            return L"PlayMusicFilesOnArrival";
+        default:
+            return L"MixedContentOnArrival";
+    }
+}
+
+/* An audio CD shows its tracks as .cda files; with data next to them it is an enhanced CD */
+static PCWSTR
+AudioCdEvent(PCWSTR pszRoot)
+{
+    WCHAR szPattern[MAX_PATH];
+    WIN32_FIND_DATAW fd;
+    BOOL bTracks = FALSE, bData = FALSE;
+    HANDLE hFind;
+
+    if (FAILED(StringCchPrintfW(szPattern, _countof(szPattern), L"%s*", pszRoot)))
+        return NULL;
+    hFind = FindFirstFileExW(szPattern, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL, 0);
+    if (hFind == INVALID_HANDLE_VALUE)
+        return NULL;
+    do
+    {
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L".."))
+            continue;
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !_wcsicmp(PathFindExtensionW(fd.cFileName), L".cda"))
+            bTracks = TRUE;
+        else
+            bData = TRUE;
+    } while (FindNextFileW(hFind, &fd));
+    FindClose(hFind);
+
+    if (!bTracks)
+        return NULL;
+    return bData ? L"PlayEnhancedCDOnArrival" : L"PlayCDAudioOnArrival";
+}
+
+/* The events whose choice applies to this drive, most specific first; returns how many */
+static UINT
+GetEvents(PCWSTR pszRoot, UINT uType, PCWSTR apszEvents[MAX_EVENTS])
+{
+    PCWSTR pszEvent = NULL;
+    UINT cEvents = 0;
+
+    if (uType == DRIVE_CDROM)
+    {
+        /* A movie or audio disc has its own choice and never falls back to the drive one */
+        if (HasFolder(pszRoot, L"VIDEO_TS"))
+            pszEvent = L"PlayDVDMovieOnArrival";
+        else if (HasFolder(pszRoot, L"BDMV"))
+            pszEvent = L"PlayBluRayOnArrival";
+        else if (HasFolder(pszRoot, L"AUDIO_TS"))
+            pszEvent = L"PlayDVDAudioOnArrival";
+        else if (HasFolder(pszRoot, L"MPEGAV"))
+            pszEvent = L"PlayVideoCDMovieOnArrival";
+        else if (HasFolder(pszRoot, L"MPEG2"))
+            pszEvent = L"PlaySuperVideoCDMovieOnArrival";
+        else
+            pszEvent = AudioCdEvent(pszRoot);
+        if (pszEvent)
+        {
+            apszEvents[cEvents++] = pszEvent;
+            return cEvents;
+        }
+    }
+    else if (HasFolder(pszRoot, L"DCIM"))
+    {
+        /* A camera card: the memory card choice */
+        apszEvents[cEvents++] = L"CameraAlternate\\ShowPicturesOnArrival";
+    }
+
+    pszEvent = ContentEvent(pszRoot);
+    if (pszEvent)
+        apszEvents[cEvents++] = pszEvent;
+    apszEvents[cEvents++] = EVENT_STORAGE;
+    return cEvents;
+}
+
+/* ---- The user's choices ------------------------------------------------ */
+
+static BOOL
+ReadHandlerValue(PCWSTR pszHandler, PCWSTR pszValue, PWSTR pszText, DWORD cchText)
+{
+    WCHAR szKey[256];
+    DWORD cb = (cchText - 1) * sizeof(WCHAR), dwType = 0;
+    BOOL bOk = FALSE;
+    HKEY hKey;
+
+    if (FAILED(StringCchPrintfW(szKey, _countof(szKey), L"%s\\%s", HANDLERS_KEY, pszHandler)))
+        return FALSE;
+    /* Only handlers an administrator registered run; nothing the user or the medium wrote */
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, szKey, 0, KEY_QUERY_VALUE, &hKey) != ERROR_SUCCESS)
+        return FALSE;
+    ZeroMemory(pszText, cchText * sizeof(WCHAR));
+    if (RegQueryValueExW(hKey, pszValue, NULL, &dwType, (LPBYTE)pszText, &cb) == ERROR_SUCCESS &&
+        dwType == REG_SZ)
+    {
+        pszText[cb / sizeof(WCHAR)] = UNICODE_NULL;
+        bOk = pszText[0] != UNICODE_NULL;
+    }
+    RegCloseKey(hKey);
+    return bOk;
+}
+
+/* A registered handler that opens the drive through a program's verb */
+static BOOL
+RunHandler(PCWSTR pszHandler, PCWSTR pszRoot, BOOL bTestOnly)
+{
+    WCHAR szProgID[128], szVerb[64];
+    SHELLEXECUTEINFOW sei;
+
+    if (!ReadHandlerValue(pszHandler, L"InvokeProgID", szProgID, _countof(szProgID)) ||
+        !ReadHandlerValue(pszHandler, L"InvokeVerb", szVerb, _countof(szVerb)))
+    {
+        return FALSE;
+    }
+    if (bTestOnly)
+        return TRUE;
+
+    ZeroMemory(&sei, sizeof(sei));
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_CLASSNAME | SEE_MASK_FLAG_NO_UI;
+    sei.lpClass = szProgID;
+    sei.lpVerb = szVerb;
+    sei.lpFile = pszRoot;
+    sei.nShow = SW_SHOWNORMAL;
+    return ShellExecuteExW(&sei);
+}
+
+/* The saved choice for one event; FALSE when the user never chose */
+static BOOL
+ReadChoice(PCWSTR pszEvent, PWSTR pszChoice, DWORD cchChoice)
 {
     DWORD cb = (cchChoice - 1) * sizeof(WCHAR), dwType = 0;
     LONG lResult = ERROR_FILE_NOT_FOUND;
@@ -66,36 +294,43 @@ ReadChoice(PWSTR pszChoice, DWORD cchChoice)
     ZeroMemory(pszChoice, cchChoice * sizeof(WCHAR));
     if (RegOpenKeyExW(HKEY_CURRENT_USER, CHOSEN_KEY, 0, KEY_QUERY_VALUE, &hKey) == ERROR_SUCCESS)
     {
-        lResult = RegQueryValueExW(hKey, EVENT_STORAGE, NULL, &dwType, (LPBYTE)pszChoice, &cb);
+        lResult = RegQueryValueExW(hKey, pszEvent, NULL, &dwType, (LPBYTE)pszChoice, &cb);
         RegCloseKey(hKey);
     }
-    if (lResult != ERROR_SUCCESS || dwType != REG_SZ ||
-        (wcscmp(pszChoice, HANDLER_OPENFOLDER) != 0 && wcscmp(pszChoice, HANDLER_NOACTION) != 0))
+    if (lResult != ERROR_SUCCESS || dwType != REG_SZ || !pszChoice[0])
+        return FALSE;
+
+    pszChoice[cb / sizeof(WCHAR)] = UNICODE_NULL;
+    if (wcscmp(pszChoice, HANDLER_OPENFOLDER) != 0 && wcscmp(pszChoice, HANDLER_NOACTION) != 0 &&
+        !RunHandler(pszChoice, NULL, TRUE))
     {
-        /* Ask every time unless the user chose otherwise; a handler we do not know is asked about */
+        /* A handler we do not know (or no longer registered) is asked about */
         StringCchCopyW(pszChoice, cchChoice, HANDLER_PROMPT);
     }
+    return TRUE;
 }
 
 static VOID
-SaveChoice(PCWSTR pszChoice)
+SaveChoice(PCWSTR pszEvent, PCWSTR pszChoice)
 {
     HKEY hKey;
 
     if (RegCreateKeyExW(HKEY_CURRENT_USER, CHOSEN_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &hKey, NULL) == ERROR_SUCCESS)
     {
-        RegSetValueExW(hKey, EVENT_STORAGE, 0, REG_SZ, (const BYTE *)pszChoice,
+        RegSetValueExW(hKey, pszEvent, 0, REG_SZ, (const BYTE *)pszChoice,
                        (DWORD)(wcslen(pszChoice) + 1) * sizeof(WCHAR));
         RegCloseKey(hKey);
     }
 }
 
-/* Only the built-in actions run: nothing from the medium itself (autorun.inf) ever does */
+/* Only the built-in actions and registered handlers run: nothing from the medium itself (autorun.inf) ever does */
 static VOID
 RunChoice(PCWSTR pszChoice, PCWSTR pszRoot)
 {
     if (!wcscmp(pszChoice, HANDLER_OPENFOLDER))
         ShellExecuteW(NULL, L"open", pszRoot, NULL, NULL, SW_SHOWNORMAL);
+    else if (wcscmp(pszChoice, HANDLER_NOACTION) != 0 && wcscmp(pszChoice, HANDLER_PROMPT) != 0)
+        RunHandler(pszChoice, pszRoot, FALSE);
 }
 
 static INT_PTR CALLBACK
@@ -139,9 +374,7 @@ AutoPlayDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
                 case IDC_OPENFOLDER:
                 case IDC_NOACTION:
                     pArrival->pszChoice = LOWORD(wParam) == IDC_OPENFOLDER ? HANDLER_OPENFOLDER : HANDLER_NOACTION;
-                    if (IsDlgButtonChecked(hDlg, IDC_ALWAYS) == BST_CHECKED)
-                        SaveChoice(pArrival->pszChoice);
-                    EndDialog(hDlg, IDOK);
+                    EndDialog(hDlg, IsDlgButtonChecked(hDlg, IDC_ALWAYS) == BST_CHECKED ? IDYES : IDOK);
                     return TRUE;
 
                 case IDCANCEL:
@@ -158,8 +391,10 @@ VOID WINAPI
 AutoPlayW([[maybe_unused]] HWND hwnd, [[maybe_unused]] HINSTANCE hinst, LPWSTR pszCmdLine, [[maybe_unused]] int nCmdShow)
 {
     ARRIVAL Arrival = { 0 };
-    WCHAR szChoice[64];
-    UINT uType;
+    PCWSTR apszEvents[MAX_EVENTS], pszEvent;
+    WCHAR szChoice[128];
+    UINT uType, cEvents, i;
+    INT_PTR iResult;
 
     if (!pszCmdLine)
         return;
@@ -185,16 +420,30 @@ AutoPlayW([[maybe_unused]] HWND hwnd, [[maybe_unused]] HINSTANCE hinst, LPWSTR p
     if (AutoPlayDisabled(Arrival.szRoot))
         return;
 
-    ReadChoice(szChoice, _countof(szChoice));
+    /* The first event the user chose for wins; with none, ask, and remember for the broadest one */
+    cEvents = GetEvents(Arrival.szRoot, uType, apszEvents);
+    pszEvent = apszEvents[cEvents - 1];
+    StringCchCopyW(szChoice, _countof(szChoice), HANDLER_PROMPT);
+    for (i = 0; i < cEvents; i++)
+    {
+        if (ReadChoice(apszEvents[i], szChoice, _countof(szChoice)))
+        {
+            pszEvent = apszEvents[i];
+            break;
+        }
+    }
+
     if (wcscmp(szChoice, HANDLER_PROMPT) != 0)
     {
         RunChoice(szChoice, Arrival.szRoot);
         return;
     }
 
-    if (DialogBoxParamW(g_hInstance, MAKEINTRESOURCEW(IDD_AUTOPLAY), NULL, AutoPlayDlgProc, (LPARAM)&Arrival) == IDOK &&
-        Arrival.pszChoice)
+    iResult = DialogBoxParamW(g_hInstance, MAKEINTRESOURCEW(IDD_AUTOPLAY), NULL, AutoPlayDlgProc, (LPARAM)&Arrival);
+    if ((iResult == IDOK || iResult == IDYES) && Arrival.pszChoice)
     {
+        if (iResult == IDYES)
+            SaveChoice(pszEvent, Arrival.pszChoice);
         RunChoice(Arrival.pszChoice, Arrival.szRoot);
     }
 }
