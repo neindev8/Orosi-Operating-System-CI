@@ -3970,10 +3970,44 @@ DwmBlitWindowAnimated(ULONG *comp, LONG scrW,
             return;
     }
 
-    DwmBlitScaled(comp, scrW, clipL, clipT, clipR, clipB,
-                  pix, w->cx, w->cy, w->Stride,
-                  dstX, dstY, drawCx, drawCy, alpha, w,
-                  backdropBase, w->CornerRadius);
+    if (w->RegionRectCount == 0)
+    {
+        DwmBlitScaled(comp, scrW, clipL, clipT, clipR, clipB,
+                      pix, w->cx, w->cy, w->Stride,
+                      dstX, dstY, drawCx, drawCy, alpha, w,
+                      backdropBase, w->CornerRadius);
+    }
+    else if (g_regionRects != NULL && w->RegionRectBase <= g_regionRectTotal &&
+             w->RegionRectCount <= g_regionRectTotal - w->RegionRectBase)
+    {
+        /* A regioned window keeps its shape while it animates: the region
+         * rectangles scale with the window, one blit per rectangle.  Shared
+         * edges scale identically, so neighbouring rectangles leave no gap. */
+        ULONG Index;
+
+        for (Index = 0; Index < w->RegionRectCount; ++Index)
+        {
+            const RECTL *R = &g_regionRects[w->RegionRectBase + Index];
+            LONGLONG L, T, Rr, B;
+
+            if (R->right <= R->left || R->bottom <= R->top)
+                continue;
+            L = dstX + (LONGLONG)R->left * drawCx / w->cx;
+            T = dstY + (LONGLONG)R->top * drawCy / w->cy;
+            Rr = dstX + (LONGLONG)R->right * drawCx / w->cx;
+            B = dstY + (LONGLONG)R->bottom * drawCy / w->cy;
+            if (L < clipL) L = clipL;
+            if (T < clipT) T = clipT;
+            if (Rr > clipR) Rr = clipR;
+            if (B > clipB) B = clipB;
+            if (Rr <= L || B <= T)
+                continue;
+            DwmBlitScaled(comp, scrW, (LONG)L, (LONG)T, (LONG)Rr, (LONG)B,
+                          pix, w->cx, w->cy, w->Stride,
+                          dstX, dstY, drawCx, drawCy, alpha, w,
+                          backdropBase, w->CornerRadius);
+        }
+    }
 
     if (dxpix != NULL && w->DxWidth != 0 && w->DxHeight != 0)
     {
