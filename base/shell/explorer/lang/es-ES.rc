@@ -259,4 +259,9 @@ BEGIN
     IDS_SM2_RENAME_FAILED "No se pudo cambiar el nombre del elemento."
     IDS_SM2_REMOVE "Quitar de esta lista"
     IDS_SM2_SEARCH "Buscar programas y archivos"
+    IDS_SM3_SEARCH "Buscar aplicaciones, configuración y documentos"
+    IDS_SM3_PINNED "Anclado"
+    IDS_SM3_ALLAPPS "Todas las aplicaciones"
+    IDS_SM3_RECOMMENDED "Recomendado"
+    IDS_SM3_MORE "Más"
 END

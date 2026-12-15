@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT shell32
  * LICENSE:     GPL-3.0-or-later
- * PURPOSE:     Start-menu pin compatibility and taskbar pin context handler
+ * PURPOSE:     Start menu and taskbar pin context handler
  * COPYRIGHT:   Copyright 2026 Ahmed Arif
  */
 
@@ -18,11 +18,15 @@ class CStartMenuPin :
 private:
     CStringW m_Path;
     CComPtr<IUnknown> m_Site;
-    BOOL m_HasCommand;
-    BOOL m_Unpin;
+    BOOL m_HasCommand[2];   /* per pinned list: taskbar, Start */
+    BOOL m_Unpin[2];
 
 public:
-    CStartMenuPin() : m_HasCommand(FALSE), m_Unpin(FALSE) {}
+    CStartMenuPin()
+    {
+        m_HasCommand[0] = m_HasCommand[1] = FALSE;
+        m_Unpin[0] = m_Unpin[1] = FALSE;
+    }
 
     // IStartMenuPinnedList
     STDMETHODIMP RemoveFromList(IShellItem *pItem) override;

@@ -127,7 +127,7 @@ BOOL TaskbarSettings::Load()
     dwRet = SHGetValueW(hkExplorer, L"Advanced", L"MMTaskbarMode", NULL, &dwValue, &cbSize);
     uMMTaskbarMode = (dwRet == ERROR_SUCCESS && dwValue <= 2) ? dwValue : 0;
 
-    /* Start menu host (START-W11-PLAN): the policy twin wins over the user value;
+    /* Start menu host: the policy twin wins over the user value;
        only the styles that exist are accepted, anything else is the Orosi menu */
     dwStartMenuStyle = 0;
     cbSize = sizeof(dwValue);

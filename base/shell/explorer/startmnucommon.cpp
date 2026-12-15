@@ -2,7 +2,7 @@
  * PROJECT:     Orosi Explorer
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     Pieces every Start menu host shares: the usage recorder behind the
- *              recent-apps lists and the power commands (START-W11-PLAN phase 1b)
+ *              recent-apps lists and the power commands
  * COPYRIGHT:   Copyright 2026 Leeway Open Software
  */
 
@@ -264,4 +264,26 @@ StartMenuPower_DoCommand(HWND hwndOwner, int nCmd)
         ::MessageBoxW(hwndOwner, szError, SM2Str(nAction), MB_OK | MB_ICONERROR);
     }
     bInProgress = FALSE;
+}
+
+/* ---- Shell context menus --------------------------------------------------------- */
+
+LRESULT StartMenuShellMenu_HandleMessage(IN IContextMenu2 *pMenu2, IN IContextMenu3 *pMenu3,
+                                         IN UINT uMsg, IN WPARAM wParam, IN LPARAM lParam, OUT BOOL &bHandled)
+{
+    if (pMenu3)
+    {
+        LRESULT lResult = 0;
+        HRESULT hr = pMenu3->HandleMenuMsg2(uMsg, wParam, lParam, &lResult);
+        bHandled = SUCCEEDED(hr);
+        return lResult;
+    }
+    if (pMenu2)
+    {
+        HRESULT hr = pMenu2->HandleMenuMsg(uMsg, wParam, lParam);
+        bHandled = SUCCEEDED(hr);
+        return 0;
+    }
+    bHandled = FALSE;
+    return 0;
 }

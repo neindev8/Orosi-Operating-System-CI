@@ -1013,8 +1013,10 @@ public:
 
     VOID Term()
     {
-        /* OnFinalMessage frees this object inside the destroy when no frame of
-           the window is on the stack: the ATL member would store to m_hWnd after */
+        /* OnFinalMessage deletes this object from inside the destroy when no
+           frame of the window is on the stack, so the ATL member, which still
+           clears m_hWnd afterwards, must not be used: destroy the raw handle
+           and touch nothing of the object after the call */
         HWND hwnd = m_hWnd;
         if (hwnd && ::IsWindow(hwnd))
             ::DestroyWindow(hwnd);
@@ -2946,22 +2948,7 @@ public:
     LRESULT OnContextMenuMessage(UINT uMsg, WPARAM wParam, LPARAM lParam,
                                  BOOL &bHandled)
     {
-        if (m_ContextMenu3)
-        {
-            LRESULT lResult = 0;
-            HRESULT hr = m_ContextMenu3->HandleMenuMsg2(uMsg, wParam, lParam,
-                                                        &lResult);
-            bHandled = SUCCEEDED(hr);
-            return lResult;
-        }
-        if (m_ContextMenu2)
-        {
-            HRESULT hr = m_ContextMenu2->HandleMenuMsg(uMsg, wParam, lParam);
-            bHandled = SUCCEEDED(hr);
-            return 0;
-        }
-        bHandled = FALSE;
-        return 0;
+        return StartMenuShellMenu_HandleMessage(m_ContextMenu2, m_ContextMenu3, uMsg, wParam, lParam, bHandled);
     }
 
     LRESULT OnSetFocus(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)

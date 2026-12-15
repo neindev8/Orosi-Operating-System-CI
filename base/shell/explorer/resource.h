@@ -238,6 +238,11 @@
 #define IDS_SM2_RENAME_FAILED              851
 #define IDS_SM2_REMOVE                     852
 #define IDS_SM2_SEARCH                     853
+#define IDS_SM3_SEARCH                     854
+#define IDS_SM3_PINNED                     855
+#define IDS_SM3_ALLAPPS                    856
+#define IDS_SM3_RECOMMENDED                857
+#define IDS_SM3_MORE                       858
 
 /* Taskbar grouping combo box. These sit in their own 16-id string-table block (864-879), which no
  * locale but en-US and es-ES defines, so every other language falls back to en-US for the whole

@@ -865,11 +865,17 @@ static const START_MENU_HOST g_StartMenu2Host =
     NULL, NULL, NULL, NULL
 };
 
+static const START_MENU_HOST g_StartMenu3Host =
+{
+    StartMenu3_Create, StartMenu3_Popup, StartMenu3_Hide, StartMenu3_IsVisible, StartMenu3_Destroy,
+    NULL, NULL, NULL, NULL, StartMenu3_PinsChanged
+};
+
 static const START_MENU_HOST g_ClassicStartMenuHost =
 {
     ClassicStartMenu_Create, ClassicStartMenu_Popup, ClassicStartMenu_Hide, ClassicStartMenu_IsVisible,
     ClassicStartMenu_Destroy, ClassicStartMenu_SettingsChanged, ClassicStartMenu_RefreshSettings,
-    ClassicStartMenu_TranslateMenuMessage, ClassicStartMenu_IsMenuMessage
+    ClassicStartMenu_TranslateMenuMessage, ClassicStartMenu_IsMenuMessage, NULL
 };
 
 
@@ -902,6 +908,7 @@ class CTrayWindow :
 
     const START_MENU_HOST *m_StartMenuHost;
     DWORD m_dwStartMenuStyle;
+    UINT m_StartPinChangedMsg;      /* shell32 posts it when the Start pinned list changes */
 
     CComPtr<IDeskBand> m_TaskBand;
     CComPtr<IContextMenu> m_ContextMenu;
@@ -959,6 +966,7 @@ public:
         m_pShowDesktopButton(NULL),
         m_StartMenuHost(NULL),
         m_dwStartMenuStyle(0),
+        m_StartPinChangedMsg(RegisterWindowMessageW(START_PIN_CHANGED_MESSAGE)),
         m_Theme(NULL),
         m_Font(NULL),
         m_DesktopWnd(NULL),
@@ -1333,8 +1341,8 @@ public:
         return TRUE;
     }
 
-    /* StartMenuStyle: 0 Orosi (startmnu2), 1 Windows 11 (startmnu3, phase 2 of
-       START-W11-PLAN), 7 classic band. Read once per host; a change swaps the host live. */
+    /* StartMenuStyle: 0 Orosi (startmnu2), 1 Windows 11 (startmnu3), 7 classic band.
+       Read once per host; a change swaps the host live. */
     VOID CreateStartMenuHost()
     {
         m_dwStartMenuStyle = g_TaskbarSettings.dwStartMenuStyle;
@@ -1345,9 +1353,9 @@ public:
                 m_StartMenuHost->Create(this, m_hWnd);
                 return;
             case 1:
-                /* Until the Windows 11 host lands (phase 2) style 1 shows the Orosi menu */
-                WARN("StartMenuStyle 1 (Windows 11) is not built yet, using the Orosi menu\n");
-                /* fall through */
+                m_StartMenuHost = &g_StartMenu3Host;
+                m_StartMenuHost->Create(this, m_hWnd);
+                return;
             default:
                 m_StartMenuHost = &g_StartMenu2Host;
                 m_StartMenuHost->Create(this, m_hWnd);
@@ -4787,6 +4795,19 @@ HandleTrayContextMenu:
         return 0;
     }
 
+    LRESULT OnStartPinChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+    {
+        /* An unregistered message id is 0 and would route WM_NULL here */
+        if (!m_StartPinChangedMsg)
+        {
+            bHandled = FALSE;
+            return 0;
+        }
+        if (m_StartMenuHost && m_StartMenuHost->PinsChanged)
+            m_StartMenuHost->PinsChanged();
+        return 0;
+    }
+
     LRESULT OnTaskbarSettingsChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
     {
         TaskbarSettings* newSettings = (TaskbarSettings*)lParam;
@@ -4877,6 +4898,7 @@ HandleTrayContextMenu:
         MESSAGE_HANDLER(WM_SETFOCUS, OnSetFocus)
         MESSAGE_HANDLER(WM_GETMINMAXINFO, OnGetMinMaxInfo)
         MESSAGE_HANDLER(TWM_SETTINGSCHANGED, OnTaskbarSettingsChanged)
+        MESSAGE_HANDLER(m_StartPinChangedMsg, OnStartPinChanged)
         MESSAGE_HANDLER(TWM_OPENSTARTMENU, OnOpenStartMenu)
         MESSAGE_HANDLER(TWM_SHOWVOLUMEFLYOUT, OnShowVolumeFlyout)
         MESSAGE_HANDLER(TWM_SHOWNETWORKFLYOUT, OnShowNetworkFlyout)

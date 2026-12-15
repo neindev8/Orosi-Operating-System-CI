@@ -256,4 +256,9 @@ BEGIN
     IDS_SM2_RENAME_FAILED "The item could not be renamed."
     IDS_SM2_REMOVE "Remove from this list"
     IDS_SM2_SEARCH "Search programs and files"
+    IDS_SM3_SEARCH "Search for apps, settings, and documents"
+    IDS_SM3_PINNED "Pinned"
+    IDS_SM3_ALLAPPS "All apps"
+    IDS_SM3_RECOMMENDED "Recommended"
+    IDS_SM3_MORE "More"
 END

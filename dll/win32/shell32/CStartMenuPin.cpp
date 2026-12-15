@@ -1,7 +1,7 @@
 /*
  * PROJECT:     ReactOS shell32
  * LICENSE:     GPL-3.0-or-later
- * PURPOSE:     Start-menu pin compatibility and taskbar pin context handler
+ * PURPOSE:     Start menu and taskbar pin context handler
  * COPYRIGHT:   Copyright 2026 Ahmed Arif
  */
 
@@ -40,11 +40,40 @@ PinHasAppId(PCWSTR pszShortcut)
 }
 
 #define TASKBAR_PIN_CHANGED_MESSAGE L"TaskbarPinningChanged"
+#define START_PIN_CHANGED_MESSAGE   L"StartMenuPinningChanged"
 
-enum
+/* The two pinned lists live side by side under the User Pinned folder; the
+   context menu command id of each list is its index here */
+enum PINKIND
 {
-    IDC_TASKBAR_PIN = 0
+    PIN_TASKBAR = 0,
+    PIN_START,
+    PIN_KINDS
 };
+
+typedef struct _PINKINDINFO
+{
+    PCWSTR pszFolder;       /* under User Pinned */
+    PCWSTR pszPinVerb;
+    PCWSTR pszUnpinVerb;
+    PCSTR pszPinVerbA;
+    PCSTR pszUnpinVerbA;
+    PCWSTR pszPinText;
+    PCWSTR pszUnpinText;
+    PCWSTR pszPolicy;       /* Policies\Explorer value that disables the list */
+    PCWSTR pszChangeMessage;
+} PINKINDINFO;
+
+static const PINKINDINFO g_PinKinds[PIN_KINDS] =
+{
+    { L"TaskBar", L"taskbarpin", L"taskbarunpin", "taskbarpin", "taskbarunpin",
+      L"Pin to Taskbar", L"Unpin from Taskbar", L"NoPinningToTaskbar", TASKBAR_PIN_CHANGED_MESSAGE },
+    { L"StartMenu", L"startpin", L"startunpin", "startpin", "startunpin",
+      L"Pin to Start", L"Unpin from Start", L"NoStartMenuPinnedList", START_PIN_CHANGED_MESSAGE },
+};
+
+/* Menu order: Start first, then the taskbar, as the reference does */
+static const PINKIND g_PinMenuOrder[PIN_KINDS] = { PIN_START, PIN_TASKBAR };
 
 static BOOL
 NormalizePinPath(PCWSTR pszPath, CStringW &Path)
@@ -105,8 +134,9 @@ ResolvePinTarget(PCWSTR pszPath, CStringW &Target)
     return SUCCEEDED(hr) && szTarget[0] && NormalizePinPath(szTarget, Target);
 }
 
+/* Both lists take a program: an executable or a shortcut to one */
 static BOOL
-IsTaskbarPinnable(PCWSTR pszSource, CStringW *pTarget)
+IsPinnable(PCWSTR pszSource, CStringW *pTarget)
 {
     CStringW Target;
 
@@ -140,14 +170,14 @@ ReadExplorerPolicy(HKEY hRoot, PCWSTR pszName)
 }
 
 static BOOL
-IsTaskbarPinningDisabled(VOID)
+IsPinningDisabled(PINKIND Kind)
 {
-    return ReadExplorerPolicy(HKEY_CURRENT_USER, L"NoPinningToTaskbar") ||
-           ReadExplorerPolicy(HKEY_LOCAL_MACHINE, L"NoPinningToTaskbar");
+    return ReadExplorerPolicy(HKEY_CURRENT_USER, g_PinKinds[Kind].pszPolicy) ||
+           ReadExplorerPolicy(HKEY_LOCAL_MACHINE, g_PinKinds[Kind].pszPolicy);
 }
 
 static HRESULT
-GetTaskbarPinFolder(BOOL bCreate, CStringW &Folder)
+GetPinFolder(PINKIND Kind, BOOL bCreate, CStringW &Folder)
 {
     WCHAR szFolder[MAX_PATH];
     PWSTR pszFolder = NULL;
@@ -167,7 +197,7 @@ GetTaskbarPinFolder(BOOL bCreate, CStringW &Folder)
             hr = HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
         }
     }
-    if (FAILED(hr) || !PathAppendW(szFolder, L"TaskBar"))
+    if (FAILED(hr) || !PathAppendW(szFolder, g_PinKinds[Kind].pszFolder))
         return FAILED(hr) ? hr : HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
 
     DWORD Attributes = GetFileAttributesW(szFolder);
@@ -202,15 +232,20 @@ NotifyTaskbarChild(HWND hWnd, LPARAM lParam)
     return TRUE;
 }
 
+/* The taskbar list is watched by the task switcher, the Start list by the tray */
 static VOID
-NotifyTaskbarPinChange(LONG lEvent, PCWSTR pszPath)
+NotifyPinChange(PINKIND Kind, LONG lEvent, PCWSTR pszPath)
 {
     SHChangeNotify(lEvent, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, pszPath, NULL);
 
-    UINT uMessage = RegisterWindowMessageW(TASKBAR_PIN_CHANGED_MESSAGE);
+    UINT uMessage = RegisterWindowMessageW(g_PinKinds[Kind].pszChangeMessage);
     HWND hwndTray = FindWindowW(L"Shell_TrayWnd", NULL);
-    if (uMessage && hwndTray)
+    if (!uMessage || !hwndTray)
+        return;
+    if (Kind == PIN_TASKBAR)
         EnumChildWindows(hwndTray, NotifyTaskbarChild, (LPARAM)uMessage);
+    else
+        PostMessageW(hwndTray, uMessage, 0, 0);
 }
 
 typedef struct _PIN_DIR_ENTRY
@@ -231,10 +266,10 @@ typedef struct _PIN_DIR_ENTRY
 // FindFirstFile cannot open the pin folder for enumeration on this build,
 // so it is read through a directory handle instead.
 static HRESULT
-FindPinnedShortcut(PCWSTR pszTarget, CStringW *pShortcut)
+FindPinnedShortcut(PINKIND Kind, PCWSTR pszTarget, CStringW *pShortcut)
 {
     CStringW Folder;
-    HRESULT hr = GetTaskbarPinFolder(FALSE, Folder);
+    HRESULT hr = GetPinFolder(Kind, FALSE, Folder);
     if (FAILED(hr))
         return (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) || hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND)) ? S_FALSE : hr;
 
@@ -323,10 +358,10 @@ StampNewPin(PCWSTR pszPath)
 }
 
 static HRESULT
-ChoosePinDestination(PCWSTR pszSource, PCWSTR pszTarget, CStringW &Destination)
+ChoosePinDestination(PINKIND Kind, PCWSTR pszSource, PCWSTR pszTarget, CStringW &Destination)
 {
     CStringW Folder;
-    HRESULT hr = GetTaskbarPinFolder(TRUE, Folder);
+    HRESULT hr = GetPinFolder(Kind, TRUE, Folder);
     if (FAILED(hr))
         return hr;
 
@@ -368,25 +403,25 @@ ChoosePinDestination(PCWSTR pszSource, PCWSTR pszTarget, CStringW &Destination)
 }
 
 static HRESULT
-CreateTaskbarPin(PCWSTR pszSource)
+CreatePin(PINKIND Kind, PCWSTR pszSource)
 {
     CStringW Target, Existing, Destination, Folder;
-    if (!IsTaskbarPinnable(pszSource, &Target))
+    if (!IsPinnable(pszSource, &Target))
         return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
-    HRESULT hr = GetTaskbarPinFolder(TRUE, Folder);
+    HRESULT hr = GetPinFolder(Kind, TRUE, Folder);
     if (FAILED(hr))
         return hr;
     CTaskbarPinLock Lock;
     hr = Lock.Acquire(Folder);
     if (FAILED(hr))
         return hr;
-    hr = FindPinnedShortcut(Target, &Existing);
+    hr = FindPinnedShortcut(Kind, Target, &Existing);
     if (FAILED(hr))
         return hr;
     if (hr == S_OK)
         return S_OK;
 
-    hr = ChoosePinDestination(pszSource, Target, Destination);
+    hr = ChoosePinDestination(Kind, pszSource, Target, Destination);
     if (FAILED(hr))
         return hr;
 
@@ -430,22 +465,22 @@ CreateTaskbarPin(PCWSTR pszSource)
     }
 
     StampNewPin(Destination);
-    NotifyTaskbarPinChange(SHCNE_CREATE, Destination);
+    NotifyPinChange(Kind, SHCNE_CREATE, Destination);
     return S_OK;
 }
 
 static HRESULT
-RemoveTaskbarPinForTarget(PCWSTR pszTarget)
+RemovePinForTarget(PINKIND Kind, PCWSTR pszTarget)
 {
     CStringW Shortcut, Folder;
-    HRESULT hr = GetTaskbarPinFolder(FALSE, Folder);
+    HRESULT hr = GetPinFolder(Kind, FALSE, Folder);
     if (FAILED(hr))
         return (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) || hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND)) ? S_OK : hr;
     CTaskbarPinLock Lock;
     hr = Lock.Acquire(Folder);
     if (FAILED(hr))
         return hr;
-    while ((hr = FindPinnedShortcut(pszTarget, &Shortcut)) == S_OK)
+    while ((hr = FindPinnedShortcut(Kind, pszTarget, &Shortcut)) == S_OK)
     {
         CStringW IconPath;
         TaskbarPin_GetOwnedIconPath(Shortcut, IconPath);
@@ -453,18 +488,61 @@ RemoveTaskbarPinForTarget(PCWSTR pszTarget)
             return HRESULT_FROM_WIN32(GetLastError());
         if (!IconPath.IsEmpty())
             DeleteFileW(IconPath);
-        NotifyTaskbarPinChange(SHCNE_DELETE, Shortcut);
+        NotifyPinChange(Kind, SHCNE_DELETE, Shortcut);
         Shortcut.Empty();
     }
     return FAILED(hr) ? hr : S_OK;
+}
+
+/* A verb names its list and direction; anything else is not ours */
+static BOOL
+ParsePinVerbW(PCWSTR pszVerb, PINKIND *pKind, BOOL *pbUnpin)
+{
+    for (UINT i = 0; i < _countof(g_PinKinds); ++i)
+    {
+        if (!lstrcmpiW(pszVerb, g_PinKinds[i].pszPinVerb))
+        {
+            *pKind = (PINKIND)i;
+            *pbUnpin = FALSE;
+            return TRUE;
+        }
+        if (!lstrcmpiW(pszVerb, g_PinKinds[i].pszUnpinVerb))
+        {
+            *pKind = (PINKIND)i;
+            *pbUnpin = TRUE;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static BOOL
+ParsePinVerbA(PCSTR pszVerb, PINKIND *pKind, BOOL *pbUnpin)
+{
+    for (UINT i = 0; i < _countof(g_PinKinds); ++i)
+    {
+        if (!lstrcmpiA(pszVerb, g_PinKinds[i].pszPinVerbA))
+        {
+            *pKind = (PINKIND)i;
+            *pbUnpin = FALSE;
+            return TRUE;
+        }
+        if (!lstrcmpiA(pszVerb, g_PinKinds[i].pszUnpinVerbA))
+        {
+            *pKind = (PINKIND)i;
+            *pbUnpin = TRUE;
+            return TRUE;
+        }
+    }
+    return FALSE;
 }
 
 STDMETHODIMP
 CStartMenuPin::Initialize(PCIDLIST_ABSOLUTE pidlFolder, IDataObject *pDataObject, HKEY hkeyProgID)
 {
     m_Path.Empty();
-    m_HasCommand = FALSE;
-    m_Unpin = FALSE;
+    for (UINT i = 0; i < _countof(g_PinKinds); ++i)
+        m_HasCommand[i] = m_Unpin[i] = FALSE;
     if (!pDataObject)
         return S_OK;
 
@@ -488,11 +566,12 @@ CStartMenuPin::Initialize(PCIDLIST_ABSOLUTE pidlFolder, IDataObject *pDataObject
 STDMETHODIMP
 CStartMenuPin::QueryContextMenu(HMENU hMenu, UINT indexMenu, UINT idCmdFirst, UINT idCmdLast, UINT uFlags)
 {
-    m_HasCommand = FALSE;
+    for (UINT i = 0; i < _countof(g_PinKinds); ++i)
+        m_HasCommand[i] = FALSE;
     if (!hMenu || idCmdFirst > idCmdLast)
         return E_INVALIDARG;
     if ((uFlags & (CMF_DEFAULTONLY | CMF_NOVERBS)) || m_Path.IsEmpty() ||
-        IsTaskbarPinningDisabled())
+        idCmdLast - idCmdFirst + 1 < _countof(g_PinKinds))
     {
         return MAKE_HRESULT(SEVERITY_SUCCESS, 0, 0);
     }
@@ -500,21 +579,34 @@ CStartMenuPin::QueryContextMenu(HMENU hMenu, UINT indexMenu, UINT idCmdFirst, UI
     CStringW Target;
     if (!ResolvePinTarget(m_Path, Target))
         return MAKE_HRESULT(SEVERITY_SUCCESS, 0, 0);
+    BOOL bPinnable = IsPinnable(m_Path, NULL);
 
-    HRESULT hr = FindPinnedShortcut(Target, NULL);
-    if (FAILED(hr))
-        return hr;
-    BOOL bPinned = hr == S_OK;
-    if (!bPinned && !IsTaskbarPinnable(m_Path, NULL))
-        return MAKE_HRESULT(SEVERITY_SUCCESS, 0, 0);
-    PCWSTR pszText = bPinned ? L"Unpin from Taskbar" : L"Pin to Taskbar";
-    if (!InsertMenuW(hMenu, indexMenu, MF_BYPOSITION | MF_STRING, idCmdFirst + IDC_TASKBAR_PIN, pszText))
+    UINT cInserted = 0;
+    for (UINT i = 0; i < _countof(g_PinKinds); ++i)
     {
-        return HRESULT_FROM_WIN32(GetLastError());
+        PINKIND Kind = g_PinMenuOrder[i];
+        if (IsPinningDisabled(Kind))
+            continue;
+
+        /* A list that cannot be read is skipped like a disabled one: returning an
+           error after an insert would leave an item whose id the next handler reuses */
+        HRESULT hr = FindPinnedShortcut(Kind, Target, NULL);
+        if (FAILED(hr))
+            continue;
+        BOOL bPinned = hr == S_OK;
+        if (!bPinned && !bPinnable)
+            continue;
+
+        PCWSTR pszText = bPinned ? g_PinKinds[Kind].pszUnpinText : g_PinKinds[Kind].pszPinText;
+        if (!InsertMenuW(hMenu, indexMenu + cInserted, MF_BYPOSITION | MF_STRING, idCmdFirst + Kind, pszText))
+            break;
+        m_HasCommand[Kind] = TRUE;
+        m_Unpin[Kind] = bPinned;
+        cInserted++;
     }
-    m_HasCommand = TRUE;
-    m_Unpin = bPinned;
-    return MAKE_HRESULT(SEVERITY_SUCCESS, 0, 1);
+
+    /* The ids are the list indexes, so all of them are taken once any is shown */
+    return MAKE_HRESULT(SEVERITY_SUCCESS, 0, cInserted ? PIN_KINDS : 0);
 }
 
 STDMETHODIMP
@@ -523,54 +615,52 @@ CStartMenuPin::InvokeCommand(LPCMINVOKECOMMANDINFO pici)
     if (!pici || pici->cbSize < sizeof(*pici) || m_Path.IsEmpty())
         return E_INVALIDARG;
 
+    PINKIND Kind;
     BOOL bUnpin;
     const CMINVOKECOMMANDINFOEX *piciEx = (const CMINVOKECOMMANDINFOEX *)pici;
     if (pici->cbSize >= sizeof(*piciEx) && (pici->fMask & CMIC_MASK_UNICODE) && !IS_INTRESOURCE(piciEx->lpVerbW))
     {
-        if (!lstrcmpiW(piciEx->lpVerbW, L"taskbarpin"))
-            bUnpin = FALSE;
-        else if (!lstrcmpiW(piciEx->lpVerbW, L"taskbarunpin"))
-            bUnpin = TRUE;
-        else
+        if (!ParsePinVerbW(piciEx->lpVerbW, &Kind, &bUnpin))
             return E_INVALIDARG;
     }
     else if (!IS_INTRESOURCE(pici->lpVerb))
     {
-        if (!lstrcmpiA(pici->lpVerb, "taskbarpin"))
-            bUnpin = FALSE;
-        else if (!lstrcmpiA(pici->lpVerb, "taskbarunpin"))
-            bUnpin = TRUE;
-        else
+        if (!ParsePinVerbA(pici->lpVerb, &Kind, &bUnpin))
             return E_INVALIDARG;
     }
     else
     {
-        if (!m_HasCommand || LOWORD(pici->lpVerb) != IDC_TASKBAR_PIN)
+        UINT id = LOWORD(pici->lpVerb);
+        if (id >= _countof(g_PinKinds) || !m_HasCommand[id])
             return E_INVALIDARG;
+        Kind = (PINKIND)id;
         // The action belongs to the displayed menu, even if another menu changed the pin.
-        bUnpin = m_Unpin;
+        bUnpin = m_Unpin[id];
     }
 
-    if (IsTaskbarPinningDisabled())
+    if (IsPinningDisabled(Kind))
         return HRESULT_FROM_WIN32(ERROR_ACCESS_DISABLED_BY_POLICY);
 
     CStringW Target;
     if (!ResolvePinTarget(m_Path, Target))
         return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
-    return bUnpin ? RemoveTaskbarPinForTarget(Target) : CreateTaskbarPin(m_Path);
+    return bUnpin ? RemovePinForTarget(Kind, Target) : CreatePin(Kind, m_Path);
 }
 
 STDMETHODIMP
 CStartMenuPin::GetCommandString(UINT_PTR idCommand, UINT uFlags, UINT *pReserved, LPSTR pszName, UINT cchMax)
 {
+    BOOL bOurs = idCommand < _countof(g_PinKinds) && m_HasCommand[idCommand];
     if (uFlags == GCS_VALIDATEA || uFlags == GCS_VALIDATEW)
-        return idCommand == IDC_TASKBAR_PIN && m_HasCommand ? S_OK : S_FALSE;
-    if (idCommand != IDC_TASKBAR_PIN || !m_HasCommand || !pszName || cchMax == 0)
+        return bOurs ? S_OK : S_FALSE;
+    if (!bOurs || !pszName || cchMax == 0)
         return E_INVALIDARG;
 
-    PCSTR pszVerbA = m_Unpin ? "taskbarunpin" : "taskbarpin";
-    PCWSTR pszVerbW = m_Unpin ? L"taskbarunpin" : L"taskbarpin";
-    PCWSTR pszHelpW = m_Unpin ? L"Unpin from Taskbar" : L"Pin to Taskbar";
+    const PINKINDINFO *pKind = &g_PinKinds[idCommand];
+    BOOL bUnpin = m_Unpin[idCommand];
+    PCSTR pszVerbA = bUnpin ? pKind->pszUnpinVerbA : pKind->pszPinVerbA;
+    PCWSTR pszVerbW = bUnpin ? pKind->pszUnpinVerb : pKind->pszPinVerb;
+    PCWSTR pszHelpW = bUnpin ? pKind->pszUnpinText : pKind->pszPinText;
 
     switch (uFlags)
     {
@@ -587,6 +677,7 @@ CStartMenuPin::GetCommandString(UINT_PTR idCommand, UINT uFlags, UINT *pReserved
     return E_NOTIMPL;
 }
 
+/* Removes the program from both pinned lists */
 STDMETHODIMP
 CStartMenuPin::RemoveFromList(IShellItem *pItem)
 {
@@ -601,7 +692,15 @@ CStartMenuPin::RemoveFromList(IShellItem *pItem)
     CStringW Target;
     if (!ResolvePinTarget(pszPath, Target))
         return S_OK;
-    return RemoveTaskbarPinForTarget(Target);
+
+    hr = S_OK;
+    for (UINT i = 0; i < _countof(g_PinKinds); ++i)
+    {
+        HRESULT hrKind = RemovePinForTarget((PINKIND)i, Target);
+        if (FAILED(hrKind) && SUCCEEDED(hr))
+            hr = hrKind;
+    }
+    return hr;
 }
 
 STDMETHODIMP

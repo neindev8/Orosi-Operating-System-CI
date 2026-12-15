@@ -444,6 +444,9 @@ HRESULT STDMETHODCALLTYPE  CMenuBand::ShowDW(BOOL fShow)
 
 HRESULT STDMETHODCALLTYPE CMenuBand::CloseDW(DWORD dwReserved)
 {
+    // Dropping the callback below can free the last reference to this band
+    CComPtr<IShellMenu> safeThis = this;
+
     if (m_subMenuChild)
     {
         m_subMenuChild->OnSelect(MPOS_CANCELLEVEL);
@@ -471,6 +474,12 @@ HRESULT STDMETHODCALLTYPE CMenuBand::CloseDW(DWORD dwReserved)
     if (m_subMenuParent) m_subMenuParent.Release();
     if (m_childBand) m_childBand.Release();
     if (m_parentBand) m_parentBand.Release();
+
+    // The callback holds this band (the Start menu callback also holds its band
+    // site and desk bar), so keeping it would keep the whole menu alive: its
+    // HMENU tree and the toolbar fonts would leak every time the menu is closed
+    // for good. A closed band never calls back again.
+    m_psmc.Release();
 
     return S_OK;
 }
