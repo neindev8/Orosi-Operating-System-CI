@@ -336,8 +336,9 @@ public:
     {
         int w = m_size.cx, h = m_size.cy;
         HRGN hrgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, Sc(SM3_RADIUS) * 2, Sc(SM3_RADIUS) * 2);
-        if (hrgn)
-            SetWindowRgn(hrgn, IsWindowVisible());
+        /* The window owns the region only when the call succeeds */
+        if (hrgn && !SetWindowRgn(hrgn, IsWindowVisible()))
+            DeleteObject(hrgn);
     }
 
     VOID Layout()
