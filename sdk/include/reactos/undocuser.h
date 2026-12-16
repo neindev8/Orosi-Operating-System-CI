@@ -63,6 +63,13 @@ extern "C" {
 #define WM_DRAGMOVE	        0x0000022F
 #define WM_POPUPSYSTEMMENU  0x00000313
 #define WM_UAHINIT          0x0000031b
+/* Orosi only: win32k tells the shell window where to draw touch contact feedback.
+   wParam: LOWORD pointer id, LOBYTE(HIWORD) CONTACTFEEDBACK_*, HIBYTE(HIWORD) the
+   CONTACTVISUALIZATION_* mode; lParam: the contact in screen coordinates. */
+#define WM_CONTACTFEEDBACK  0x000003FE
+#define CONTACTFEEDBACK_DOWN    1
+#define CONTACTFEEDBACK_UPDATE  2
+#define CONTACTFEEDBACK_UP      3
 #define WM_CBT              0x000003FF // ReactOS only.
 #define WM_MAXIMUM          0x0001FFFF
 

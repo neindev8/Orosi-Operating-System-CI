@@ -43,6 +43,7 @@ typedef struct _POINTER_TOUCH_SLOT
     UINT32 PointerId;
     POINT Pt;
     HWND hwndTopLevel;
+    DWORD FeedbackTime;
 } POINTER_TOUCH_SLOT, *PPOINTER_TOUCH_SLOT;
 
 typedef struct _POINTER_TOUCH_SOURCE
@@ -270,6 +271,48 @@ PointerPost(
     MsqPostMessageEx(pwnd->head.pti, &Msg, FALSE, QS_POINTER, 0, Info->pointerInfo.frameId, &Source);
 }
 
+/* Moves are reported to the shell at most this often, in milliseconds */
+#define POINTER_FEEDBACK_INTERVAL 16
+
+/* Contact visualization: the shell window draws a spot under each contact */
+static
+VOID
+PointerFeedback(
+    _Inout_ PPOINTER_TOUCH_SLOT Slot,
+    _In_ DWORD Time)
+{
+    PDESKTOP pdesk = gpdeskInputDesktop;
+    PWND pwndShell;
+    UCHAR Event;
+
+    if (gspv.ulContactVisualization == CONTACTVISUALIZATION_OFF || !pdesk || !pdesk->pDeskInfo)
+        return;
+    pwndShell = pdesk->pDeskInfo->spwndShell;
+    if (!pwndShell)
+        return;
+
+    switch (Slot->Event)
+    {
+        case PointerEventDown:
+            Event = CONTACTFEEDBACK_DOWN;
+            break;
+        case PointerEventUpdate:
+            if ((Time - Slot->FeedbackTime) < POINTER_FEEDBACK_INTERVAL)
+                return;
+            Event = CONTACTFEEDBACK_UPDATE;
+            break;
+        case PointerEventUp:
+            Event = CONTACTFEEDBACK_UP;
+            break;
+        default:
+            return;
+    }
+    Slot->FeedbackTime = Time;
+    UserPostMessage(UserHMGetHandle(pwndShell), WM_CONTACTFEEDBACK,
+                    MAKEWPARAM(Slot->PointerId, MAKEWORD(Event, gspv.ulContactVisualization)),
+                    MAKELPARAM(Slot->Pt.x, Slot->Pt.y));
+}
+
 static
 VOID
 PointerCommitFrame(
@@ -341,6 +384,7 @@ PointerCommitFrame(
     for (Index = 0; Index < Source->Capacity; Index++)
     {
         Slot = &Source->Slots[Index];
+        PointerFeedback(Slot, Time);
         if (Slot->Event == PointerEventUp)
         {
             gTouchIdUsed[Slot->PointerId - POINTER_FIRST_TOUCH_ID] = FALSE;

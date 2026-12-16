@@ -29,6 +29,9 @@
 #include <dbt.h>
 #include <atlsimpcoll.h>
 #include <reactos/colorscheme.h>
+#include <undocuser.h>
+#include <windowsx.h>
+#include <math.h>
 
 /* Windows model: the shell opts its desktop into dark (DWMWA_USE_IMMERSIVE_DARK_MODE) while apps
    are dark, so the desktop context menus follow AppsUseLightTheme like Explorer's */
@@ -225,6 +228,7 @@ public:
     LRESULT OnGetChangeNotifyServer(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnDeviceChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnTimer(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
+    LRESULT OnContactFeedback(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     void RefreshDriveMap();
     LRESULT OnShowOptionsDlg(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
     LRESULT OnSaveState(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled);
@@ -245,6 +249,7 @@ BEGIN_MSG_MAP(CBaseBar)
     MESSAGE_HANDLER(WM_DESKTOP_GET_CNOTIFY_SERVER, OnGetChangeNotifyServer)
     MESSAGE_HANDLER(WM_DEVICECHANGE, OnDeviceChange)
     MESSAGE_HANDLER(WM_TIMER, OnTimer)
+    MESSAGE_HANDLER(WM_CONTACTFEEDBACK, OnContactFeedback)
     MESSAGE_HANDLER(WM_PROGMAN_OPENSHELLSETTINGS, OnShowOptionsDlg)
     MESSAGE_HANDLER(WM_PROGMAN_SAVESTATE, OnSaveState)
     MESSAGE_HANDLER(WM_DESTROY, OnDestroy)
@@ -1314,6 +1319,153 @@ LRESULT CDesktopBrowser::OnDisplayChange(UINT uMsg, WPARAM wParam, LPARAM lParam
     return 0;
 }
 
+// Contact visualization: win32k reports each touch contact, and a small
+// click-through spot follows it (larger and darker in presentation mode)
+#define CONTACT_SPOTS 10
+#define CONTACT_SPOT_CLASS L"OrosiContactSpot"
+
+struct CONTACT_SPOT
+{
+    UINT PointerId;
+    UINT Mode;
+    BOOL Active;
+    HWND hwnd;
+};
+static CONTACT_SPOT s_ContactSpots[CONTACT_SPOTS];
+
+// Paint the spot as a premultiplied ARGB circle with an anti-aliased ring
+static BOOL PaintContactSpot(HWND hwnd, UINT Mode, POINT pt)
+{
+    HDC hdcScreen = GetDC(NULL);
+    if (!hdcScreen)
+        return FALSE;
+    INT iDpi = GetDeviceCaps(hdcScreen, LOGPIXELSX);
+    BOOL bPresentation = (Mode == CONTACTVISUALIZATION_PRESENTATIONMODE);
+    INT cx = MulDiv(bPresentation ? 44 : 24, iDpi, 96);
+    BYTE bFill = bPresentation ? 0x30 : 0xF0, bRing = bPresentation ? 0x00 : 0x60;
+    BYTE aFill = bPresentation ? 0x90 : 0x60, aRing = bPresentation ? 0xD0 : 0xB0;
+
+    BITMAPINFO bmi = {};
+    bmi.bmiHeader.biSize = sizeof(bmi.bmiHeader);
+    bmi.bmiHeader.biWidth = cx;
+    bmi.bmiHeader.biHeight = -cx;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    PDWORD pBits = NULL;
+    HBITMAP hbm = CreateDIBSection(hdcScreen, &bmi, DIB_RGB_COLORS, (PVOID *)&pBits, NULL, 0);
+    HDC hdcMem = CreateCompatibleDC(hdcScreen);
+    BOOL bOk = FALSE;
+    if (hbm && hdcMem && pBits)
+    {
+        float r = cx / 2.0f, ring = MulDiv(2, iDpi, 96);
+        for (INT y = 0; y < cx; y++)
+        {
+            for (INT x = 0; x < cx; x++)
+            {
+                float dx = x + 0.5f - r, dy = y + 0.5f - r;
+                float d = sqrtf(dx * dx + dy * dy);
+                float cover = r - d; // 1 px of anti-aliasing at the edge
+                cover = cover < 0 ? 0 : (cover > 1 ? 1 : cover);
+                BOOL bInRing = d > r - ring;
+                BYTE c = bInRing ? bRing : bFill;
+                BYTE a = (BYTE)((bInRing ? aRing : aFill) * cover);
+                BYTE pm = (BYTE)(c * a / 255);
+                pBits[y * cx + x] = ((DWORD)a << 24) | ((DWORD)pm << 16) | ((DWORD)pm << 8) | pm;
+            }
+        }
+        HGDIOBJ hOld = SelectObject(hdcMem, hbm);
+        POINT ptDst = { pt.x - cx / 2, pt.y - cx / 2 }, ptSrc = { 0, 0 };
+        SIZE size = { cx, cx };
+        BLENDFUNCTION bf = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+        bOk = UpdateLayeredWindow(hwnd, hdcScreen, &ptDst, &size, hdcMem, &ptSrc, 0, &bf, ULW_ALPHA);
+        SelectObject(hdcMem, hOld);
+    }
+    if (hdcMem)
+        DeleteDC(hdcMem);
+    if (hbm)
+        DeleteObject(hbm);
+    ReleaseDC(NULL, hdcScreen);
+    return bOk;
+}
+
+static HWND CreateContactSpot()
+{
+    static ATOM s_Class;
+    if (!s_Class)
+    {
+        WNDCLASSEXW wc = { sizeof(wc) };
+        wc.lpfnWndProc = DefWindowProcW;
+        wc.hInstance = shell32_hInstance;
+        wc.lpszClassName = CONTACT_SPOT_CLASS;
+        s_Class = RegisterClassExW(&wc);
+        if (!s_Class)
+            return NULL;
+    }
+    // Never takes input or focus and never shows in the taskbar or Alt+Tab
+    return CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                           CONTACT_SPOT_CLASS, NULL, WS_POPUP, 0, 0, 0, 0, NULL, NULL, shell32_hInstance, NULL);
+}
+
+static void DestroyContactSpots()
+{
+    for (CONTACT_SPOT &Spot : s_ContactSpots)
+    {
+        if (Spot.hwnd)
+            DestroyWindow(Spot.hwnd);
+        Spot = CONTACT_SPOT();
+    }
+}
+
+LRESULT CDesktopBrowser::OnContactFeedback(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+{
+    UINT PointerId = LOWORD(wParam), Event = LOBYTE(HIWORD(wParam)), Mode = HIBYTE(HIWORD(wParam));
+    POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+    CONTACT_SPOT *pSpot = NULL, *pFree = NULL;
+
+    for (CONTACT_SPOT &Spot : s_ContactSpots)
+    {
+        if (Spot.Active && Spot.PointerId == PointerId)
+        {
+            pSpot = &Spot;
+            break;
+        }
+        if (!Spot.Active && !pFree)
+            pFree = &Spot;
+    }
+
+    if (Event == CONTACTFEEDBACK_DOWN && !pSpot && pFree)
+    {
+        if (!pFree->hwnd)
+            pFree->hwnd = CreateContactSpot();
+        if (pFree->hwnd && PaintContactSpot(pFree->hwnd, Mode, pt))
+        {
+            pFree->PointerId = PointerId;
+            pFree->Mode = Mode;
+            pFree->Active = TRUE;
+            ::ShowWindow(pFree->hwnd, SW_SHOWNOACTIVATE);
+        }
+        return 0;
+    }
+    if (!pSpot)
+        return 0;
+
+    if (Event == CONTACTFEEDBACK_UP)
+    {
+        ::ShowWindow(pSpot->hwnd, SW_HIDE);
+        pSpot->Active = FALSE;
+    }
+    else if (Event == CONTACTFEEDBACK_UPDATE)
+    {
+        RECT rc;
+        ::GetWindowRect(pSpot->hwnd, &rc);
+        INT cx = rc.right - rc.left;
+        ::SetWindowPos(pSpot->hwnd, HWND_TOPMOST, pt.x - cx / 2, pt.y - cx / 2, 0, 0,
+                       SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+    return 0;
+}
+
 LRESULT CDesktopBrowser::OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
 {
     if (m_lShellWindowsCookie && m_pShellWindows)
@@ -1331,6 +1483,7 @@ LRESULT CDesktopBrowser::OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL
         m_hVolumeNotify = NULL;
     }
     KillTimer(IDT_DRIVE_RECHECK);
+    DestroyContactSpots();
     bHandled = FALSE;
     return 0;
 }
