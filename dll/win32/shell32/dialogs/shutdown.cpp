@@ -18,6 +18,7 @@
 #include "precomp.h"
 
 #include "shutdown.h"
+#include "shelldpi.h"
 #include <powrprof.h>
 
 EXTERN_C BOOL WINAPI SHTestTokenPrivilegeW(_In_opt_ HANDLE hToken, _In_ LPCWSTR lpName);
@@ -111,15 +112,11 @@ static VOID
 ShutdownLoadBanner(HWND hDlg, SHUTDOWN_DLG_CTX *Ctx)
 {
     HWND hBanner = GetDlgItem(hDlg, IDC_SHUTDOWN_BANNER);
-    HDC hdc = GetDC(hDlg);
-    int Dpi = hdc ? GetDeviceCaps(hdc, LOGPIXELSX) : 96;
-    UINT Id = (Dpi >= 168) ? IDB_OROSI_WORDMARK_200 : (Dpi >= 120) ? IDB_OROSI_WORDMARK_150 : IDB_OROSI_WORDMARK;
+    UINT Id = SHELL_WordmarkIdForDpi(SHELL_GetDpi(hDlg));
     BITMAP bm;
     RECT rcBanner, rcClient;
     POINT pt;
 
-    if (hdc)
-        ReleaseDC(hDlg, hdc);
     if (!hBanner)
         return;
     Ctx->hBanner = (HBITMAP)LoadImageW(shell32_hInstance, MAKEINTRESOURCEW(Id), IMAGE_BITMAP, 0, 0,

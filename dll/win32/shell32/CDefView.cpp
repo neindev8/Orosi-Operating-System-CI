@@ -41,6 +41,7 @@ TODO:
 #define SHV_THUMBNAIL (WM_USER + 0x1115)
 #endif
 
+#include "shelldpi.h"
 #include <atlwin.h>
 #include <ui/rosctrls.h>
 #include <orosi_commctrl.h>
@@ -1218,11 +1219,7 @@ static bool IsComputerFolderItem(PCUITEMID_CHILD pidl)
 
 UINT CDefView::ComputerViewDpi() const
 {
-    HDC hdc = ::GetDC(m_ListView);
-    UINT dpi = hdc ? GetDeviceCaps(hdc, LOGPIXELSX) : 96;
-    if (hdc)
-        ::ReleaseDC(m_ListView, hdc);
-    return dpi ? dpi : 96;
+    return SHELL_GetDpi(m_ListView);
 }
 
 static bool IsExplorerCabinetWindow(HWND Window)

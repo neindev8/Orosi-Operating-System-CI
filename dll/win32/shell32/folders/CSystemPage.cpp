@@ -12,6 +12,7 @@
 #include <precomp.h>
 #include <reactos/buildno.h>
 #include "CPersonalizationFolder.h"
+#include "shelldpi.h"
 
 #define SYS_MAX_HITS 12
 #define SYS_CPL_ROOT L"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\::{21EC2020-3AEA-1069-A2DD-08002B30309D}"
@@ -174,11 +175,8 @@ private:
 
     VOID LoadArt()
     {
-        HDC hdc = ::GetDC(NULL);
-        m_dpi = hdc ? GetDeviceCaps(hdc, LOGPIXELSX) : 96;
-        if (hdc)
-            ::ReleaseDC(NULL, hdc);
-        UINT id = m_dpi >= 192 ? IDB_OROSI_WORDMARK_200 : (m_dpi >= 144 ? IDB_OROSI_WORDMARK_150 : IDB_OROSI_WORDMARK);
+        m_dpi = (int)SHELL_GetDpi(NULL);
+        UINT id = SHELL_WordmarkIdForDpi(m_dpi);
         m_hWordmark = (HBITMAP)LoadImageW(shell32_hInstance, MAKEINTRESOURCEW(id), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
 
         SHSTOCKICONINFO sii = { sizeof(sii) };

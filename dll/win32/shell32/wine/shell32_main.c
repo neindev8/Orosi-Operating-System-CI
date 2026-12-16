@@ -45,6 +45,7 @@
 #include "pidl.h"
 #include "shell32_main.h"
 #include "shresdef.h"
+#include "shelldpi.h"
 #include "initguid.h"
 #include "shfldr.h"
 
@@ -2391,7 +2392,7 @@ static BOOL SHELL_GetAboutWordmarkTint(COLORREF *pcrTint)
 
 static void SHELL_LoadAboutWordmark(ABOUT_STATE *state, int dpi)
 {
-    UINT id = dpi >= 192 ? IDB_OROSI_WORDMARK_200 : dpi >= 144 ? IDB_OROSI_WORDMARK_150 : IDB_OROSI_WORDMARK;
+    UINT id = SHELL_WordmarkIdForDpi((UINT)dpi);
     DIBSECTION ds;
     COLORREF crTint;
 
@@ -2565,15 +2566,11 @@ static INT_PTR CALLBACK AboutDlgProc( HWND hWnd, UINT msg, WPARAM wParam, LPARAM
 
             if (state)
             {
-                HDC hdc = GetDC(hWnd);
-                int dpi = hdc ? GetDeviceCaps(hdc, LOGPIXELSX) : 96;
+                int dpi = (int)SHELL_GetDpi(hWnd);
                 HWND hSeparator = GetDlgItem(hWnd, IDC_ABOUT_SEPARATOR);
                 RECT rcSeparator;
                 LOGFONTW lf;
                 HFONT hFont;
-
-                if (hdc)
-                    ReleaseDC(hWnd, hdc);
 
                 SHELL_LoadAboutWordmark(state, dpi);
 
@@ -2691,11 +2688,8 @@ static INT_PTR CALLBACK AboutDlgProc( HWND hWnd, UINT msg, WPARAM wParam, LPARAM
 
             if (state)
             {
-                HDC hdc = GetDC(hWnd);
-                int dpi = hdc ? GetDeviceCaps(hdc, LOGPIXELSX) : 96;
+                int dpi = (int)SHELL_GetDpi(hWnd);
 
-                if (hdc)
-                    ReleaseDC(hWnd, hdc);
                 if (state->hbmWordmark)
                     DeleteObject(state->hbmWordmark);
                 state->hbmWordmark = NULL;
