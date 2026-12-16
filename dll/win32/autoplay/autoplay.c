@@ -423,7 +423,6 @@ AutoPlayW([[maybe_unused]] HWND hwnd, [[maybe_unused]] HINSTANCE hinst, LPWSTR p
     /* The first event the user chose for wins; with none, ask, and remember for the broadest one */
     cEvents = GetEvents(Arrival.szRoot, uType, apszEvents);
     pszEvent = apszEvents[cEvents - 1];
-    StringCchCopyW(szChoice, _countof(szChoice), HANDLER_PROMPT);
     for (i = 0; i < cEvents; i++)
     {
         if (ReadChoice(apszEvents[i], szChoice, _countof(szChoice)))
@@ -432,6 +431,9 @@ AutoPlayW([[maybe_unused]] HWND hwnd, [[maybe_unused]] HINSTANCE hinst, LPWSTR p
             break;
         }
     }
+    /* ReadChoice clears the buffer even when nothing is stored: with no choice, ask */
+    if (i == cEvents)
+        StringCchCopyW(szChoice, _countof(szChoice), HANDLER_PROMPT);
 
     if (wcscmp(szChoice, HANDLER_PROMPT) != 0)
     {
