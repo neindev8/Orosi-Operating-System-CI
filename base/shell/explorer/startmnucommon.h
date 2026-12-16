@@ -1,7 +1,7 @@
 /*
  * PROJECT:     Orosi Explorer
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Pieces every Start menu host shares (START-W11-PLAN phase 1b)
+ * PURPOSE:     Pieces every Start menu host shares
  * COPYRIGHT:   Copyright 2026 Leeway Open Software
  */
 
@@ -45,3 +45,7 @@ VOID StartMenuUsage_RecordWindow(IN HWND hWnd);
 /* Power commands (SM2SHUTCMD) with their policy and capability checks */
 BOOL StartMenuPower_IsCommandAllowed(IN INT nCmd);
 VOID StartMenuPower_DoCommand(IN HWND hwndOwner, IN INT nCmd);
+
+/* Menu messages of a tracked shell context menu, for its owner-drawn and dynamic submenus */
+LRESULT StartMenuShellMenu_HandleMessage(IN IContextMenu2 *pMenu2, IN IContextMenu3 *pMenu3,
+                                         IN UINT uMsg, IN WPARAM wParam, IN LPARAM lParam, OUT BOOL &bHandled);

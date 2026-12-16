@@ -238,6 +238,11 @@
 #define IDS_SM2_RENAME_FAILED              851
 #define IDS_SM2_REMOVE                     852
 #define IDS_SM2_SEARCH                     853
+#define IDS_SM3_SEARCH                     854
+#define IDS_SM3_PINNED                     855
+#define IDS_SM3_ALLAPPS                    856
+#define IDS_SM3_RECOMMENDED                857
+#define IDS_SM3_MORE                       858
 
 /* Taskbar grouping combo box. These sit in their own 16-id string-table block (864-879), which no
  * locale but en-US and es-ES defines, so every other language falls back to en-US for the whole
@@ -251,6 +256,32 @@
 #define IDS_TASKBARPROP_MMBUTTONS_ALL      880
 #define IDS_TASKBARPROP_MMBUTTONS_MAIN     881
 #define IDS_TASKBARPROP_MMBUTTONS_OPEN     882
+
+/* Start menu search labels and the Settings name table: their own 16-id blocks (896-975),
+ * defined only by en-US and es-ES so other languages fall back to en-US block by block. */
+#define IDS_SMS_BESTMATCH                  896
+#define IDS_SMS_APPS                       897
+#define IDS_SMS_SETTINGS                   898
+#define IDS_SMS_DOCUMENTS                  899
+#define IDS_SMS_KIND_APP                   900
+#define IDS_SMS_KIND_SETTING               901
+#define IDS_SMS_KIND_FILE                  902
+#define IDS_SMS_NORESULTS                  903
+#define IDS_SM3_ACCOUNTSETTINGS            904
+#define IDS_SM3_SIGNOUT                    905
+#define IDS_SMS_SETTINGS_FIRST             912
+#define IDS_SMS_SETTINGS_LAST              975
+
+#define IDS_SM3_PIN_EXPLORER               976
+#define IDS_SM3_PIN_SETTINGS               977
+#define IDS_SM3_PIN_CONTROL                978
+#define IDS_SM3_PIN_NOTEPAD                979
+#define IDS_SM3_PIN_CALC                   980
+#define IDS_SM3_PIN_PAINT                  981
+#define IDS_SM3_PIN_WORDPAD                982
+#define IDS_SM3_PIN_CMD                    983
+#define IDS_SM3_PIN_TASKMGR                984
+#define IDS_SM3_PIN_MPLAY                  985
 
 /* These values must be synchronized with shell32 */
 #define IDS_ADVANCED_DISPLAY_FAVORITES              30466

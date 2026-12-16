@@ -580,6 +580,7 @@ typedef PVOID BCRYPT_SECRET_HANDLE;
 #define BCRYPT_USE_SYSTEM_PREFERRED_RNG  0x00000002
 
 /* Flags for BCryptOpenAlgorithmProvider */
+#define BCRYPT_PROV_DISPATCH        0x00000001
 #define BCRYPT_ALG_HANDLE_HMAC_FLAG 0x00000008
 
 /* Flags for BCryptEncrypt/BCryptDecrypt */

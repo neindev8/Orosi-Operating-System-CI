@@ -37,6 +37,25 @@ Dns_Ip4AddressToReverseName_W(IN LPWSTR AddressBuffer,
               Address.S_un.S_un_b.s_b1);
 }
 
+static
+VOID
+Ip6AddressToReverseName_W(OUT LPWSTR AddressBuffer,
+                          IN const IN6_ADDR *Address)
+{
+    static const WCHAR Hex[] = L"0123456789abcdef";
+    LPWSTR p = AddressBuffer;
+    INT i;
+
+    for (i = 15; i >= 0; i--)
+    {
+        *p++ = Hex[Address->u.Byte[i] & 0xF];
+        *p++ = L'.';
+        *p++ = Hex[Address->u.Byte[i] >> 4];
+        *p++ = L'.';
+    }
+    wcscpy(p, L"ip6.arpa.");
+}
+
 VOID
 WINAPI
 Dns_SplitHostFromDomainNameW(IN LPWSTR DomainName)
@@ -262,10 +281,11 @@ LookupNodeByAddr(IN LPWSTR pNodeBuffer,
     GUID LookupGuid = SVCID_DNS_TYPE_PTR;
     PIN_ADDR Ip4Addr = Addr;
     WCHAR ReverseBuffer[76];
-    WSAQUERYSETW Restrictions, Reply;
+    WSAQUERYSETW Restrictions;
+    PWSAQUERYSETW Reply;
     DWORD BufferLength;
     INT ErrorCode;
-    HANDLE LookupHandle;
+    HANDLE LookupHandle = NULL;
 
     /* Validate the address */
     if (!Addr) return WSAEFAULT;
@@ -295,8 +315,10 @@ LookupNodeByAddr(IN LPWSTR pNodeBuffer,
         /* Get the reverse name */
         Dns_Ip4AddressToReverseName_W(ReverseBuffer, *Ip4Addr);
     }
-    /* FIXME: Not implemented for now
-    else if ( */
+    else
+    {
+        Ip6AddressToReverseName_W(ReverseBuffer, (PIN6_ADDR)Addr);
+    }
 
     /* By this point we have the Reverse Name, so prepare for lookup */
     RtlZeroMemory(&Restrictions, sizeof(Restrictions));
@@ -312,16 +334,19 @@ LookupNodeByAddr(IN LPWSTR pNodeBuffer,
     if (ErrorCode == ERROR_SUCCESS)
     {
         /* Lookup successful, now get the data */
-        BufferLength = (NI_MAXHOST - 1) * sizeof(WCHAR) + sizeof(Restrictions);
-        ErrorCode = WSALookupServiceNextW(LookupHandle,
-                                          0,
-                                          &BufferLength,
-                                          &Restrictions);
+        BufferLength = sizeof(WSAQUERYSETW) + NI_MAXHOST * sizeof(WCHAR);
+        Reply = HeapAlloc(WsSockHeap, 0, BufferLength);
+        if (!Reply)
+            ErrorCode = WSA_NOT_ENOUGH_MEMORY;
+        else
+            ErrorCode = WSALookupServiceNextW(LookupHandle,
+                                              0,
+                                              &BufferLength,
+                                              Reply);
         if (ErrorCode == ERROR_SUCCESS)
         {
             /* Now check if we have a name back */
-            Reply = Restrictions;
-            if (!Reply.lpszServiceInstanceName)
+            if (!Reply->lpszServiceInstanceName)
             {
                 /* Fail */
                 ErrorCode = WSAHOST_NOT_FOUND;
@@ -332,11 +357,11 @@ LookupNodeByAddr(IN LPWSTR pNodeBuffer,
                 if (OnlyNodeName)
                 {
                     /* Split it and get only the partial host name */
-                    Dns_SplitHostFromDomainNameW(Reply.lpszServiceInstanceName);
+                    Dns_SplitHostFromDomainNameW(Reply->lpszServiceInstanceName);
                 }
 
                 /* Check the length and see if it's within our limit */
-                if (wcslen(Reply.lpszServiceInstanceName) + 1 >
+                if (wcslen(Reply->lpszServiceInstanceName) + 1 >
                     NodeBufferSize)
                 {
                     /* It's not, so fail */
@@ -345,10 +370,12 @@ LookupNodeByAddr(IN LPWSTR pNodeBuffer,
                 else
                 {
                     /* It will fit, let's copy it*/
-                    wcscpy(pNodeBuffer, Reply.lpszServiceInstanceName);
+                    wcscpy(pNodeBuffer, Reply->lpszServiceInstanceName);
                 }
             }
         }
+        if (Reply)
+            HeapFree(WsSockHeap, 0, Reply);
     }
     else if (ErrorCode == WSASERVICE_NOT_FOUND)
     {

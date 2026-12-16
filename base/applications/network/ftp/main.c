@@ -320,7 +320,7 @@ void cmdscanner(int top)
 			printf("ftp> ");
 			(void) fflush(stdout);
 		}
-		if (gets(line) == 0) {
+		if (ftp_gets(line, sizeof(line)) == 0) {
 			if (feof(stdin) || ferror(stdin))
 				quit(0, NULL);
 			break;
@@ -577,4 +577,35 @@ void help(int argc, const char *argv[])
 				c->c_name, c->c_help);
 	}
 	(void) fflush(stdout);
+}
+
+char *ftp_gets(char *buf, size_t size)
+{
+	size_t len;
+	int c;
+
+	if (size == 0 || !fgets(buf, (int)size, stdin))
+		return NULL;
+	len = strlen(buf);
+	if (len && buf[len - 1] == '\n') {
+		buf[len - 1] = '\0';
+		return buf;
+	}
+	if (len + 1 < size)
+		return buf;
+	while ((c = getchar()) != '\n' && c != EOF)
+		;
+	buf[0] = '\0';
+	return buf;
+}
+
+void ftp_getmore(void)
+{
+	size_t len = strlen(line);
+
+	if (len + 2 >= sizeof(line))
+		return;
+	line[len++] = ' ';
+	line[len] = '\0';
+	(void) ftp_gets(&line[len], sizeof(line) - len);
 }

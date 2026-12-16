@@ -214,6 +214,9 @@ add_livecd_shortcut("Disk Management"
 add_livecd_shortcut("Event Viewer"
     "shell:system\\eventvwr.msc" ICON "${envvar_systemroot}\\system32\\mmc.exe" ICON_INDEX 0
     DESTINATION "${dir_startmenu_admintools}")
+add_livecd_shortcut("ODBC Data Sources"
+    "shell:system\\odbcad32.exe" ICON_INDEX 0
+    DESTINATION "${dir_startmenu_admintools}")
 add_livecd_shortcut("Service Manager"
     "shell:system\\services.msc" ICON "${envvar_systemroot}\\system32\\mmc.exe" ICON_INDEX 0
     DESTINATION "${dir_startmenu_admintools}")

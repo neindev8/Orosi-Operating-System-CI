@@ -17,6 +17,8 @@ int getreply(int expecteof);
 int ruserpass(const char *host, char **aname, char **apass, char **aacct);
 char *getpass(const char *prompt);
 void makeargv(void);
+char *ftp_gets(char *buf, size_t size);
+void ftp_getmore(void);
 void domacro(int argc, const char *argv[]);
 void proxtrans(const char *cmd, const char *local, const char *remote);
 int null(void);

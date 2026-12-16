@@ -7,7 +7,7 @@ CAPTION "Reproducción automática"
 FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT "", IDC_DRIVE, 10, 8, 210, 10
-    LTEXT "Elija qué hacer con las unidades extraíbles, las tarjetas de memoria y los discos.", -1, 10, 22, 210, 10
+    LTEXT "Elija qué hacer con las unidades extraíbles, las tarjetas de memoria y los discos.", -1, 10, 20, 210, 17
     PUSHBUTTON "&Abrir la carpeta para ver los archivos", IDC_OPENFOLDER, 10, 38, 210, 18
     PUSHBUTTON "&No realizar ninguna acción", IDC_NOACTION, 10, 60, 210, 18
     AUTOCHECKBOX "&Hacer esto siempre con este tipo de medio", IDC_ALWAYS, 10, 86, 210, 10

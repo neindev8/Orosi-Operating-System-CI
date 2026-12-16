@@ -1405,7 +1405,9 @@ static void LaunchAutoPlay(PCWSTR pszRoot)
     {
         s_dwAutoPlayTick[iDrive] = dwNow ? dwNow : 1;
         WCHAR szArgs[MAX_PATH];
-        StringCchPrintfW(szArgs, _countof(szArgs), L"autoplay.dll,AutoPlayW %s", pszRoot);
+        // rundll32 adds the W itself and calls AutoPlayW with the Unicode command line;
+        // naming AutoPlayW here would make it fall back to an ANSI call
+        StringCchPrintfW(szArgs, _countof(szArgs), L"autoplay.dll,AutoPlay %s", pszRoot);
         ShellExecuteW(NULL, NULL, L"rundll32.exe", szArgs, NULL, SW_SHOWNORMAL);
     }
 }

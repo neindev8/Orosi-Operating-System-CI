@@ -8,6 +8,7 @@
 #pragma once
 
 #define TASKBAR_PIN_CHANGED_MESSAGE L"TaskbarPinningChanged"
+#define START_PIN_CHANGED_MESSAGE   L"StartMenuPinningChanged"
 
 typedef struct _TASKBAR_PIN_ORDER
 {
@@ -22,9 +23,19 @@ typedef BOOL (CALLBACK *TASKBAR_PIN_ENUM_PROC)(PCWSTR pszShortcut,
 
 BOOL TaskbarPin_IsPinnable(PCWSTR pszSource, CStringW *pTarget = NULL);
 BOOL TaskbarPin_IsDisabled();
+BOOL StartPin_IsDisabled();
 BOOL TaskbarPin_ResolveTarget(PCWSTR pszSource, CStringW &Target);
 HRESULT TaskbarPin_Find(PCWSTR pszTarget, CStringW *pShortcut = NULL, PCWSTR pszAppId = NULL);
 HRESULT TaskbarPin_Enum(TASKBAR_PIN_ENUM_PROC pfnCallback, LPARAM lParam);
+HRESULT StartPin_Enum(TASKBAR_PIN_ENUM_PROC pfnCallback, LPARAM lParam); /* the Start menu's pinned list */
+
+typedef struct _START_PIN_DEFAULT
+{
+    PCWSTR pszTarget;
+    UINT uNameId;
+} START_PIN_DEFAULT;
+
+HRESULT StartPin_SeedDefaults(const START_PIN_DEFAULT *pDefaults, SIZE_T cDefaults);
 BOOL TaskbarPin_IsAppIdCopied(PCWSTR pszShortcut);
 HRESULT TaskbarPin_Create(PCWSTR pszSource, CStringW *pShortcut = NULL, HICON hIcon = NULL);
 HRESULT TaskbarPin_Remove(PCWSTR pszTarget, PCWSTR pszAppId = NULL);

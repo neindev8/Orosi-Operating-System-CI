@@ -4,4 +4,5 @@ STRINGTABLE
 BEGIN
     IDS_CPLSYSTEMNAME "Phone and Modem Options"
     IDS_CPLSYSTEMDESCRIPTION "Configure your telephone dialing rules and modem settings."
+    IDS_NOTAVAILABLE "Phone and Modem Options is not available in this version of Orosi yet."
 END

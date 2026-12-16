@@ -9,6 +9,9 @@
 
 #include "lsasrv.h"
 
+#define LSAP_ACCOUNT_RIGHTS_ACCESS \
+    (ACCOUNT_ADJUST_PRIVILEGES | ACCOUNT_ADJUST_SYSTEM_ACCESS | ACCOUNT_VIEW)
+
 /* GLOBALS *****************************************************************/
 
 static RTL_CRITICAL_SECTION PolicyHandleTableLock;
@@ -3082,7 +3085,7 @@ LsarAddAccountRights(
     /* Open the account */
     Status = LsarpOpenAccount(PolicyObject,
                               AccountSid,
-                              0,
+                              LSAP_ACCOUNT_RIGHTS_ACCESS,
                               &AccountObject);
     if (!NT_SUCCESS(Status) && Status != STATUS_OBJECT_NAME_NOT_FOUND)
     {
@@ -3091,10 +3094,16 @@ LsarAddAccountRights(
     }
     else if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
     {
+        if ((PolicyObject->Access & POLICY_CREATE_ACCOUNT) == 0)
+        {
+            Status = STATUS_ACCESS_DENIED;
+            goto done;
+        }
+
         /* Create a new account if it does not yet exist */
         Status = LsarpCreateAccount(PolicyObject,
                                     AccountSid,
-                                    0,
+                                    LSAP_ACCOUNT_RIGHTS_ACCESS,
                                     &AccountObject);
         if (!NT_SUCCESS(Status))
         {
@@ -3128,7 +3137,10 @@ LsarAddAccountRights(
                                        HEAP_ZERO_MEMORY,
                                        PrivilegeSetBufferSize);
         if (PrivilegeSet == NULL)
-            return STATUS_NO_MEMORY;
+        {
+            Status = STATUS_NO_MEMORY;
+            goto done;
+        }
 
         /* Get the privilege set */
         if (Size != 0)
@@ -3286,12 +3298,12 @@ LsarRemoveAccountRights(
         return Status;
     }
 
-    /* Open the account */
+    /* Open the account; a SID without an account has no rights to remove */
     Status = LsarpOpenAccount(PolicyObject,
                               AccountSid,
-                              0,
+                              LSAP_ACCOUNT_RIGHTS_ACCESS | (AllRights ? DELETE : 0),
                               &AccountObject);
-    if (!NT_SUCCESS(Status) && Status != STATUS_OBJECT_NAME_NOT_FOUND)
+    if (!NT_SUCCESS(Status))
     {
         ERR("LsarpOpenAccount returned 0x%08lx\n", Status);
         goto done;
@@ -3315,7 +3327,10 @@ LsarRemoveAccountRights(
                                            HEAP_ZERO_MEMORY,
                                            Size);
             if (PrivilegeSet == NULL)
-                return STATUS_NO_MEMORY;
+            {
+                Status = STATUS_NO_MEMORY;
+                goto done;
+            }
 
             /* Get the privilege set */
             Status = LsapGetObjectAttribute(AccountObject,
@@ -3353,11 +3368,11 @@ LsarRemoveAccountRights(
                         (Index < PrivilegeSet->PrivilegeCount - 1))
                         RtlMoveMemory(&(PrivilegeSet->Privilege[Index]),
                                       &(PrivilegeSet->Privilege[Index + 1]),
-                                      (Index - PrivilegeSet->PrivilegeCount - 1) * sizeof(LUID));
+                                      (PrivilegeSet->PrivilegeCount - Index - 1) * sizeof(LUID_AND_ATTRIBUTES));
 
                     /* Wipe the last entry */
                     RtlZeroMemory(&(PrivilegeSet->Privilege[PrivilegeSet->PrivilegeCount - 1]),
-                                  sizeof(LUID));
+                                  sizeof(LUID_AND_ATTRIBUTES));
 
                     PrivilegeSet->PrivilegeCount--;
                 }
@@ -3382,12 +3397,18 @@ LsarRemoveAccountRights(
         }
 
         /* Get the system access flags, if the attribute exists */
-        Size = 0;
+        Size = sizeof(ACCESS_MASK);
         Status = LsapGetObjectAttribute(AccountObject,
                                         L"ActSysAc",
                                         &SystemAccess,
                                         &Size);
-        if (!NT_SUCCESS(Status) && Status != STATUS_OBJECT_NAME_NOT_FOUND)
+        if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
+        {
+            /* An account without system access flags has none to remove */
+            Size = 0;
+            Status = STATUS_SUCCESS;
+        }
+        if (!NT_SUCCESS(Status))
             goto done;
 
         if ((Size != 0) && (RightsToRemove != 0))

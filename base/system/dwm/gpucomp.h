@@ -95,6 +95,14 @@ BOOL DwmGpuComposeNeedsSurfacePixels(const struct _DWM_WIN *Window);
 BOOL DwmGpuComposeWindow(const struct _DWM_WIN *Window, const BYTE *Pixels,
                          LONG OriginX, LONG OriginY);
 
+/*
+ * Same as DwmGpuComposeWindow, but a window that owns a region only draws
+ * inside it: Pool is the frame's RECTL pool, indexed by RegionRectBase/Count.
+ */
+BOOL DwmGpuComposeWindowRegion(const struct _DWM_WIN *Window, const BYTE *Pixels,
+                               LONG OriginX, LONG OriginY,
+                               const RECTL *Pool, ULONG PoolCount);
+
 /* Blurs the frame behind Rect in place, on the GPU, with no readback. */
 BOOL DwmGpuComposeBlurRect(const RECT *Rect, ULONG Radius);
 

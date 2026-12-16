@@ -252,6 +252,64 @@ IntCompositionIsFrameAtom(_In_ ATOM Atom)
             Atom == AtomDwmCaptionState);
 }
 
+/* Export the window region as backing-relative rectangles. A region that is
+ * too complex for the frame degrades to its bounding box, which still keeps
+ * the window inside its own bounds. Returns the rectangles appended. */
+static ULONG
+IntCompositionExportWindowRegion(_In_ PWND Wnd, _Inout_ PDWM_WIN Window,
+                                 _Out_writes_(Room) PRECTL Out, _In_ ULONG Room,
+                                 _In_ ULONG Base)
+{
+    PREGION Region = REGION_LockRgn(Wnd->hrgnClip);
+    RECTL Box = {0, 0, Window->cx, Window->cy};
+    ULONG Count = 0, Index;
+
+    if (Region == NULL)
+        return 0;
+    if (Room == 0)
+    {
+        ERR("DWM region pool full: window region not exported\n");
+        REGION_UnlockRgn(Region);
+        return 0;
+    }
+    if (Region->rdh.nCount != 0 && Region->rdh.nCount <= DWM_MAX_REGION_RECTS &&
+        Region->rdh.nCount <= Room)
+    {
+        for (Index = 0; Index < Region->rdh.nCount; ++Index)
+        {
+            RECTL R = Region->Buffer[Index];
+
+            R.left = max(R.left, Box.left);
+            R.top = max(R.top, Box.top);
+            R.right = min(R.right, Box.right);
+            R.bottom = min(R.bottom, Box.bottom);
+            if (R.right > R.left && R.bottom > R.top)
+                Out[Count++] = R;
+        }
+    }
+    else if (Room != 0)
+    {
+        RECTL R = Region->rdh.rcBound;
+
+        R.left = max(R.left, Box.left);
+        R.top = max(R.top, Box.top);
+        R.right = min(R.right, Box.right);
+        R.bottom = min(R.bottom, Box.bottom);
+        if (R.right > R.left && R.bottom > R.top)
+            Out[Count++] = R;
+    }
+    REGION_UnlockRgn(Region);
+    if (Count == 0 && Room != 0)
+    {
+        /* An empty region shows nothing: a degenerate rect marks it. */
+        Out[0].left = Out[0].top = Out[0].right = Out[0].bottom = 0;
+        Count = 1;
+    }
+    Window->RegionRectBase = Base;
+    Window->RegionRectCount = Count;
+    return Count;
+}
+
 static ULONG
 IntCompositionCornerRadius(_In_ PWND Wnd)
 {
@@ -3506,6 +3564,8 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         RtlZeroMemory(&g_DwmFrameWindows[count].FrameInsets,
                       sizeof(g_DwmFrameWindows[count].FrameInsets));
         g_DwmFrameWindows[count].CornerRadius = IntCompositionCornerRadius(w);
+        g_DwmFrameWindows[count].RegionRectBase = 0;
+        g_DwmFrameWindows[count].RegionRectCount = 0;
         {
             const RECTL *Client = Held ? &e->Redirect.rcFrontClient : &e->Redirect.rcClient;
 
@@ -3574,6 +3634,14 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
                 g_DwmFrameWindows[count].BlurRectCount = CopyCount;
                 blurRectCount += CopyCount;
             }
+        }
+        if (w->hrgnClip != NULL && !(w->style & WS_MINIMIZE))
+        {
+            blurRectCount += IntCompositionExportWindowRegion(w,
+                                &g_DwmFrameWindows[count],
+                                &g_DwmFrameBlurRects[blurRectCount],
+                                DWM_MAX_BLUR_RECTS - blurRectCount,
+                                blurRectCount);
         }
         {
             BYTE alpha = 255;

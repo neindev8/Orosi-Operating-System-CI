@@ -1,0 +1,5 @@
+add_rc_deps(odbcad32.rc ${REACTOS_SOURCE_DIR}/base/applications/rapps/res/updatedb.ico)
+add_executable(odbcad32 odbcad32.c odbcad32.rc)
+set_module_type(odbcad32 win32gui UNICODE)
+add_importlibs(odbcad32 shell32 msvcrt kernel32)
+add_cd_file(TARGET odbcad32 DESTINATION reactos/system32 FOR all)

@@ -25,6 +25,7 @@ QuickLaunchShortcuts=26, Microsoft\Internet Explorer\Quick Launch
 %SystemRoot%\system32\lntdrv.exe, %LNTDRV_TITLE%, %LNTDRV_DESC%, 0
 %SystemRoot%\system32\diskmgmt.msc, %DISKMGMT_TITLE%, %DISKMGMT_DESC%, 0, , , %SystemRoot%\system32\mmc.exe
 %SystemRoot%\system32\eventvwr.msc, %EVENTVWR_TITLE%, %EVENTVWR_DESC%, 0, , , %SystemRoot%\system32\mmc.exe
+%SystemRoot%\system32\odbcad32.exe, %ODBCAD32_TITLE%, %ODBCAD32_DESC%, 0
 %SystemRoot%\system32\msconfig.exe, %MSCONFIG_TITLE%, %MSCONFIG_DESC%, 0
 %SystemRoot%\regedit.exe, %REGEDIT_TITLE%, %REGEDIT_DESC%, 0
 %SystemRoot%\explorer.exe, %NTOBJECT_TITLE%, %NTOBJECT_DESC%, 0, , "shell:::{845B0FB2-66E0-416B-8F91-314E23F7C12D}", %SystemRoot%\system32\ntobjshex.dll,0
@@ -117,6 +118,8 @@ LNTDRV_TITLE=Orosi Driver Installer
 LNTDRV_DESC=Install drivers from the Microsoft Update Catalog
 EVENTVWR_TITLE=Event Viewer
 EVENTVWR_DESC=Launch Event Viewer
+ODBCAD32_TITLE=ODBC Data Sources
+ODBCAD32_DESC=Maintain ODBC data sources and drivers
 MSCONFIG_TITLE=System Configuration
 MSCONFIG_DESC=Launch System Configuration program
 NTOBJECT_TITLE=NT Object Namespace Explorer
@@ -576,6 +579,8 @@ LNTDRV_TITLE=Instalador de controladores de Orosi
 LNTDRV_DESC=Instala controladores desde el Catálogo de Microsoft Update
 EVENTVWR_TITLE=Visor de sucesos
 EVENTVWR_DESC=Ejecuta el visor de sucesos
+ODBCAD32_TITLE=Orígenes de datos ODBC
+ODBCAD32_DESC=Administra los orígenes de datos y controladores ODBC
 MSCONFIG_TITLE=Configuración del sistema
 MSCONFIG_DESC=Ejecuta la utilidad de configuración del sistema
 NTOBJECT_TITLE=Explorador de objetos NT

@@ -57,6 +57,7 @@ DwmGpuCacheBlurOwner(const DWM_WIN *Window)
     Key.DxGeneration = 0;
     Key.DxUpdateId = 0;
     Key.BlurRectBase = 0;
+    Key.RegionRectBase = 0;
     return Key;
 }
 
@@ -66,12 +67,18 @@ DwmGpuSceneRegionsSame(const DWM_WIN *A, const DWM_WIN *B,
                        const RECTL *BRects, ULONG BCount)
 {
     if (A->BlurRectBase > ACount || A->BlurRectCount > ACount - A->BlurRectBase ||
-        B->BlurRectBase > BCount || B->BlurRectCount > BCount - B->BlurRectBase)
+        B->BlurRectBase > BCount || B->BlurRectCount > BCount - B->BlurRectBase ||
+        A->RegionRectBase > ACount || A->RegionRectCount > ACount - A->RegionRectBase ||
+        B->RegionRectBase > BCount || B->RegionRectCount > BCount - B->RegionRectBase)
         return FALSE;
     return A->BlurRectCount == B->BlurRectCount &&
+           A->RegionRectCount == B->RegionRectCount &&
            (A->BlurRectCount == 0 ||
             memcmp(ARects + A->BlurRectBase, BRects + B->BlurRectBase,
-                   A->BlurRectCount * sizeof(*ARects)) == 0);
+                   A->BlurRectCount * sizeof(*ARects)) == 0) &&
+           (A->RegionRectCount == 0 ||
+            memcmp(ARects + A->RegionRectBase, BRects + B->RegionRectBase,
+                   A->RegionRectCount * sizeof(*ARects)) == 0);
 }
 
 static BOOL
@@ -83,6 +90,7 @@ DwmGpuSceneWindowSame(const DWM_WIN *A, const DWM_WIN *B,
 
     Left.Damaged = Right.Damaged = 0;
     Left.BlurRectBase = Right.BlurRectBase = 0;
+    Left.RegionRectBase = Right.RegionRectBase = 0;
     return memcmp(&Left, &Right, sizeof(Left)) == 0 &&
            DwmGpuSceneRegionsSame(A, B, ARects, ACount, BRects, BCount);
 }
@@ -233,7 +241,7 @@ DwmGpuSceneOcclusion(const DWM_WIN *Windows, ULONG Count,
         Occlusion[Count + 1] = Cover;
         if (Captures && DwmGpuDamageIntersects(&Cover, &Capture))
             SetRectEmpty(&Cover);
-        if (Captures || Window->AnimFlags != 0 ||
+        if (Captures || Window->AnimFlags != 0 || Window->RegionRectCount != 0 ||
             (Window->LayerFlags & DWM_LWA_COLORKEY) ||
             (Window->LayerFlags & (DWM_WINDOW_PREMULTIPLIED_ALPHA | DWM_WINDOW_FRAME_ALPHA)) ||
             (Window->BlurFlags & DWM_BLUR_ENABLE) ||

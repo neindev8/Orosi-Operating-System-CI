@@ -1462,6 +1462,7 @@ DwmGpuComposeLayerMeasured(const DWM_WIN *Window, const BYTE *Pixels,
     }
 
     if (!Client && Window->DxGlobalShare != 0 && Window->DxUpdateId != 0 &&
+        Window->RegionRectCount == 0 &&
         Window->AnimFlags == 0 && Alpha >= 1.0f &&
         !(Window->LayerFlags & DWM_LWA_COLORKEY) &&
         !Premultiplied &&
@@ -2534,6 +2535,82 @@ DwmGpuClipWindowBlurRect(const DWM_WIN *Window, const RECTL *Region,
         return FALSE;
     SetRect(Out, (LONG)Left, (LONG)Top, (LONG)Right, (LONG)Bottom);
     return TRUE;
+}
+
+/* True once this frame's draw has refreshed the window's base texture. */
+static BOOL
+DwmGpuComposeTextureFresh(const DWM_WIN *Window)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < DWM_GPU_TEXTURE_SLOTS; ++Index)
+    {
+        const DWM_GPU_TEXTURE *Slot = &g_composeTextures[Index];
+
+        if (Slot->Texture != 0 && Slot->SurfaceId == Window->SurfaceId && !Slot->Client)
+            return Slot->LastFrame == g_composeFrame && Slot->Generation == Window->Generation;
+    }
+    return FALSE;
+}
+
+BOOL
+DwmGpuComposeWindowRegion(const DWM_WIN *Window, const BYTE *Pixels,
+                          LONG OriginX, LONG OriginY,
+                          const RECTL *Pool, ULONG PoolCount)
+{
+    RECT Clips[DWM_MAX_REGION_RECTS], Saved;
+    DWM_WIN Current;
+    ULONG Count = 0, Index;
+    BOOL Result = TRUE;
+
+    if (Window == NULL || Window->RegionRectCount == 0)
+        return DwmGpuComposeWindow(Window, Pixels, OriginX, OriginY);
+    if (Pool == NULL || Window->RegionRectCount > DWM_MAX_REGION_RECTS ||
+        Window->RegionRectBase > PoolCount ||
+        Window->RegionRectCount > PoolCount - Window->RegionRectBase)
+        return FALSE;
+    for (Index = 0; Index < Window->RegionRectCount; ++Index)
+    {
+        const RECTL *Region = &Pool[Window->RegionRectBase + Index];
+
+        if (Region->right <= Region->left || Region->bottom <= Region->top)
+            continue;
+        if (DwmGpuClipWindowBlurRect(Window, Region, OriginX, OriginY, &Clips[Count]))
+            ++Count;
+    }
+    if (Count == 0)
+        return TRUE;
+    if (DwmD3dIsActive())
+    {
+        DPT_SCOPE Trace = DptBegin(&g_DwmPresentTrace, DPT_WINDOW);
+
+        Result = DwmD3dWindowClipped(Window, Pixels, OriginX, OriginY, Clips, Count);
+        DptEnd(&g_DwmPresentTrace, Trace, Result, 0);
+        return Result;
+    }
+    /* One scissored draw per region rectangle. Draw is the repair rectangle
+     * that every scissor inside the window draw is derived from. */
+    Saved = g_composeDamage.Draw;
+    Current = *Window;
+    for (Index = 0; Result && Index < Count; ++Index)
+    {
+        RECT Draw;
+
+        if (!IntersectRect(&Draw, &Saved, &Clips[Index]))
+            continue;
+        g_composeDamage.Draw = Draw;
+        glScissor(Draw.left, g_composeHeight - Draw.bottom,
+                  Draw.right - Draw.left, Draw.bottom - Draw.top);
+        Result = DwmGpuComposeWindow(&Current, Pixels, OriginX, OriginY);
+        /* The first draw that reaches the texture refreshes it from the
+         * surface; later rectangles must not upload the whole surface again. */
+        if (Result && Current.Damaged != 0 && DwmGpuComposeTextureFresh(Window))
+            Current.Damaged = 0;
+    }
+    g_composeDamage.Draw = Saved;
+    glScissor(Saved.left, g_composeHeight - Saved.bottom,
+              Saved.right - Saved.left, Saved.bottom - Saved.top);
+    return Result;
 }
 
 BOOL

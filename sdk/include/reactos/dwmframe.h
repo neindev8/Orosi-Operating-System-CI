@@ -351,6 +351,7 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_BLUR_REQUEST_TRANSITION      0x00000004u
 #define DWM_BLUR_REQUEST_VALID_FLAGS     0x00000007u
 #define DWM_MAX_BLUR_RECTS               4096u
+#define DWM_MAX_REGION_RECTS             512u
 #define DWM_MAX_NC_EXTEND                4096u
 
 typedef struct _DWM_WIN
@@ -419,6 +420,11 @@ typedef struct _DWM_WIN
      * pixels. Only the rect {left, top, cx - right, cy - bottom} is visible:
      * it is drawn, shadowed, rounded and counted as opaque; the band is not. */
     RECTL FrameInsets;
+    /* Window region (SetWindowRgn) as backing-relative rectangles in the frame's
+     * RECTL array, after the blur rectangles. Only these pixels belong to the
+     * window; count 0 means the window is not regioned. */
+    ULONG RegionRectBase;
+    ULONG RegionRectCount;
 } DWM_WIN, *PDWM_WIN;
 
 typedef struct _DWM_FRAME_HEADER

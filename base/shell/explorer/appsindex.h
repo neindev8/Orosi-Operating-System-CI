@@ -79,8 +79,9 @@ public:
     BOOL WaitReady(DWORD dwMilliseconds);
     VOID Refresh();
 
+    /* Returns NULL when hStop is signalled before the build is done. */
     static CAppsSnapshot *Build(const APPSINDEX_ROOT *pRoots, UINT cRoots,
-                                const LPCWSTR *pExclude, UINT cExclude);
+                                const LPCWSTR *pExclude, UINT cExclude, HANDLE hStop = NULL);
     static WCHAR GroupOf(LPCWSTR pszName);
     static int GetIconIndex(APPSINDEX_ENTRY *pEntry, BOOL bLarge);
 

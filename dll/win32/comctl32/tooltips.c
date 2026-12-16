@@ -223,8 +223,19 @@ TOOLTIPS_InitSystemSettings (TOOLTIPS_INFO *infoPtr)
 /* Win11: a tooltip follows a dark owner, or a dark root window of its tool (the taskbar), and is drawn
    with the dark tooltip colors unless the application chose its own colors. The control themes are
    light unless a control asks for a dark class, so the dark tooltip is drawn directly. */
-#define TOOLTIPS_DARK_BK   RGB(43, 43, 43)
-#define TOOLTIPS_DARK_TEXT RGB(255, 255, 255)
+#define TOOLTIPS_DARK_BK   RGB(33, 33, 33)
+#define TOOLTIPS_DARK_TEXT RGB(120, 120, 120)
+
+/* The desktop's icon list stays light in a dark session, like Windows 11. */
+static BOOL
+TOOLTIPS_IsDesktopWindow (HWND hwnd)
+{
+    WCHAR szClass[16];
+
+    hwnd = hwnd ? GetAncestor(hwnd, GA_ROOT) : NULL;
+    return hwnd && GetClassNameW(hwnd, szClass, ARRAY_SIZE(szClass)) &&
+           (!lstrcmpiW(szClass, L"Progman") || !lstrcmpiW(szClass, L"WorkerW"));
+}
 
 static BOOL
 TOOLTIPS_IsDark (const TOOLTIPS_INFO *infoPtr)
@@ -232,6 +243,9 @@ TOOLTIPS_IsDark (const TOOLTIPS_INFO *infoPtr)
     BOOL bDarkMode = FALSE;
     HWND hwndOwner = GetWindow(infoPtr->hwndSelf, GW_OWNER);
 
+    if (TOOLTIPS_IsDesktopWindow(hwndOwner) ||
+        (infoPtr->nCurrentTool != -1 && TOOLTIPS_IsDesktopWindow(infoPtr->tools[infoPtr->nCurrentTool].hwnd)))
+        return FALSE;
     if (hwndOwner)
         bDarkMode = GetPropW(hwndOwner, L"ReactOS.Dwm.ImmersiveDarkMode") != NULL;
     if (!bDarkMode && infoPtr->nCurrentTool != -1)
@@ -244,12 +258,27 @@ TOOLTIPS_IsDark (const TOOLTIPS_INFO *infoPtr)
            infoPtr->clrText == comctl32_color.clrInfoText;
 }
 
+/* Win11 light tooltip: light fill, 1px border, 3px corners, shadow. Classic themes and applications that
+   chose their own colors keep the stock look. */
+#define TOOLTIPS_LIGHT_BK     RGB(249, 249, 249)
+#define TOOLTIPS_LIGHT_TEXT   RGB(87, 87, 87)
+#define TOOLTIPS_LIGHT_BORDER RGB(229, 229, 229)
+#define TOOLTIPS_DARK_BORDER  RGB(64, 64, 64)
+#define TOOLTIPS_CORNER       6 /* ellipse diameter: 3px radius */
+
+static BOOL
+TOOLTIPS_IsModern (const TOOLTIPS_INFO *infoPtr, DWORD dwStyle)
+{
+    return !(dwStyle & TTS_BALLOON) && !infoPtr->pszTitle && IsThemeActive() &&
+           infoPtr->clrBk == comctl32_color.clrInfoBk && infoPtr->clrText == comctl32_color.clrInfoText;
+}
+
 static HTHEME
 TOOLTIPS_GetTheme (const TOOLTIPS_INFO *infoPtr, DWORD dwStyle, int *pPart)
 {
     int part;
 
-    if (!infoPtr->hTheme || TOOLTIPS_IsDark(infoPtr))
+    if (!infoPtr->hTheme || TOOLTIPS_IsDark(infoPtr) || TOOLTIPS_IsModern(infoPtr, dwStyle))
         return NULL;
 
     if (infoPtr->clrBk != comctl32_color.clrInfoBk ||
@@ -328,6 +357,11 @@ TOOLTIPS_Refresh (const TOOLTIPS_INFO *infoPtr, HDC hdc)
     {
         hBrush = CreateSolidBrush(TOOLTIPS_DARK_BK);
         clrText = TOOLTIPS_DARK_TEXT;
+    }
+    else if (TOOLTIPS_IsModern(infoPtr, dwStyle))
+    {
+        hBrush = CreateSolidBrush(TOOLTIPS_LIGHT_BK);
+        clrText = TOOLTIPS_LIGHT_TEXT;
     }
     else
 #endif
@@ -499,6 +533,21 @@ TOOLTIPS_Refresh (const TOOLTIPS_INFO *infoPtr, HDC hdc)
         rc.right  -= (NORMAL_TEXT_MARGIN_X + infoPtr->rcMargin.right);
         rc.bottom -= (NORMAL_TEXT_MARGIN + infoPtr->rcMargin.bottom);
     }
+
+#ifdef __REACTOS__
+    if (TOOLTIPS_IsDark(infoPtr) || TOOLTIPS_IsModern(infoPtr, dwStyle))
+    {
+        RECT rcAll;
+        HPEN hPen = CreatePen(PS_SOLID, 1, TOOLTIPS_IsDark(infoPtr) ? TOOLTIPS_DARK_BORDER : TOOLTIPS_LIGHT_BORDER);
+        HGDIOBJ hOldPen = SelectObject(hdc, hPen), hOldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+
+        GetClientRect(infoPtr->hwndSelf, &rcAll);
+        RoundRect(hdc, rcAll.left, rcAll.top, rcAll.right, rcAll.bottom, TOOLTIPS_CORNER, TOOLTIPS_CORNER);
+        SelectObject(hdc, hOldBrush);
+        SelectObject(hdc, hOldPen);
+        DeleteObject(hPen);
+    }
+#endif
 
     /* draw text */
 #ifdef __REACTOS__
@@ -987,6 +1036,16 @@ TOOLTIPS_Show (TOOLTIPS_INFO *infoPtr, BOOL track_activate)
     }
 #endif // __REACTOS__
 
+#ifdef __REACTOS__
+    {
+        /* the rounded client border is the only frame of a Win11 tooltip; WS_BORDER would add a square one */
+        LONG wndStyle = GetWindowLongW(infoPtr->hwndSelf, GWL_STYLE);
+        LONG want = (!(style & TTS_BALLOON) && (TOOLTIPS_IsDark(infoPtr) || TOOLTIPS_IsModern(infoPtr, style))) ?
+                    (wndStyle & ~WS_BORDER) : (style & TTS_BALLOON ? (wndStyle & ~WS_BORDER) : (wndStyle | WS_BORDER));
+        if (want != wndStyle)
+            SetWindowLongW(infoPtr->hwndSelf, GWL_STYLE, want);
+    }
+#endif
     AdjustWindowRectEx (&rect, GetWindowLongW (infoPtr->hwndSelf, GWL_STYLE),
 			FALSE, GetWindowLongW (infoPtr->hwndSelf, GWL_EXSTYLE));
 
@@ -1055,8 +1114,23 @@ TOOLTIPS_Show (TOOLTIPS_INFO *infoPtr, BOOL track_activate)
          * it is no longer needed */
     }
 
+#ifdef __REACTOS__
+    if (!(style & TTS_BALLOON) && (TOOLTIPS_IsDark(infoPtr) || TOOLTIPS_IsModern(infoPtr, style)))
+    {
+        /* rounded corners of the Win11 tooltip */
+        SetWindowRgn(infoPtr->hwndSelf,
+                     CreateRoundRectRgn(0, 0, rect.right - rect.left + 1, rect.bottom - rect.top + 1, TOOLTIPS_CORNER, TOOLTIPS_CORNER),
+                     FALSE);
+    }
+    else if (!(style & TTS_BALLOON))
+        SetWindowRgn(infoPtr->hwndSelf, NULL, FALSE);
+#endif
     SetWindowPos (infoPtr->hwndSelf, NULL, rect.left, rect.top,
-        rect.right - rect.left, rect.bottom - rect.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        rect.right - rect.left, rect.bottom - rect.top, SWP_NOZORDER | SWP_NOACTIVATE
+#ifdef __REACTOS__
+        | SWP_FRAMECHANGED
+#endif
+        );
 
     hdr.hwndFrom = infoPtr->hwndSelf;
     hdr.idFrom = toolPtr->uId;
@@ -2614,7 +2688,11 @@ TOOLTIPS_Register (void)
     WNDCLASSW wndClass;
 
     ZeroMemory (&wndClass, sizeof(WNDCLASSW));
+#ifdef __REACTOS__
     wndClass.style         = CS_GLOBALCLASS | CS_DBLCLKS | CS_SAVEBITS;
+#else
+    wndClass.style         = CS_GLOBALCLASS | CS_DBLCLKS | CS_SAVEBITS;
+#endif
     wndClass.lpfnWndProc   = TOOLTIPS_WindowProc;
     wndClass.cbClsExtra    = 0;
     wndClass.cbWndExtra    = sizeof(TOOLTIPS_INFO *);

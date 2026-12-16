@@ -660,6 +660,7 @@
 #define IDC_SHORTCUT_ADVANCED               14022
 #define IDC_SHUTDOWN_ACTION                 14100
 #define IDC_SHUTDOWN_DESC                   14101
+#define IDC_SHUTDOWN_BANNER                 14102
 
 /* Control IDs for IDD_SHORTCUT_EXTENDED_PROPERTIES dialog */
 #define IDC_SHORTEX_RUN_DIFFERENT           14000

@@ -1998,6 +1998,7 @@ OpaqueClientRect(const DWM_WIN *Window, RECT *Rect)
     DWM_GPU_WINDOW_GEOMETRY Owner, Client;
 
     if (Window->DxGlobalShare == 0 || Window->DxUpdateId == 0 || Window->AnimFlags != 0 ||
+        Window->RegionRectCount != 0 ||
         ((Window->LayerFlags & DWM_LWA_ALPHA) && Window->Alpha < 255) ||
         (Window->LayerFlags & (DWM_LWA_COLORKEY | DWM_WINDOW_PREMULTIPLIED_ALPHA |
                                DWM_WINDOW_DX_PREMULTIPLIED_ALPHA)) ||
@@ -2324,6 +2325,35 @@ DwmD3dWindow(const DWM_WIN *Window, const BYTE *Pixels, LONG OriginX, LONG Origi
     if (Client != NULL && !DrawLayer(Window, NULL, TRUE, OriginX, OriginY, Client))
         return FALSE;
     return DrawReplaced(Window, OriginX, OriginY);
+}
+
+BOOL
+DwmD3dWindowClipped(const DWM_WIN *Window, const BYTE *Pixels, LONG OriginX, LONG OriginY,
+                    const RECT *Clips, ULONG ClipCount)
+{
+    /* Narrow the repair clip to one rectangle at a time: every draw of the
+     * canvas is scissored to State.Clip, so the window only reaches its own
+     * region. The clip is restored afterwards. */
+    RepairSet Saved = State.Clip;
+    RECT SavedDraw = State.Draw;
+    BOOL Result = TRUE;
+    for (ULONG Index = 0; Result && Index < ClipCount; ++Index)
+    {
+        RECT Draw;
+        ULONG Count = 0;
+        if (!IntersectRect(&Draw, &SavedDraw, &Clips[Index]))
+            continue;
+        for (ULONG Part = 0; Part < Saved.Count; ++Part)
+            Count += IntersectRect(&State.Clip.Parts[Count], &Saved.Parts[Part], &Clips[Index]) != FALSE;
+        if (Count == 0)
+            continue;
+        State.Clip.Count = Count;
+        State.Draw = Draw;
+        Result = DwmD3dWindow(Window, Pixels, OriginX, OriginY);
+    }
+    State.Clip = Saved;
+    State.Draw = SavedDraw;
+    return Result;
 }
 
 BOOL

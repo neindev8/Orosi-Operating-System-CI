@@ -1,0 +1,79 @@
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+IDD_DSNPAGE DIALOGEX 0, 0, 280, 210
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL "", IDC_DSNLIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_SORTASCENDING | WS_BORDER | WS_TABSTOP, 7, 7, 196, 140
+    PUSHBUTTON "&Add...", IDC_ADD, 210, 7, 63, 14
+    PUSHBUTTON "&Remove", IDC_REMOVE, 210, 25, 63, 14
+    PUSHBUTTON "&Configure...", IDC_CONFIGURE, 210, 43, 63, 14
+    LTEXT "", IDC_DSNHELP, 7, 156, 266, 40
+END
+
+IDD_DRIVERS DIALOGEX 0, 0, 280, 210
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "ODBC drivers installed on this computer:", -1, 7, 7, 266, 10
+    CONTROL "", IDC_DRIVERLIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SORTASCENDING | WS_BORDER | WS_TABSTOP, 7, 20, 266, 176
+END
+
+IDD_ABOUT DIALOGEX 0, 0, 280, 210
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "ODBC components installed on this computer:", -1, 7, 7, 266, 10
+    CONTROL "", IDC_ABOUTLIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | WS_BORDER | WS_TABSTOP, 7, 20, 266, 176
+END
+
+IDD_SELDRIVER DIALOGEX 0, 0, 260, 170
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Create New Data Source"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "Select the driver for the new data source:", -1, 7, 7, 246, 10
+    CONTROL "", IDC_DRIVERLIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_SORTASCENDING | WS_BORDER | WS_TABSTOP, 7, 20, 246, 120
+    DEFPUSHBUTTON "Finish", IDOK, 149, 149, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 203, 149, 50, 14
+END
+
+IDD_DSNEDIT DIALOGEX 0, 0, 260, 100
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "ODBC Data Source Setup"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "Data source &name:", -1, 7, 9, 90, 10
+    EDITTEXT IDC_DSNNAME, 100, 7, 153, 14, ES_AUTOHSCROLL
+    LTEXT "&Description:", -1, 7, 29, 90, 10
+    EDITTEXT IDC_DSNDESC, 100, 27, 153, 14, ES_AUTOHSCROLL
+    LTEXT "Driver:", -1, 7, 49, 90, 10
+    LTEXT "", IDC_DSNDRIVER, 100, 49, 153, 10
+    DEFPUSHBUTTON "OK", IDOK, 149, 79, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 203, 79, 50, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_CPLNAME "ODBC Data Sources"
+    IDS_CPLDESCRIPTION "Add, remove and configure ODBC data sources and drivers."
+    IDS_ADMINTITLE "ODBC Data Source Administrator"
+    IDS_TABUSER "User DSN"
+    IDS_TABSYSTEM "System DSN"
+    IDS_TABFILE "File DSN"
+    IDS_TABDRIVERS "Drivers"
+    IDS_TABABOUT "About"
+    IDS_COLNAME "Name"
+    IDS_COLDRIVER "Driver"
+    IDS_COLFILE "File"
+    IDS_COLDATE "Date"
+    IDS_COLPATH "Location"
+    IDS_COLVERSION "Version"
+    IDS_HELPUSER "A user data source stores how to connect to a data provider. It is visible only to you and can be used only on this computer."
+    IDS_HELPSYSTEM "A system data source stores how to connect to a data provider. It is visible to all users of this computer, including services."
+    IDS_HELPFILE "A file data source is stored in a .dsn file and can be shared by everyone who has the same driver installed."
+    IDS_CONFIRMREMOVE "Are you sure you want to remove the data source ""%s""?"
+    IDS_BADNAME "Enter a data source name. It cannot contain any of these characters: [ ] { } ( ) , ; ? * = ! @ \\ / : "" < > |"
+    IDS_SAVEFAILED "The data source could not be saved. Check that you have permission to change it."
+    IDS_PICKDRIVER "Select a driver first."
+END

@@ -105,7 +105,8 @@ static HRESULT Invoke(IContextMenu *context, UINT offset, PCSTR verb, PCWSTR wid
     return IContextMenu_InvokeCommand(context, (LPCMINVOKECOMMANDINFO)&info);
 }
 
-static UINT CountPins(PCWSTR target, PCWSTR directory)
+/* Pins of the target in one list: list = L"TaskBar" or L"StartMenu" */
+static UINT CountPins(PCWSTR target, PCWSTR directory, PCWSTR list)
 {
     PIDLIST_ABSOLUTE folderPidl = NULL;
     WCHAR folder[MAX_PATH], pattern[MAX_PATH], path[MAX_PATH], buffer[MAX_PATH];
@@ -121,7 +122,7 @@ static UINT CountPins(PCWSTR target, PCWSTR directory)
     ok(gotPath, "Pin folder has no filesystem path\n");
     if (!gotPath)
         return UINT_MAX;
-    hr = StringCchPrintfW(pattern, ARRAYSIZE(pattern), L"%s\\TaskBar\\*.lnk", folder);
+    hr = StringCchPrintfW(pattern, ARRAYSIZE(pattern), L"%s\\%s\\*.lnk", folder, list);
     find = SUCCEEDED(hr) ? FindFirstFileW(pattern, &data) : INVALID_HANDLE_VALUE;
     if (find != INVALID_HANDLE_VALUE)
     {
@@ -131,7 +132,7 @@ static UINT CountPins(PCWSTR target, PCWSTR directory)
             IPersistFile *file = NULL;
             if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
                 continue;
-            hr = StringCchPrintfW(path, ARRAYSIZE(path), L"%s\\TaskBar\\%s", folder, data.cFileName);
+            hr = StringCchPrintfW(path, ARRAYSIZE(path), L"%s\\%s\\%s", folder, list, data.cFileName);
             if (SUCCEEDED(hr))
                 hr = CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&link);
             if (SUCCEEDED(hr))
@@ -168,10 +169,10 @@ START_TEST(StartMenuPin)
     PIDLIST_ABSOLUTE pidl = NULL;
     IStartMenuPinnedList *pins = NULL;
     IShellItem *item = NULL;
-    IContextMenu *first = NULL, *stale = NULL, *unpin = NULL;
+    IContextMenu *first = NULL, *stale = NULL, *unpin = NULL, *start = NULL;
     IShellMenu *menuband = NULL;
-    HMENU firstMenu = NULL, staleMenu = NULL, unpinMenu = NULL;
-    UINT commands, firstId, staleId, unpinId;
+    HMENU firstMenu = NULL, staleMenu = NULL, unpinMenu = NULL, startMenu = NULL;
+    UINT commands, firstId, staleId, unpinId, startId;
     HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     ok(SUCCEEDED(hr), "CoInitializeEx: %08lx\n", hr);
     if (FAILED(hr))
@@ -224,33 +225,54 @@ START_TEST(StartMenuPin)
     if (staleId == UINT_MAX) goto cleanup;
 
     REQUIRE(Invoke(first, firstId, NULL, NULL));
-    ok(CountPins(target, directory) == 1, "First pin did not create exactly one shortcut\n");
+    ok(CountPins(target, directory, L"TaskBar") == 1, "First pin did not create exactly one shortcut\n");
     REQUIRE(Invoke(stale, staleId, NULL, NULL));
-    ok(CountPins(target, directory) == 1, "Stale Pin command toggled or duplicated the pin\n");
+    ok(CountPins(target, directory, L"TaskBar") == 1, "Stale Pin command toggled or duplicated the pin\n");
     REQUIRE(IContextMenu_GetCommandString(first, firstId, GCS_VERBW, NULL, (LPSTR)verb, ARRAYSIZE(verb)));
     ok(!lstrcmpW(verb, L"taskbarpin"), "Canonical verb changed while its menu was open\n");
     REQUIRE(IContextMenu_GetCommandString(first, firstId, GCS_VALIDATEW, NULL, NULL, 0));
     REQUIRE(Invoke(first, firstId, "taskbarpin", NULL));
-    ok(CountPins(target, directory) == 1, "Canonical Pin command toggled or duplicated the pin\n");
+    ok(CountPins(target, directory, L"TaskBar") == 1, "Canonical Pin command toggled or duplicated the pin\n");
 
     REQUIRE(CreatePinContext(pidl, &unpin, &unpinMenu, &commands));
     unpinId = FindVerb(unpin, commands, L"taskbarunpin");
     ok(unpinId != UINT_MAX, "Unpin verb absent after pinning\n");
     if (unpinId == UINT_MAX) goto cleanup;
     REQUIRE(IStartMenuPinnedList_RemoveFromList(pins, item));
-    ok(CountPins(target, directory) == 0, "RemoveFromList left a taskbar pin\n");
+    ok(CountPins(target, directory, L"TaskBar") == 0, "RemoveFromList left a taskbar pin\n");
     hr = IStartMenuPinnedList_RemoveFromList(pins, item);
     ok(hr == S_OK, "Second removal: %08lx\n", hr);
     REQUIRE(Invoke(unpin, unpinId, NULL, NULL));
-    ok(CountPins(target, directory) == 0, "Stale Unpin command pinned the app again\n");
+    ok(CountPins(target, directory, L"TaskBar") == 0, "Stale Unpin command pinned the app again\n");
     REQUIRE(Invoke(first, firstId, "taskbarpin", NULL));
     REQUIRE(Invoke(unpin, unpinId, "invalid-ansi-verb", L"taskbarunpin"));
-    ok(CountPins(target, directory) == 0, "Unicode unpin did not remove the pin\n");
+    ok(CountPins(target, directory, L"TaskBar") == 0, "Unicode unpin did not remove the pin\n");
     ok(GetFileAttributesW(shortcut) != INVALID_FILE_ATTRIBUTES, "Unpin deleted the source shortcut\n");
     ok(GetFileAttributesW(target) != INVALID_FILE_ATTRIBUTES, "Unpin deleted the executable\n");
 
+    /* The Start list: same handler, its own folder, both lists cleared by RemoveFromList */
+    REQUIRE(CreatePinContext(pidl, &start, &startMenu, &commands));
+    startId = FindVerb(start, commands, L"startpin");
+    ok(startId != UINT_MAX, "Pin to Start verb absent from filesystem context menu\n");
+    if (startId == UINT_MAX) goto cleanup;
+    ok(startId != firstId, "Start and taskbar pin commands share an id\n");
+    REQUIRE(Invoke(start, startId, NULL, NULL));
+    ok(CountPins(target, directory, L"StartMenu") == 1, "Start pin did not create exactly one shortcut\n");
+    ok(CountPins(target, directory, L"TaskBar") == 0, "Start pin touched the taskbar list\n");
+    REQUIRE(Invoke(start, startId, "startunpin", NULL));
+    ok(CountPins(target, directory, L"StartMenu") == 0, "startunpin did not remove the Start pin\n");
+    REQUIRE(Invoke(start, startId, "startpin", NULL));
+    REQUIRE(Invoke(first, firstId, "taskbarpin", NULL));
+    ok(CountPins(target, directory, L"StartMenu") == 1 && CountPins(target, directory, L"TaskBar") == 1, "Pinning to both lists\n");
+    REQUIRE(IStartMenuPinnedList_RemoveFromList(pins, item));
+    ok(CountPins(target, directory, L"StartMenu") == 0, "RemoveFromList left a Start pin\n");
+    ok(CountPins(target, directory, L"TaskBar") == 0, "RemoveFromList left a taskbar pin\n");
+    ok(GetFileAttributesW(shortcut) != INVALID_FILE_ATTRIBUTES, "Start unpin deleted the source shortcut\n");
+
 cleanup:
     if (pins && item) IStartMenuPinnedList_RemoveFromList(pins, item);
+    if (startMenu) DestroyMenu(startMenu);
+    if (start) IContextMenu_Release(start);
     if (unpinMenu) DestroyMenu(unpinMenu);
     if (staleMenu) DestroyMenu(staleMenu);
     if (firstMenu) DestroyMenu(firstMenu);

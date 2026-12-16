@@ -1,0 +1,79 @@
+LANGUAGE LANG_SPANISH, SUBLANG_NEUTRAL
+
+IDD_DSNPAGE DIALOGEX 0, 0, 280, 210
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL "", IDC_DSNLIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_SORTASCENDING | WS_BORDER | WS_TABSTOP, 7, 7, 196, 140
+    PUSHBUTTON "&Agregar...", IDC_ADD, 210, 7, 63, 14
+    PUSHBUTTON "&Quitar", IDC_REMOVE, 210, 25, 63, 14
+    PUSHBUTTON "&Configurar...", IDC_CONFIGURE, 210, 43, 63, 14
+    LTEXT "", IDC_DSNHELP, 7, 156, 266, 40
+END
+
+IDD_DRIVERS DIALOGEX 0, 0, 280, 210
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "Controladores ODBC instalados en este equipo:", -1, 7, 7, 266, 10
+    CONTROL "", IDC_DRIVERLIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SORTASCENDING | WS_BORDER | WS_TABSTOP, 7, 20, 266, 176
+END
+
+IDD_ABOUT DIALOGEX 0, 0, 280, 210
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "Componentes ODBC instalados en este equipo:", -1, 7, 7, 266, 10
+    CONTROL "", IDC_ABOUTLIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | WS_BORDER | WS_TABSTOP, 7, 20, 266, 176
+END
+
+IDD_SELDRIVER DIALOGEX 0, 0, 260, 170
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Crear nuevo origen de datos"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "Seleccione el controlador del nuevo origen de datos:", -1, 7, 7, 246, 10
+    CONTROL "", IDC_DRIVERLIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_SORTASCENDING | WS_BORDER | WS_TABSTOP, 7, 20, 246, 120
+    DEFPUSHBUTTON "Finalizar", IDOK, 149, 149, 50, 14
+    PUSHBUTTON "Cancelar", IDCANCEL, 203, 149, 50, 14
+END
+
+IDD_DSNEDIT DIALOGEX 0, 0, 260, 100
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Configuración del origen de datos ODBC"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "&Nombre del origen de datos:", -1, 7, 9, 90, 10
+    EDITTEXT IDC_DSNNAME, 100, 7, 153, 14, ES_AUTOHSCROLL
+    LTEXT "&Descripción:", -1, 7, 29, 90, 10
+    EDITTEXT IDC_DSNDESC, 100, 27, 153, 14, ES_AUTOHSCROLL
+    LTEXT "Controlador:", -1, 7, 49, 90, 10
+    LTEXT "", IDC_DSNDRIVER, 100, 49, 153, 10
+    DEFPUSHBUTTON "Aceptar", IDOK, 149, 79, 50, 14
+    PUSHBUTTON "Cancelar", IDCANCEL, 203, 79, 50, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_CPLNAME "Orígenes de datos ODBC"
+    IDS_CPLDESCRIPTION "Agrega, quita y configura orígenes de datos y controladores ODBC."
+    IDS_ADMINTITLE "Administrador de orígenes de datos ODBC"
+    IDS_TABUSER "DSN de usuario"
+    IDS_TABSYSTEM "DSN de sistema"
+    IDS_TABFILE "DSN de archivo"
+    IDS_TABDRIVERS "Controladores"
+    IDS_TABABOUT "Acerca de"
+    IDS_COLNAME "Nombre"
+    IDS_COLDRIVER "Controlador"
+    IDS_COLFILE "Archivo"
+    IDS_COLDATE "Fecha"
+    IDS_COLPATH "Ubicación"
+    IDS_COLVERSION "Versión"
+    IDS_HELPUSER "Un origen de datos de usuario guarda cómo conectarse a un proveedor de datos. Solo usted lo ve y solo se puede usar en este equipo."
+    IDS_HELPSYSTEM "Un origen de datos de sistema guarda cómo conectarse a un proveedor de datos. Lo ven todos los usuarios de este equipo, incluidos los servicios."
+    IDS_HELPFILE "Un origen de datos de archivo se guarda en un archivo .dsn y lo puede usar cualquiera que tenga instalado el mismo controlador."
+    IDS_CONFIRMREMOVE "¿Seguro que desea quitar el origen de datos ""%s""?"
+    IDS_BADNAME "Escriba un nombre de origen de datos. No puede contener ninguno de estos caracteres: [ ] { } ( ) , ; ? * = ! @ \\ / : "" < > |"
+    IDS_SAVEFAILED "No se pudo guardar el origen de datos. Compruebe que tiene permiso para cambiarlo."
+    IDS_PICKDRIVER "Seleccione primero un controlador."
+END

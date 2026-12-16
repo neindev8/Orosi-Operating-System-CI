@@ -7,7 +7,7 @@ CAPTION "AutoPlay"
 FONT 8, "MS Shell Dlg"
 BEGIN
     LTEXT "", IDC_DRIVE, 10, 8, 210, 10
-    LTEXT "Choose what to do with removable drives, memory cards and discs.", -1, 10, 22, 210, 10
+    LTEXT "Choose what to do with removable drives, memory cards and discs.", -1, 10, 20, 210, 17
     PUSHBUTTON "&Open folder to view files", IDC_OPENFOLDER, 10, 38, 210, 18
     PUSHBUTTON "&Take no action", IDC_NOACTION, 10, 60, 210, 18
     AUTOCHECKBOX "&Always do this for this kind of media", IDC_ALWAYS, 10, 86, 210, 10

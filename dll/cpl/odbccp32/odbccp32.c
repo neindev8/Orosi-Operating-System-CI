@@ -8,55 +8,35 @@
 #include "odbccp32.h"
 
 HINSTANCE hApplet = NULL;
-APPLET_PROC ODBCProc = NULL;
-HMODULE hLibrary = NULL;
-
 
 LONG
 CALLBACK
 CPlApplet(HWND hwndCpl,
           UINT uMsg,
-          LPARAM lParam1,
+          [[maybe_unused]] LPARAM lParam1,
           LPARAM lParam2)
 {
+    CPLINFO *CPlInfo;
+
     switch (uMsg)
     {
         case CPL_INIT:
             return TRUE;
 
+        case CPL_GETCOUNT:
+            return 1;
+
+        case CPL_INQUIRE:
+            CPlInfo = (CPLINFO*)lParam2;
+            CPlInfo->lData = 0;
+            CPlInfo->idIcon = IDI_CPLODBC;
+            CPlInfo->idName = IDS_CPLNAME;
+            CPlInfo->idInfo = IDS_CPLDESCRIPTION;
+            return 0;
+
         case CPL_DBLCLK:
-        {
-            if (ODBCProc == NULL)
-            {
-                TCHAR szBuffer[MAX_PATH];
-
-                if (ExpandEnvironmentStrings(_T("%systemroot%\\system32\\odbccp32.dll"),
-                                             szBuffer,
-                                             sizeof(szBuffer) / sizeof(TCHAR)) > 0)
-                {
-                    hLibrary = LoadLibrary(szBuffer);
-                    if (hLibrary)
-                    {
-                        ODBCProc = (APPLET_PROC)GetProcAddress(hLibrary, "ODBCCPlApplet");
-                    }
-                }
-            }
-
-            if (ODBCProc)
-            {
-                return ODBCProc(hwndCpl, uMsg, lParam1, lParam2);
-            }
-            else
-            {
-                if (hLibrary)
-                {
-                    FreeLibrary(hLibrary);
-                }
-
-                TerminateProcess(GetCurrentProcess(), -1);
-                return (LONG)-1;
-            }
-        }
+            ShowAdministrator(hwndCpl);
+            return 0;
     }
 
     return FALSE;

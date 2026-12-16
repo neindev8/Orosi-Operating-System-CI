@@ -3,6 +3,7 @@ spec2def(odbccp32.dll odbccp32.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
     odbccp32.c
+    odbccp32.rc
     ${CMAKE_CURRENT_BINARY_DIR}/odbccp32_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/odbccp32.def)
 

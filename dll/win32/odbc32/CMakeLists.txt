@@ -4,6 +4,7 @@ spec2def(odbc32.dll odbc32.spec ADD_IMPORTLIB)
 list(APPEND SOURCE
     proxyodbc.c
     unixlib.h
+    odbc32.rc
     ${CMAKE_CURRENT_BINARY_DIR}/odbc32_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/odbc32.def)
 

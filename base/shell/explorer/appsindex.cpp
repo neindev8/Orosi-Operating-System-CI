@@ -180,18 +180,24 @@ AppsIsLauncher(LPCWSTR pszFile)
     return lstrcmpiW(pszExt, L".lnk") == 0 || lstrcmpiW(pszExt, L".url") == 0;
 }
 
+static BOOL
+AppsStopped(HANDLE hStop)
+{
+    return hStop && WaitForSingleObject(hStop, 0) == WAIT_OBJECT_0;
+}
+
 /* Adds the shortcuts in pszDir to List. Subfolders are added as folder entries when
    pFolders is not NULL, or flattened into List when it is (contents of a top folder). */
 static VOID
 AppsEnumDir(LPCWSTR pszDir, BOOL bCommon, BOOL bFilesOnly,
             CAtlArray<APPSINDEX_ENTRY*> &List, CAtlArray<APPSINDEX_ENTRY*> *pFolders,
-            const LPCWSTR *pExclude, UINT cExclude, UINT Depth)
+            const LPCWSTR *pExclude, UINT cExclude, UINT Depth, HANDLE hStop)
 {
     WCHAR szSpec[MAX_PATH], szIni[MAX_PATH];
     WIN32_FIND_DATAW wfd;
     BOOL bHasIni = FALSE;
 
-    if (Depth > 16 || FAILED(StringCchPrintfW(szSpec, _countof(szSpec), L"%s\\*", pszDir)))
+    if (AppsStopped(hStop) || Depth > 16 || FAILED(StringCchPrintfW(szSpec, _countof(szSpec), L"%s\\*", pszDir)))
         return;
     StringCchPrintfW(szIni, _countof(szIni), L"%s\\desktop.ini", pszDir);
 
@@ -201,6 +207,9 @@ AppsEnumDir(LPCWSTR pszDir, BOOL bCommon, BOOL bFilesOnly,
 
     do
     {
+        /* A slow or redirected folder must not hold up Shutdown */
+        if (AppsStopped(hStop))
+            break;
         if (wfd.cFileName[0] == L'.' &&
             (!wfd.cFileName[1] || (wfd.cFileName[1] == L'.' && !wfd.cFileName[2])))
         {
@@ -224,7 +233,7 @@ AppsEnumDir(LPCWSTR pszDir, BOOL bCommon, BOOL bFilesOnly,
                 continue;
             if (!pFolders)
             {
-                AppsEnumDir(szFull, bCommon, FALSE, List, NULL, pExclude, cExclude, Depth + 1);
+                AppsEnumDir(szFull, bCommon, FALSE, List, NULL, pExclude, cExclude, Depth + 1, hStop);
                 continue;
             }
 
@@ -242,7 +251,7 @@ AppsEnumDir(LPCWSTR pszDir, BOOL bCommon, BOOL bFilesOnly,
                                    wfd.ftCreationTime.dwLowDateTime;
                 pFolders->Add(pFolder);
             }
-            AppsEnumDir(szFull, bCommon, FALSE, pFolder->Children, NULL, pExclude, cExclude, Depth + 1);
+            AppsEnumDir(szFull, bCommon, FALSE, pFolder->Children, NULL, pExclude, cExclude, Depth + 1, hStop);
             continue;
         }
 
@@ -296,7 +305,8 @@ AppsDedup(CAtlArray<APPSINDEX_ENTRY*> &List)
 }
 
 CAppsSnapshot *
-CAppsIndex::Build(const APPSINDEX_ROOT *pRoots, UINT cRoots, const LPCWSTR *pExclude, UINT cExclude)
+CAppsIndex::Build(const APPSINDEX_ROOT *pRoots, UINT cRoots, const LPCWSTR *pExclude, UINT cExclude,
+                  HANDLE hStop)
 {
     DWORD dwStart = GetTickCount();
     CAppsSnapshot *pSnap = new CAppsSnapshot();
@@ -307,7 +317,14 @@ CAppsIndex::Build(const APPSINDEX_ROOT *pRoots, UINT cRoots, const LPCWSTR *pExc
         if (pRoots[i].Path.IsEmpty())
             continue;
         AppsEnumDir(pRoots[i].Path, pRoots[i].bCommon, pRoots[i].bFilesOnly,
-                    pSnap->Entries, &Folders, pExclude, cExclude, 0);
+                    pSnap->Entries, &Folders, pExclude, cExclude, 0, hStop);
+    }
+    if (AppsStopped(hStop))
+    {
+        for (SIZE_T i = 0; i < Folders.GetCount(); i++)
+            delete Folders[i];
+        pSnap->Release();
+        return NULL;
     }
     AppsDedup(pSnap->Entries);
 
@@ -526,10 +543,12 @@ CAppsIndex::Run()
             Handles[2 + cWatch++] = h;
     }
 
-    Publish(Build(m_Roots.GetData(), (UINT)m_Roots.GetCount(),
-                  Exclude.GetData(), (UINT)Exclude.GetCount()));
+    CAppsSnapshot *pSnap = Build(m_Roots.GetData(), (UINT)m_Roots.GetCount(),
+                                 Exclude.GetData(), (UINT)Exclude.GetCount(), m_hStop);
+    if (pSnap)
+        Publish(pSnap);
 
-    for (;;)
+    while (pSnap)
     {
         DWORD cHandles = 2 + cWatch;
         DWORD Wait = WaitForMultipleObjects(cHandles, Handles, FALSE, INFINITE);
@@ -566,8 +585,10 @@ CAppsIndex::Run()
         if (bStop)
             break;
 
-        Publish(Build(m_Roots.GetData(), (UINT)m_Roots.GetCount(),
-                      Exclude.GetData(), (UINT)Exclude.GetCount()));
+        pSnap = Build(m_Roots.GetData(), (UINT)m_Roots.GetCount(),
+                      Exclude.GetData(), (UINT)Exclude.GetCount(), m_hStop);
+        if (pSnap)
+            Publish(pSnap);
     }
 
     for (DWORD i = 0; i < cWatch; i++)
