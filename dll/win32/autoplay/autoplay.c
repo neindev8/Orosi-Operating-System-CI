@@ -173,7 +173,7 @@ AudioCdEvent(PCWSTR pszRoot)
     BOOL bAudio = FALSE, bData = FALSE;
     HANDLE hDevice;
 
-    if (FAILED(StringCchPrintfW(szDevice, _countof(szDevice), L"\\.\%c:", pszRoot[0])))
+    if (FAILED(StringCchPrintfW(szDevice, _countof(szDevice), L"\\\\.\\%c:", pszRoot[0])))
         return NULL;
     hDevice = CreateFileW(szDevice, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     if (hDevice == INVALID_HANDLE_VALUE)
