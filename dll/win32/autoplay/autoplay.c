@@ -16,6 +16,8 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
+#include <winioctl.h>
+#include <ntddcdrm.h>
 #include <strsafe.h>
 
 #include "resource.h"
@@ -161,32 +163,42 @@ ContentEvent(PCWSTR pszRoot)
     }
 }
 
-/* An audio CD shows its tracks as .cda files; with data next to them it is an enhanced CD */
+/* An audio CD has audio tracks in its table of contents; with a data track as well it is an enhanced CD */
 static PCWSTR
 AudioCdEvent(PCWSTR pszRoot)
 {
-    WCHAR szPattern[MAX_PATH];
-    WIN32_FIND_DATAW fd;
-    BOOL bTracks = FALSE, bData = FALSE;
-    HANDLE hFind;
+    WCHAR szDevice[8];
+    CDROM_TOC Toc;
+    DWORD cbReturned = 0, cTracks, i;
+    BOOL bAudio = FALSE, bData = FALSE;
+    HANDLE hDevice;
 
-    if (FAILED(StringCchPrintfW(szPattern, _countof(szPattern), L"%s*", pszRoot)))
+    if (FAILED(StringCchPrintfW(szDevice, _countof(szDevice), L"\\.\%c:", pszRoot[0])))
         return NULL;
-    hFind = FindFirstFileExW(szPattern, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL, 0);
-    if (hFind == INVALID_HANDLE_VALUE)
+    hDevice = CreateFileW(szDevice, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (hDevice == INVALID_HANDLE_VALUE)
         return NULL;
-    do
+
+    ZeroMemory(&Toc, sizeof(Toc));
+    if (DeviceIoControl(hDevice, IOCTL_CDROM_READ_TOC, NULL, 0, &Toc, sizeof(Toc), &cbReturned, NULL) &&
+        cbReturned > FIELD_OFFSET(CDROM_TOC, TrackData) && Toc.LastTrack >= Toc.FirstTrack)
     {
-        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L".."))
-            continue;
-        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !_wcsicmp(PathFindExtensionW(fd.cFileName), L".cda"))
-            bTracks = TRUE;
-        else
-            bData = TRUE;
-    } while (FindNextFileW(hFind, &fd));
-    FindClose(hFind);
+        /* Only the entries the drive returned, never past the lead-out slot */
+        cTracks = min((DWORD)(Toc.LastTrack - Toc.FirstTrack + 1),
+                      (DWORD)((cbReturned - FIELD_OFFSET(CDROM_TOC, TrackData)) / sizeof(TRACK_DATA)));
+        cTracks = min(cTracks, (DWORD)(MAXIMUM_NUMBER_TRACKS - 1));
+        for (i = 0; i < cTracks; i++)
+        {
+            /* Control bit 2 marks a data track */
+            if (Toc.TrackData[i].Control & 0x4)
+                bData = TRUE;
+            else
+                bAudio = TRUE;
+        }
+    }
+    CloseHandle(hDevice);
 
-    if (!bTracks)
+    if (!bAudio)
         return NULL;
     return bData ? L"PlayEnhancedCDOnArrival" : L"PlayCDAudioOnArrival";
 }
@@ -200,19 +212,22 @@ GetEvents(PCWSTR pszRoot, UINT uType, PCWSTR apszEvents[MAX_EVENTS])
 
     if (uType == DRIVE_CDROM)
     {
-        /* A movie or audio disc has its own choice and never falls back to the drive one */
-        if (HasFolder(pszRoot, L"VIDEO_TS"))
-            pszEvent = L"PlayDVDMovieOnArrival";
-        else if (HasFolder(pszRoot, L"BDMV"))
-            pszEvent = L"PlayBluRayOnArrival";
-        else if (HasFolder(pszRoot, L"AUDIO_TS"))
-            pszEvent = L"PlayDVDAudioOnArrival";
-        else if (HasFolder(pszRoot, L"MPEGAV"))
-            pszEvent = L"PlayVideoCDMovieOnArrival";
-        else if (HasFolder(pszRoot, L"MPEG2"))
-            pszEvent = L"PlaySuperVideoCDMovieOnArrival";
-        else
-            pszEvent = AudioCdEvent(pszRoot);
+        /* A movie or audio disc has its own choice and never falls back to the drive one;
+           audio tracks come first, as an enhanced CD also carries files */
+        pszEvent = AudioCdEvent(pszRoot);
+        if (!pszEvent)
+        {
+            if (HasFolder(pszRoot, L"VIDEO_TS"))
+                pszEvent = L"PlayDVDMovieOnArrival";
+            else if (HasFolder(pszRoot, L"BDMV"))
+                pszEvent = L"PlayBluRayOnArrival";
+            else if (HasFolder(pszRoot, L"AUDIO_TS"))
+                pszEvent = L"PlayDVDAudioOnArrival";
+            else if (HasFolder(pszRoot, L"MPEGAV"))
+                pszEvent = L"PlayVideoCDMovieOnArrival";
+            else if (HasFolder(pszRoot, L"MPEG2"))
+                pszEvent = L"PlaySuperVideoCDMovieOnArrival";
+        }
         if (pszEvent)
         {
             apszEvents[cEvents++] = pszEvent;
@@ -414,9 +429,13 @@ AutoPlayW([[maybe_unused]] HWND hwnd, [[maybe_unused]] HINSTANCE hinst, LPWSTR p
     uType = GetDriveTypeW(Arrival.szRoot);
     if (uType != DRIVE_REMOVABLE && uType != DRIVE_CDROM)
         return;
-    /* A disc drive without a disc, or a reader without a card, has no volume to show */
-    if (!GetVolumeInformationW(Arrival.szRoot, NULL, 0, NULL, NULL, NULL, NULL, 0))
+    /* A disc drive without a disc, or a reader without a card, has no volume to show;
+       an audio CD has no file system but plays */
+    if (!GetVolumeInformationW(Arrival.szRoot, NULL, 0, NULL, NULL, NULL, NULL, 0) &&
+        (uType != DRIVE_CDROM || !AudioCdEvent(Arrival.szRoot)))
+    {
         return;
+    }
     if (AutoPlayDisabled(Arrival.szRoot))
         return;
 
