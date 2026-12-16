@@ -386,7 +386,7 @@ AutoPlayDlgProc(HWND hDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
     return FALSE;
 }
 
-/* rundll32 autoplay.dll,AutoPlayW X:\  - the desktop runs it when a removable drive arrives */
+/* rundll32 autoplay.dll,AutoPlay X:\  - the desktop runs it when a removable drive arrives */
 VOID WINAPI
 AutoPlayW([[maybe_unused]] HWND hwnd, [[maybe_unused]] HINSTANCE hinst, LPWSTR pszCmdLine, [[maybe_unused]] int nCmdShow)
 {
