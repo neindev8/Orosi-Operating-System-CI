@@ -45,7 +45,6 @@
 #include "pidl.h"
 #include "shell32_main.h"
 #include "shresdef.h"
-#include "shelldpi.h"
 #include "initguid.h"
 #include "shfldr.h"
 
@@ -1263,6 +1262,7 @@ HRESULT WINAPI SHCreateDataObject(PCIDLIST_ABSOLUTE pidl_folder, UINT count, PCU
 #include "pidl.h"
 #include "shell32_main.h"
 #include "shresdef.h"
+#include "shelldpi.h"
 
 #include <wine/debug.h>
 #include <wine/unicode.h>
