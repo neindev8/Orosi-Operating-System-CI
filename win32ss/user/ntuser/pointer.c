@@ -44,6 +44,7 @@ typedef struct _POINTER_TOUCH_SLOT
     POINT Pt;
     HWND hwndTopLevel;
     DWORD FeedbackTime;
+    HWND hwndFeedback;
 } POINTER_TOUCH_SLOT, *PPOINTER_TOUCH_SLOT;
 
 typedef struct _POINTER_TOUCH_SOURCE
@@ -274,7 +275,9 @@ PointerPost(
 /* Moves are reported to the shell at most this often, in milliseconds */
 #define POINTER_FEEDBACK_INTERVAL 16
 
-/* Contact visualization: the shell window draws a spot under each contact */
+/* Contact visualization: the shell window draws a spot under each contact.
+   The shell that saw the contact go down gets its moves and its lift, even when
+   the setting is turned off or the input desktop changes in between. */
 static
 VOID
 PointerFeedback(
@@ -282,35 +285,37 @@ PointerFeedback(
     _In_ DWORD Time)
 {
     PDESKTOP pdesk = gpdeskInputDesktop;
-    PWND pwndShell;
+    BOOLEAN On = gspv.ulContactVisualization != CONTACTVISUALIZATION_OFF;
     UCHAR Event;
-
-    if (gspv.ulContactVisualization == CONTACTVISUALIZATION_OFF || !pdesk || !pdesk->pDeskInfo)
-        return;
-    pwndShell = pdesk->pDeskInfo->spwndShell;
-    if (!pwndShell)
-        return;
 
     switch (Slot->Event)
     {
         case PointerEventDown:
+            Slot->hwndFeedback = NULL;
+            if (!On || !pdesk || !pdesk->pDeskInfo || !pdesk->pDeskInfo->spwndShell)
+                return;
+            Slot->hwndFeedback = UserHMGetHandle(pdesk->pDeskInfo->spwndShell);
             Event = CONTACTFEEDBACK_DOWN;
             break;
         case PointerEventUpdate:
-            if ((Time - Slot->FeedbackTime) < POINTER_FEEDBACK_INTERVAL)
+            if (!Slot->hwndFeedback || !On || (Time - Slot->FeedbackTime) < POINTER_FEEDBACK_INTERVAL)
                 return;
             Event = CONTACTFEEDBACK_UPDATE;
             break;
         case PointerEventUp:
+            if (!Slot->hwndFeedback)
+                return;
             Event = CONTACTFEEDBACK_UP;
             break;
         default:
             return;
     }
     Slot->FeedbackTime = Time;
-    UserPostMessage(UserHMGetHandle(pwndShell), WM_CONTACTFEEDBACK,
+    UserPostMessage(Slot->hwndFeedback, WM_CONTACTFEEDBACK,
                     MAKEWPARAM(Slot->PointerId, MAKEWORD(Event, gspv.ulContactVisualization)),
                     MAKELPARAM(Slot->Pt.x, Slot->Pt.y));
+    if (Event == CONTACTFEEDBACK_UP)
+        Slot->hwndFeedback = NULL;
 }
 
 static

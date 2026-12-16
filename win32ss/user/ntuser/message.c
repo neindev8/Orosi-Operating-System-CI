@@ -3112,6 +3112,10 @@ IntUipiPostBroadcast(UINT Msg, WPARAM wParam, LPARAM lParam)
     return TRUE;
 }
 
+/* Messages only win32k itself may send: the numbers above WM_MAXIMUM, and the
+   touch contact feedback it reports to the shell window */
+#define IS_KERNEL_ONLY_MESSAGE(Msg) (((Msg) & ~WM_MAXIMUM) || (Msg) == WM_CONTACTFEEDBACK)
+
 BOOL APIENTRY
 NtUserPostMessage(HWND hWnd,
                   UINT Msg,
@@ -3121,7 +3125,7 @@ NtUserPostMessage(HWND hWnd,
     BOOL ret;
 
     /* The numbers above WM_MAXIMUM are the messages win32k sends to itself */
-    if (Msg & ~WM_MAXIMUM)
+    if (IS_KERNEL_ONLY_MESSAGE(Msg))
     {
         EngSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -3166,7 +3170,7 @@ NtUserPostThreadMessage(DWORD idThread,
     PTHREADINFO pThread;
     NTSTATUS Status;
 
-    if (Msg & ~WM_MAXIMUM)
+    if (IS_KERNEL_ONLY_MESSAGE(Msg))
     {
         EngSetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -3955,7 +3959,7 @@ NtUserMessageCall( HWND hWnd,
 
     /* The numbers above WM_MAXIMUM are the messages win32k sends to itself;
        they are not accepted from user mode. */
-    if (Msg & ~WM_MAXIMUM)
+    if (IS_KERNEL_ONLY_MESSAGE(Msg))
     {
         EngSetLastError(ERROR_INVALID_PARAMETER);
         return 0;

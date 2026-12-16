@@ -1327,7 +1327,6 @@ LRESULT CDesktopBrowser::OnDisplayChange(UINT uMsg, WPARAM wParam, LPARAM lParam
 struct CONTACT_SPOT
 {
     UINT PointerId;
-    UINT Mode;
     BOOL Active;
     HWND hwnd;
 };
@@ -1434,16 +1433,25 @@ LRESULT CDesktopBrowser::OnContactFeedback(UINT uMsg, WPARAM wParam, LPARAM lPar
             pFree = &Spot;
     }
 
-    if (Event == CONTACTFEEDBACK_DOWN && !pSpot && pFree)
+    if (Event == CONTACTFEEDBACK_DOWN)
     {
-        if (!pFree->hwnd)
-            pFree->hwnd = CreateContactSpot();
-        if (pFree->hwnd && PaintContactSpot(pFree->hwnd, Mode, pt))
+        // A lift that never arrived leaves the id active: that spot starts over here
+        if (!pSpot)
+            pSpot = pFree;
+        if (!pSpot)
+            return 0;
+        if (!pSpot->hwnd)
+            pSpot->hwnd = CreateContactSpot();
+        if (pSpot->hwnd && PaintContactSpot(pSpot->hwnd, Mode, pt))
         {
-            pFree->PointerId = PointerId;
-            pFree->Mode = Mode;
-            pFree->Active = TRUE;
-            ::ShowWindow(pFree->hwnd, SW_SHOWNOACTIVATE);
+            pSpot->PointerId = PointerId;
+            pSpot->Active = TRUE;
+            ::ShowWindow(pSpot->hwnd, SW_SHOWNOACTIVATE);
+        }
+        else if (pSpot->hwnd)
+        {
+            ::ShowWindow(pSpot->hwnd, SW_HIDE);
+            pSpot->Active = FALSE;
         }
         return 0;
     }
