@@ -234,9 +234,10 @@ GetEvents(PCWSTR pszRoot, UINT uType, PCWSTR apszEvents[MAX_EVENTS])
             return cEvents;
         }
     }
-    else if (HasFolder(pszRoot, L"DCIM"))
+
+    if (HasFolder(pszRoot, L"DCIM"))
     {
-        /* A camera card: the memory card choice */
+        /* Camera pictures, on a card or a picture CD: the memory card choice */
         apszEvents[cEvents++] = L"CameraAlternate\\ShowPicturesOnArrival";
     }
 
