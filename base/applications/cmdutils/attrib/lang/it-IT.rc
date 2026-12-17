@@ -25,4 +25,5 @@ Scrivi ATTRIB senza parametri per visualizzare gli attributi di tutti i file.\n"
     STRING_CONSOLE_ERROR "Errore sconosciuto: %d\n"
     STRING_FILE_NOT_FOUND "File not found - '%s'\n"
     STRING_ERROR_INVALID_PARAM_FORMAT "Formato dei parametri non valido - %s\n"
+    STRING_DIR_TOO_DEEP "Directory level too deep: %s\n"
 END

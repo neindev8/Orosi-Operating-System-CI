@@ -26,4 +26,5 @@ ATTRIB [+R | -R] [+A | -A] [+S | -S] [+H | -H] файл ...\n\
     STRING_CONSOLE_ERROR "Невiдома помилка: %d\n"
     STRING_FILE_NOT_FOUND "File not found - '%s'\n"
     STRING_ERROR_INVALID_PARAM_FORMAT "Невiрний формат параметра - %s\n"
+    STRING_DIR_TOO_DEEP "Directory level too deep: %s\n"
 END

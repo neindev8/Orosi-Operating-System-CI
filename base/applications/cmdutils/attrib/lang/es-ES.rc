@@ -26,4 +26,5 @@ Escriba ATTRIB sin un parámetro para mostrar los atributos de todos los archivo
     STRING_CONSOLE_ERROR "Error desconocido: %d\n"
     STRING_FILE_NOT_FOUND "Archivo no encontrado - '%s'\n"
     STRING_ERROR_INVALID_PARAM_FORMAT "Formato de parámetro erróneo - %s\n"
+    STRING_DIR_TOO_DEEP "Nivel de directorio demasiado profundo: %s\n"
 END

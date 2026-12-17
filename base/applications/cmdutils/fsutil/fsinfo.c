@@ -350,14 +350,14 @@ static inline int
 ValidateSizes(ULONG Length, DWORD ProcCount, DWORD BytesRead, DWORD SpecificSize)
 {
     /* Check whether we could read our base length for every processor */
-    if (Length * ProcCount > BytesRead)
+    if ((ULONGLONG)Length * ProcCount > BytesRead)
     {
         _ftprintf(stderr, _T("Only performed a partial read: %lu (expected: %lu)\n"), BytesRead, Length * ProcCount);
         return 1;
     }
 
     /* Check whether this covers a specific entry and a generic entry for every processor */
-    if ((sizeof(FILESYSTEM_STATISTICS) + SpecificSize) * ProcCount > BytesRead)
+    if ((ULONGLONG)(sizeof(FILESYSTEM_STATISTICS) + SpecificSize) * ProcCount > BytesRead)
     {
         _ftprintf(stderr, _T("Only performed a partial read: %lu (expected: %Iu)\n"), BytesRead, (sizeof(FILESYSTEM_STATISTICS) + SpecificSize));
         return 1;
@@ -572,6 +572,12 @@ StatisticsMain(int argc, const TCHAR *argv[])
             GetSystemInfo(&SystemInfo);
             ProcCount = SystemInfo.dwNumberOfProcessors;
             /* Get the maximum size to allocate: it's the total size (generic + specific) for every proc */
+            if (ProcCount == 0 || Statistics->SizeOfCompleteStructure > MAXDWORD / ProcCount)
+            {
+                PrintErrorMessage(ERROR_ARITHMETIC_OVERFLOW);
+                CloseHandle(Volume);
+                return 1;
+            }
             Length = Statistics->SizeOfCompleteStructure * ProcCount;
 
             Statistics = LocalAlloc(LPTR, Length);

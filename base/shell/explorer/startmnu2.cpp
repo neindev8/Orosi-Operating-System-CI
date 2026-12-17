@@ -1931,7 +1931,7 @@ public:
         switch (uPos)
         {
             case ABE_TOP:
-                x = StartMenu_AnchorX(prcBtn, w);
+                x = StartMenu_AnchorX(prcBtn, w, 0);
                 y = prcBtn->bottom;
                 m_dySlide = -Sc(16);
                 break;
@@ -1946,7 +1946,7 @@ public:
                 m_dxSlide = Sc(16);
                 break;
             default:
-                x = StartMenu_AnchorX(prcBtn, w);
+                x = StartMenu_AnchorX(prcBtn, w, 0);
                 y = prcBtn->top - h;
                 m_dySlide = Sc(16);
                 break;

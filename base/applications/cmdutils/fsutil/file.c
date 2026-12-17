@@ -8,6 +8,7 @@
 #include "fsutil.h"
 #include <winternl.h>
 #include <winioctl.h>
+#include <errno.h>
 
 #ifndef STATUS_NO_MORE_EAS
 #define STATUS_NO_MORE_EAS ((NTSTATUS)0x80000012L)
@@ -158,8 +159,17 @@ ParseNumber(const TCHAR *String, ULONGLONG *Value)
 
     if (!*String || *String == _T('-'))
         return FALSE;
+    errno = 0;
     *Value = _tcstoui64(String, &End, 0);
-    return !*End;
+    /* An overflow saturates to _UI64_MAX with ERANGE */
+    return !*End && errno != ERANGE;
+}
+
+/* Sizes, offsets and VCNs go to the file system as LONGLONG */
+static BOOL
+ParseSigned64(const TCHAR *String, ULONGLONG *Value)
+{
+    return ParseNumber(String, Value) && *Value <= (ULONGLONG)MAXLONGLONG;
 }
 
 /* "name=value" */
@@ -258,7 +268,7 @@ CreateNewMain(int argc, const TCHAR *argv[])
 
     if (argc < 3)
         return Usage(_T("createNew <filename> <length>"), _T("createNew C:\\testfile.txt 1000"), 0);
-    if (!ParseNumber(argv[2], &Length))
+    if (!ParseSigned64(argv[2], &Length))
         return Usage(_T("createNew <filename> <length>"), _T("createNew C:\\testfile.txt 1000"), 1);
 
     Handle = CreateFile(argv[1], GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -290,7 +300,7 @@ SetEofMain(int argc, const TCHAR *argv[])
 
     if (TakeReparseSwitch(&argc, &argv, &Flags) < 3)
         return Usage(_T("setEOF [/R] <filename> <length>"), _T("setEOF C:\\testfile.txt 1000"), 0);
-    if (!ParseNumber(argv[2], &Length))
+    if (!ParseSigned64(argv[2], &Length))
         return Usage(_T("setEOF [/R] <filename> <length>"), _T("setEOF C:\\testfile.txt 1000"), 1);
 
     Handle = OpenTarget(argv[1], GENERIC_WRITE, Flags);
@@ -424,10 +434,11 @@ QueryExtentsMain(int argc, const TCHAR *argv[])
     if (TakeReparseSwitch(&argc, &argv, &Flags) < 2)
         return Usage(_T("queryExtents [/R] <filename> [<starting VCN> [<number of VCNs>]]"),
                      _T("queryExtents C:\\testfile.txt"), 0);
-    if ((argc > 2 && !ParseNumber(argv[2], &StartVcn)) || (argc > 3 && !ParseNumber(argv[3], &VcnCount)))
+    if ((argc > 2 && !ParseSigned64(argv[2], &StartVcn)) || (argc > 3 && !ParseNumber(argv[3], &VcnCount)))
         return Usage(_T("queryExtents [/R] <filename> [<starting VCN> [<number of VCNs>]]"),
                      _T("queryExtents C:\\testfile.txt"), 1);
-    EndVcn = VcnCount ? StartVcn + VcnCount : MAXULONGLONG;
+    /* A count past the end of the VCN space means "to the end" */
+    EndVcn = (VcnCount && VcnCount <= MAXULONGLONG - StartVcn) ? StartVcn + VcnCount : MAXULONGLONG;
 
     Handle = OpenTarget(argv[1], FILE_READ_ATTRIBUTES, Flags);
     if (Handle == INVALID_HANDLE_VALUE)
@@ -485,7 +496,8 @@ QueryAllocRangesMain(int argc, const TCHAR *argv[])
     if (TakeReparseSwitch(&argc, &argv, &Flags) < 4)
         return Usage(_T("queryAllocRanges [/R] offset=<val> length=<val> <filename>"),
                      _T("queryAllocRanges offset=1024 length=64 C:\\testfile.txt"), 0);
-    if (!ParseNamedNumber(argv[1], _T("offset"), &Offset) || !ParseNamedNumber(argv[2], _T("length"), &Length))
+    if (!ParseNamedNumber(argv[1], _T("offset"), &Offset) || !ParseNamedNumber(argv[2], _T("length"), &Length) ||
+        Offset > (ULONGLONG)MAXLONGLONG || Length > (ULONGLONG)MAXLONGLONG - Offset)
         return Usage(_T("queryAllocRanges [/R] offset=<val> length=<val> <filename>"),
                      _T("queryAllocRanges offset=1024 length=64 C:\\testfile.txt"), 1);
 
@@ -538,7 +550,7 @@ QueryValidDataMain(int argc, const TCHAR *argv[])
     FSUTIL_FILE_REGION_INPUT Query;
     LARGE_INTEGER Size;
     LONGLONG Valid = 0;
-    DWORD Returned, Flags;
+    DWORD Returned = 0, Flags;
     BOOL Detailed = FALSE;
     HANDLE Handle;
 
@@ -578,7 +590,13 @@ QueryValidDataMain(int argc, const TCHAR *argv[])
     /* The valid data runs from offset 0 to the end of the first valid region */
     if (Size.QuadPart)
     {
-        for (ULONG i = 0; i < Regions->RegionEntryCount; i++)
+        /* Only the entries actually returned are valid */
+        ULONG Count = 0;
+
+        if (Returned >= FIELD_OFFSET(FSUTIL_FILE_REGION_OUTPUT, Region))
+            Count = min(Regions->RegionEntryCount,
+                        (Returned - FIELD_OFFSET(FSUTIL_FILE_REGION_OUTPUT, Region)) / sizeof(FSUTIL_FILE_REGION_INFO));
+        for (ULONG i = 0; i < Count; i++)
         {
             if (Detailed)
                 _ftprintf(stdout, _T("Region[%lu]: Offset: 0x%I64x Length: 0x%I64x Usage: 0x%lx\n"), i,
@@ -600,7 +618,7 @@ SetValidDataMain(int argc, const TCHAR *argv[])
 
     if (argc < 3)
         return Usage(_T("setValidData <filename> <datalength>"), _T("setValidData C:\\testfile.txt 4096"), 0);
-    if (!ParseNumber(argv[2], &Length))
+    if (!ParseSigned64(argv[2], &Length))
         return Usage(_T("setValidData <filename> <datalength>"), _T("setValidData C:\\testfile.txt 4096"), 1);
 
     /* SetFileValidData needs SeManageVolumePrivilege; it fails with the real error without it */

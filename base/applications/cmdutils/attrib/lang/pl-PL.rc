@@ -27,4 +27,5 @@ Wpisz ATTRIB bez żadnego parametru, by wyświetlić atrybuty wszystkich plików
     STRING_CONSOLE_ERROR "Nieznany błąd: %d\n"
     STRING_FILE_NOT_FOUND "Nie można odnaleźć pliku - '%s'\n"
     STRING_ERROR_INVALID_PARAM_FORMAT "Niewłaściwy format parametru - %s\n"
+    STRING_DIR_TOO_DEEP "Directory level too deep: %s\n"
 END

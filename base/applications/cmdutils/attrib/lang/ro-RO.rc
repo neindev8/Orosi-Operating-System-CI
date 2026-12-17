@@ -26,4 +26,5 @@ toate fișierele.\n"
     STRING_CONSOLE_ERROR "Eroare necunoscută: %d\n"
     STRING_FILE_NOT_FOUND "Fișierul nu a fost găsit - '%s'\n"
     STRING_ERROR_INVALID_PARAM_FORMAT "Formatul argumentului este eronat - %s\n"
+    STRING_DIR_TOO_DEEP "Directory level too deep: %s\n"
 END

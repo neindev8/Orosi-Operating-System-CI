@@ -25,4 +25,5 @@ Shkruaj ATTRIB pa një parameter për të shfaque atributet e të gjithë dokume
     STRING_CONSOLE_ERROR "Error i paditur: %d\n"
     STRING_FILE_NOT_FOUND "File not found - '%s'\n"
     STRING_ERROR_INVALID_PARAM_FORMAT "Parametrat e formatit invalid - %s\n"
+    STRING_DIR_TOO_DEEP "Directory level too deep: %s\n"
 END

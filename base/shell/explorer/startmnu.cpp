@@ -179,7 +179,7 @@ HRESULT ClassicStartMenu_Popup(IN const RECT *prcStartBtn, IN UINT uPosition)
     if (SUCCEEDED(hr) && (uPosition == ABE_TOP || uPosition == ABE_BOTTOM) &&
         SUCCEEDED(IUnknown_GetWindow(g_ClassicPopup, &hwndStartMenu)) && ::GetWindowRect(hwndStartMenu, &rcMenu))
     {
-        ::SetWindowPos(hwndStartMenu, NULL, StartMenu_AnchorX(prcStartBtn, rcMenu.right - rcMenu.left), rcMenu.top,
+        ::SetWindowPos(hwndStartMenu, NULL, StartMenu_AnchorX(prcStartBtn, rcMenu.right - rcMenu.left, 0), rcMenu.top,
                        0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
     return hr;

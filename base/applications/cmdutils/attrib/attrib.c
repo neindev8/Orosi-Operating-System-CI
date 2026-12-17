@@ -170,7 +170,7 @@ EnumFilesWorker(
                 // to satisfy this copy, as well as the one made in the loop below.
             }
             // else
-            ConPrintf(StdErr, L"Directory level too deep: %s\n", EnumCtx->FullPathBuffer);
+            ConResPrintf(StdErr, STRING_DIR_TOO_DEEP, EnumCtx->FullPathBuffer);
             return FALSE;
         }
 
@@ -214,7 +214,7 @@ EnumFilesWorker(
             if (hRes != S_OK)
             {
                 /* Do not recurse into a truncated directory name */
-                ConPrintf(StdErr, L"Directory level too deep: %s\n", EnumCtx->FullPathBuffer);
+                ConResPrintf(StdErr, STRING_DIR_TOO_DEEP, EnumCtx->FullPathBuffer);
                 if (bIsReparse)
                     EnumCtx->uReparseLevel--;
                 continue;

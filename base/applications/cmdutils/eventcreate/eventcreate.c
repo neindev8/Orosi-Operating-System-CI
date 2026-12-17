@@ -77,6 +77,7 @@
 
 #include <stdio.h>
 #include <stdlib.h> // EXIT_SUCCESS, EXIT_FAILURE
+#include <errno.h>
 
 #include <windef.h>
 #include <winbase.h>
@@ -258,7 +259,7 @@ Quit:
 
 static BOOL
 CheckLogOrSourceExistence(
-    IN PCWSTR UNCServerName OPTIONAL,
+    [[maybe_unused]] IN PCWSTR UNCServerName OPTIONAL,
     IN PCWSTR EventLogName,
     IN PCWSTR EventLogSource,
     IN BOOL   AllowAppSources OPTIONAL)
@@ -284,7 +285,7 @@ CheckLogOrSourceExistence(
     WCHAR LogName[MAX_KEY_LENGTH];    // Current event log being tested for.
     WCHAR LogNameErr[MAX_KEY_LENGTH]; // Event log in which the source already exists.
 
-    UNREFERENCED_PARAMETER(UNCServerName); // FIXME: Use remote server if needed!
+    /* FIXME: Use the remote server once remote logs are supported. */
 
     LogNameValid   = (EventLogName && *EventLogName);
     LogSourceValid = (EventLogSource && *EventLogSource);
@@ -540,8 +541,8 @@ CheckLogOrSourceExistence(
 Finalize:
     lRet = ERROR_SUCCESS; // but do not set Success to TRUE yet.
 
-    // FIXME: Shut up a GCC warning/error about 'SourceCreated' being unused.
-    // We will use it later on.
+    /* SourceCreated is set but not read yet; keep the (void) use because
+       MSVC's /std:clatest rejects declaration attributes at block scope. */
     UNREFERENCED_PARAMETER(SourceCreated);
 
     /*
@@ -915,17 +916,29 @@ DoParse(
                 case TYPE_U32:
                 {
                     PWCHAR pszNext = NULL;
+                    PWCHAR pNum = argv[i];
+                    ULONG ulValue;
+
+                    /* wcstoul() skips the same whitespace and accepts a '-',
+                       which it negates without setting ERANGE; mirror the skip
+                       so a leading '-' can be rejected below. */
+                    while (*pNum == L' ' || *pNum == L'\t' ||
+                           *pNum == L'\n' || *pNum == L'\v' ||
+                           *pNum == L'\f' || *pNum == L'\r')
+                        ++pNum;
 
                     /* The number is specified in base 10 */
-                    // NOTE: We might use '0' so that the base is automatically determined.
-                    *(ULONG*)Options[Option].Value = wcstoul(argv[i], &pszNext, 10);
-                    if (*pszNext)
+                    errno = 0;
+                    ulValue = wcstoul(argv[i], &pszNext, 10);
+                    if (pszNext == argv[i] || *pNum == L'-' || *pszNext || errno == ERANGE)
                     {
-                        /* The value is not a valid numeric value and is not allowed */
+                        /* No digits, a negative value, trailing characters,
+                           or one outside the ULONG range */
                         if (PrintErrorFunc)
                             PrintErrorFunc(InvalidValue, argv[i], OptionStr);
                         return FALSE;
                     }
+                    *(ULONG*)Options[Option].Value = ulValue;
                     break;
                 }
 

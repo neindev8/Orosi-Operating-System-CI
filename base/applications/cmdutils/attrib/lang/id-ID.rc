@@ -26,4 +26,5 @@ Ketik ATTRIB tanpa parameter untuk menampilkan atribut dari semua file.\n"
     STRING_CONSOLE_ERROR "Kesalahan tidak dikenal: %d\n"
     STRING_FILE_NOT_FOUND "Berkas tidak ditemukan - '%s'\n"
     STRING_ERROR_INVALID_PARAM_FORMAT "Format parameter tidak benar - %s\n"
+    STRING_DIR_TOO_DEEP "Directory level too deep: %s\n"
 END

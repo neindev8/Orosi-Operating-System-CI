@@ -26,4 +26,5 @@ ATTRIB [+R | -R] [+A | -A] [+S | -S] [+H | -H] 檔案 ...\n\
     STRING_CONSOLE_ERROR "未知的錯誤：%d\n"
     STRING_FILE_NOT_FOUND "找不到檔案 - '%s'\n"
     STRING_ERROR_INVALID_PARAM_FORMAT "無效的參數格式 - %s\n"
+    STRING_DIR_TOO_DEEP "Directory level too deep: %s\n"
 END

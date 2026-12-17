@@ -25,4 +25,5 @@ Type ATTRIB without a parameter to display the attributes of all files.\n"
     STRING_CONSOLE_ERROR "Neznáma chyba: %d\n"
     STRING_FILE_NOT_FOUND "File not found - '%s'\n"
     STRING_ERROR_INVALID_PARAM_FORMAT "Invalid parameter format - %s\n"
+    STRING_DIR_TOO_DEEP "Directory level too deep: %s\n"
 END

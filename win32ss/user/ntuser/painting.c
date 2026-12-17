@@ -1218,8 +1218,11 @@ IntGetPaintMessage(
       ERR("WM_PAINT is in a System Thread!\n");
    }
 
-   StartWnd = UserGetDesktopWindow();
+   StartWnd = IntGetThreadDesktopWindow(Thread);
    PaintWnd = IntFindWindowToRepaint(StartWnd, Thread);
+   /* The thread may own the desktop window of the input desktop (CreateDesktop + SwitchDesktop). */
+   if (!PaintWnd && UserGetDesktopWindow() != StartWnd)
+      PaintWnd = IntFindWindowToRepaint(UserGetDesktopWindow(), Thread);
 
    Message->hwnd = PaintWnd ? UserHMGetHandle(PaintWnd) : NULL;
 

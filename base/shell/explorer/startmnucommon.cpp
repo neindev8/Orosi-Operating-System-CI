@@ -289,17 +289,17 @@ LRESULT StartMenuShellMenu_HandleMessage(IN IContextMenu2 *pMenu2, IN IContextMe
 }
 
 /* Every Start style centres its menu on the Start button of a horizontal taskbar and
-   keeps it inside the work area of that button's monitor; returns the menu's left edge */
-int StartMenu_AnchorX(IN const RECT *prcStartBtn, IN int cxMenu)
+   keeps it cxMargin inside the work area of that button's monitor; returns the menu's left edge */
+int StartMenu_AnchorX(IN const RECT *prcStartBtn, IN int cxMenu, IN int cxMargin)
 {
     MONITORINFO mi = { sizeof(mi) };
     int x = (prcStartBtn->left + prcStartBtn->right - cxMenu) / 2;
 
     if (!GetMonitorInfoW(MonitorFromRect(prcStartBtn, MONITOR_DEFAULTTONEAREST), &mi))
         return x;
-    if (x + cxMenu > mi.rcWork.right)
-        x = mi.rcWork.right - cxMenu;
-    if (x < mi.rcWork.left)
-        x = mi.rcWork.left;
+    if (x + cxMenu > mi.rcWork.right - cxMargin)
+        x = mi.rcWork.right - cxMargin - cxMenu;
+    if (x < mi.rcWork.left + cxMargin)
+        x = mi.rcWork.left + cxMargin;
     return x;
 }

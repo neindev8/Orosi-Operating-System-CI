@@ -42,6 +42,7 @@ enum
     SM3_POWER_X = 560,          /* 16x16 glyph */
     SM3_POWER_Y = 629,
     SM3_POWER_D = 16,
+    SM3_EDGE_MARGIN = 12,
     SM3_HOT_PAD = 12,           /* hover rectangle around the bottom bar glyphs */
     SM3_SLIDE = 9,
     SM3_ANIM_MS = 150,
@@ -496,7 +497,7 @@ public:
         switch (uPos)
         {
             case ABE_TOP:
-                x = StartMenu_AnchorX(prcBtn, w);
+                x = StartMenu_AnchorX(prcBtn, w, Sc(SM3_EDGE_MARGIN));
                 y = prcBtn->bottom + gap;
                 m_dySlide = -Sc(SM3_SLIDE);
                 break;
@@ -511,7 +512,7 @@ public:
                 m_dxSlide = Sc(SM3_SLIDE);
                 break;
             default:
-                x = StartMenu_AnchorX(prcBtn, w);
+                x = StartMenu_AnchorX(prcBtn, w, Sc(SM3_EDGE_MARGIN));
                 y = prcBtn->top - gap - h;
                 m_dySlide = Sc(SM3_SLIDE);
                 break;
@@ -1992,7 +1993,7 @@ public:
         }
 
         /* Power glyph: an open ring with the stem through the gap at the top */
-        int x0 = Sc(SM3_POWER_X), y0 = Sc(SM3_POWER_Y), d = Sc(SM3_POWER_D);
+        int x0 = Sc(SM3_POWER_X), y0 = FromBottom(SM3_POWER_Y), d = Sc(SM3_POWER_D);
         int cx = x0 + d / 2, cy = y0 + d / 2;
         HPEN hPen = CreatePen(PS_SOLID, Sc(2), g_SM3Pal.Text);
         HGDIOBJ hPenOld = SelectObject(hdc, hPen);

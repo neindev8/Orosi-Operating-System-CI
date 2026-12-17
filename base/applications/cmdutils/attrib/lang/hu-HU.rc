@@ -25,4 +25,5 @@ Ha ATTRIB-ot paraméter nélkül írod be, megjeleníti a mappában található 
     STRING_CONSOLE_ERROR "Ismeretlen hiba: %d\n"
     STRING_FILE_NOT_FOUND "File not found - '%s'\n"
     STRING_ERROR_INVALID_PARAM_FORMAT "Érvénytelen paraméter megadás - %s\n"
+    STRING_DIR_TOO_DEEP "Directory level too deep: %s\n"
 END

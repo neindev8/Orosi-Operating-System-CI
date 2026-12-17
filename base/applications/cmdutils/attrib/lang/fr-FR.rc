@@ -25,4 +25,5 @@ Taper ATTRIB sans paramètre pour afficher les attributs de tous les fichiers."
     STRING_CONSOLE_ERROR "Erreur inconnue : %d\n"
     STRING_FILE_NOT_FOUND "File not found - '%s'\n"
     STRING_ERROR_INVALID_PARAM_FORMAT "Format de paramètre incorrect - %s\n"
+    STRING_DIR_TOO_DEEP "Directory level too deep: %s\n"
 END
