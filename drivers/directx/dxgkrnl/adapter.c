@@ -825,6 +825,13 @@ DxgkpShouldRegisterDisplayBridge(
         InterlockedExchange(&Claimant->PostDisplayHandoffRolledBack, 0);
     }
 
+    if (!RegisterDisplayBridge && !TakeOverFromFallback)
+    {
+        /* Multi-display: every adapter that runs the display pipeline owns a
+           bridge device of its own; only the POST-ownership takeover stays
+           exclusive. */
+        return TRUE;
+    }
     if (!RegisterDisplayBridge)
     {
         DXGKRNL_WARN("DISPLAY_BRIDGE: adapter %p did not claim POST ownership; "

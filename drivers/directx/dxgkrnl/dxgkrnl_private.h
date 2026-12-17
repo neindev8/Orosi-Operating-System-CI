@@ -1544,6 +1544,11 @@ struct _DXGKRNL_ADAPTER
     UNICODE_STRING              DisplayAdapterInterfaceName;
     BOOLEAN                     DisplayAdapterInterfaceEnabled;
     WCHAR                       DisplayDeviceName[24];
+    /* Set for a secondary display bridge (\Device\VideoN with N > 0); the
+       primary bridge keeps using the g_DisplayDeviceObject global. */
+    PDEVICE_OBJECT              DisplayDeviceObject;
+    ULONG                       DisplayDeviceNumber;
+    BOOLEAN                     DisplayInitialModePending;
 
     /* ACPI and power-state event subscriptions (acpievent.c). */
     DXGKP_ACPI_EVENTS           AcpiEvents;
