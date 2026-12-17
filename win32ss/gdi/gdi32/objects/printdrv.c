@@ -298,42 +298,86 @@ StartPagePrinterEx(
 /* PRINTER DEVICE CONTEXTS ***************************************************/
 
 /* No UMPD yet: a printer DC is a memory DC plus the paper caps recorded here. */
-typedef struct _PRNDCCAPS
+typedef struct _PRNDC
 {
+    struct _PRNDC *Next;
     HDC hdc;
-    BOOL Valid;
-    int HorzRes, VertRes, LogPixelsX, LogPixelsY;
-    int HorzSize, VertSize, PhysW, PhysH;
-} PRNDCCAPS;
+    int PaperW, PaperH;     /* portrait, 0.1 mm */
+    int Dpi;
+    BOOL Landscape;
+    int HorzRes, VertRes, HorzSize, VertSize;
+} PRNDC;
 
-static PRNDCCAPS gPrnDc[16];
+static PRNDC *gPrnDcList;
+static LONG gPrnDcLock;
 
-static PRNDCCAPS *
+static VOID PrnLock(VOID)   { while (InterlockedCompareExchange(&gPrnDcLock, 1, 0)) YieldProcessor(); }
+static VOID PrnUnlock(VOID) { InterlockedExchange(&gPrnDcLock, 0); }
+
+/* Caller holds the lock. */
+static PRNDC *
 FindPrinterDc(HDC hdc)
 {
-    int i;
-    for (i = 0; i < _countof(gPrnDc); i++)
-        if (gPrnDc[i].Valid && gPrnDc[i].hdc == hdc) return &gPrnDc[i];
+    PRNDC *p;
+    for (p = gPrnDcList; p; p = p->Next)
+        if (p->hdc == hdc) return p;
     return NULL;
+}
+
+static VOID
+PrnRecompute(PRNDC *p)
+{
+    int w = p->Landscape ? p->PaperH : p->PaperW;
+    int h = p->Landscape ? p->PaperW : p->PaperH;
+    p->HorzRes = MulDiv(w, p->Dpi, 254);
+    p->VertRes = MulDiv(h, p->Dpi, 254);
+    p->HorzSize = w / 10;
+    p->VertSize = h / 10;
+}
+
+/* Fields present in the DEVMODE override what the DC already has. */
+static VOID
+PrnApplyDevMode(PRNDC *p, const DEVMODEW *pdm)
+{
+    DWORD f = pdm->dmFields;
+
+    if ((f & DM_PAPERWIDTH) && (f & DM_PAPERLENGTH) && pdm->dmPaperWidth > 0 && pdm->dmPaperLength > 0)
+    {
+        p->PaperW = pdm->dmPaperWidth;
+        p->PaperH = pdm->dmPaperLength;
+    }
+    else if ((f & DM_PAPERSIZE) && pdm->dmPaperSize == DMPAPER_A4) { p->PaperW = 2100; p->PaperH = 2970; }
+    else if ((f & DM_PAPERSIZE) && pdm->dmPaperSize == DMPAPER_LETTER) { p->PaperW = 2159; p->PaperH = 2794; }
+
+    if ((f & DM_YRESOLUTION) && pdm->dmYResolution > 0) p->Dpi = pdm->dmYResolution;
+    else if ((f & DM_PRINTQUALITY) && pdm->dmPrintQuality > 0) p->Dpi = pdm->dmPrintQuality;
+
+    if (f & DM_ORIENTATION) p->Landscape = (pdm->dmOrientation == DMORIENT_LANDSCAPE);
 }
 
 BOOL
 FASTCALL
 GdiIsPrinterDc(HDC hdc)
 {
-    return FindPrinterDc(hdc) != NULL;
+    BOOL ret;
+    PrnLock();
+    ret = FindPrinterDc(hdc) != NULL;
+    PrnUnlock();
+    return ret;
 }
 
 VOID
 FASTCALL
 GdiRemovePrinterDc(HDC hdc)
 {
-    PRNDCCAPS *p = FindPrinterDc(hdc);
-    if (p)
+    PRNDC **pp, *p = NULL;
+    PrnLock();
+    for (pp = &gPrnDcList; *pp; pp = &(*pp)->Next)
     {
-        p->Valid = FALSE;
-        InterlockedExchangePointer((PVOID*)&p->hdc, NULL);
+        if ((*pp)->hdc == hdc) { p = *pp; *pp = p->Next; break; }
     }
+    PrnUnlock();
+    if (p) LocalFree(p);
 }
 
 int
@@ -348,32 +392,60 @@ BOOL
 FASTCALL
 GdiGetPrinterDcCap(HDC hdc, int nIndex, int *pValue)
 {
-    PRNDCCAPS *p = FindPrinterDc(hdc);
-    if (!p) return FALSE;
+    PRNDC *p;
+    int v;
+    BOOL ret = TRUE;
+
+    PrnLock();
+    p = FindPrinterDc(hdc);
+    if (!p) { PrnUnlock(); return FALSE; }
     switch (nIndex)
     {
-    case TECHNOLOGY: *pValue = DT_RASPRINTER; break;
-    case HORZRES: *pValue = p->HorzRes; break;
-    case VERTRES: *pValue = p->VertRes; break;
-    case LOGPIXELSX: *pValue = p->LogPixelsX; break;
-    case LOGPIXELSY: *pValue = p->LogPixelsY; break;
-    case HORZSIZE: *pValue = p->HorzSize; break;
-    case VERTSIZE: *pValue = p->VertSize; break;
-    case PHYSICALWIDTH: *pValue = p->PhysW; break;
-    case PHYSICALHEIGHT: *pValue = p->PhysH; break;
+    case TECHNOLOGY: v = DT_RASPRINTER; break;
+    case HORZRES: v = p->HorzRes; break;
+    case VERTRES: v = p->VertRes; break;
+    case LOGPIXELSX:
+    case LOGPIXELSY: v = p->Dpi; break;
+    case HORZSIZE: v = p->HorzSize; break;
+    case VERTSIZE: v = p->VertSize; break;
+    case PHYSICALWIDTH: v = p->HorzRes; break;
+    case PHYSICALHEIGHT: v = p->VertRes; break;
     case PHYSICALOFFSETX:
-    case PHYSICALOFFSETY: *pValue = 0; break;
+    case PHYSICALOFFSETY: v = 0; break;
     case ASPECTX:
-    case ASPECTY: *pValue = p->LogPixelsX; break;
-    case ASPECTXY: *pValue = MulDiv(p->LogPixelsX, 1414, 1000); break;
+    case ASPECTY: v = p->Dpi; break;
+    case ASPECTXY: v = MulDiv(p->Dpi, 1414214, 1000000); break;
     case SCALINGFACTORX:
-    case SCALINGFACTORY: *pValue = 0; break;
-    case BITSPIXEL: *pValue = 1; break;
-    case PLANES: *pValue = 1; break;
-    case RASTERCAPS: *pValue = RC_BITBLT | RC_STRETCHBLT | RC_STRETCHDIB | RC_DIBTODEV | RC_BITMAP64; break;
-    default: return FALSE; /* the rest falls through to the memory DC */
+    case SCALINGFACTORY: v = 0; break;
+    case BITSPIXEL: v = 1; break;
+    case PLANES: v = 1; break;
+    case NUMCOLORS: v = 2; break;
+    case NUMRESERVED:
+    case SIZEPALETTE:
+    case COLORRES: v = 0; break;
+    case RASTERCAPS: v = RC_BITBLT | RC_STRETCHBLT | RC_STRETCHDIB | RC_DIBTODEV | RC_BITMAP64; break;
+    default: v = 0; ret = FALSE; /* the rest falls through to the memory DC */
     }
-    return TRUE;
+    PrnUnlock();
+    *pValue = v;
+    return ret;
+}
+
+/* ResetDC on a printer DC: new paper, dpi or orientation. */
+BOOL
+FASTCALL
+GdiResetPrinterDc(HDC hdc, const DEVMODEW *pdm)
+{
+    PRNDC *p;
+    PrnLock();
+    p = FindPrinterDc(hdc);
+    if (p)
+    {
+        if (pdm) PrnApplyDevMode(p, pdm);
+        PrnRecompute(p);
+    }
+    PrnUnlock();
+    return p != NULL;
 }
 
 /* Paper and dpi from the printer's DEVMODE; Letter or A4 at 600 dpi if unset. */
@@ -381,57 +453,38 @@ BOOL
 FASTCALL
 GdiRegisterPrinterDc(HDC hdc, HANDLE hPrinter, LPWSTR pwszName)
 {
-    PRNDCCAPS *p = NULL;
+    PRNDC *p;
     PDEVMODEW pdm = NULL;
     LONG cb;
-    int i, w = 0, h = 0, dpi = 600, orient = DMORIENT_PORTRAIT;
 
-    if (!hdc || FindPrinterDc(hdc)) return hdc != NULL;
+    if (!hdc) return FALSE;
+    if (GdiIsPrinterDc(hdc)) return TRUE;
+
+    p = LocalAlloc(LMEM_ZEROINIT, sizeof(*p));
+    if (!p) return FALSE;
+    p->hdc = hdc;
+    p->Dpi = 600;
+    {
+        DWORD measure = 0;
+        GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_IMEASURE | LOCALE_RETURN_NUMBER, (LPWSTR)&measure, 2);
+        if (measure == 1) { p->PaperW = 2159; p->PaperH = 2794; }
+        else { p->PaperW = 2100; p->PaperH = 2970; }
+    }
 
     if (fpDocumentPropertiesW &&
         (cb = fpDocumentPropertiesW(NULL, hPrinter, pwszName, NULL, NULL, 0)) > 0 &&
         (pdm = LocalAlloc(LMEM_ZEROINIT, cb)) &&
         fpDocumentPropertiesW(NULL, hPrinter, pwszName, pdm, NULL, DM_OUT_BUFFER) == IDOK)
     {
-        DWORD f = pdm->dmFields;
-        if ((f & DM_PAPERWIDTH) && (f & DM_PAPERLENGTH) && pdm->dmPaperWidth > 0 && pdm->dmPaperLength > 0)
-        {
-            w = pdm->dmPaperWidth;
-            h = pdm->dmPaperLength;
-        }
-        else if ((f & DM_PAPERSIZE) && pdm->dmPaperSize == DMPAPER_A4) { w = 2100; h = 2970; }
-        else if ((f & DM_PAPERSIZE) && pdm->dmPaperSize == DMPAPER_LETTER) { w = 2159; h = 2794; }
-        if ((f & DM_YRESOLUTION) && pdm->dmYResolution > 0) dpi = pdm->dmYResolution;
-        else if ((f & DM_PRINTQUALITY) && pdm->dmPrintQuality > 0) dpi = pdm->dmPrintQuality;
-        if ((f & DM_ORIENTATION) && pdm->dmOrientation == DMORIENT_LANDSCAPE) orient = DMORIENT_LANDSCAPE;
+        PrnApplyDevMode(p, pdm);
     }
     if (pdm) LocalFree(pdm);
+    PrnRecompute(p);
 
-    if (w <= 0)
-    {
-        DWORD measure = 0;
-        GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_IMEASURE | LOCALE_RETURN_NUMBER, (LPWSTR)&measure, 2);
-        if (measure == 1) { w = 2159; h = 2794; }
-        else { w = 2100; h = 2970; }
-    }
-    if (orient == DMORIENT_LANDSCAPE) { int t = w; w = h; h = t; }
-
-    for (i = 0; i < _countof(gPrnDc); i++)
-    {
-        if (InterlockedCompareExchangePointer((PVOID*)&gPrnDc[i].hdc, hdc, NULL) == NULL)
-        {
-            p = &gPrnDc[i];
-            break;
-        }
-    }
-    if (!p) return FALSE;
-
-    p->LogPixelsX = p->LogPixelsY = dpi;
-    p->PhysW = p->HorzRes = MulDiv(w, dpi, 254);
-    p->PhysH = p->VertRes = MulDiv(h, dpi, 254);
-    p->HorzSize = w / 10;
-    p->VertSize = h / 10;
-    p->Valid = TRUE;
+    PrnLock();
+    p->Next = gPrnDcList;
+    gPrnDcList = p;
+    PrnUnlock();
     return TRUE;
 }
 

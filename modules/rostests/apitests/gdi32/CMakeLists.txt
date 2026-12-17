@@ -69,6 +69,7 @@ list(APPEND SOURCE
     OffsetRgn.c
     PaintRgn.c
     PatBlt.c
+    PrinterDC.c
     Rectangle.c
     RealizePalette.c
     ScreenRows.c

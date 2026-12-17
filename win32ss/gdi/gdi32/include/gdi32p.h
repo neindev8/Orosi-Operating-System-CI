@@ -403,6 +403,7 @@ BOOL FASTCALL EndPagePrinterEx(PVOID,HANDLE);
 BOOL FASTCALL LoadTheSpoolerDrv(VOID);
 BOOL FASTCALL GdiRegisterPrinterDc(HDC,HANDLE,LPWSTR);
 BOOL FASTCALL GdiIsPrinterDc(HDC);
+BOOL FASTCALL GdiResetPrinterDc(HDC,const DEVMODEW*);
 VOID FASTCALL GdiRemovePrinterDc(HDC);
 int FASTCALL GdiPrinterDcFail(HDC);
 BOOL FASTCALL GdiGetPrinterDcCap(HDC,int,int*);

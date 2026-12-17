@@ -1312,6 +1312,9 @@ ResetDCW(
     _In_ HDC hdc,
     _In_ CONST DEVMODEW *lpInitData)
 {
+    if (GdiIsPrinterDc(hdc))
+        return GdiResetPrinterDc(hdc, lpInitData) ? hdc : NULL;
+
     NtGdiResetDC ( hdc, (PDEVMODEW)lpInitData, NULL, NULL, NULL);
     return hdc;
 }
@@ -1327,6 +1330,14 @@ ResetDCA(
     _In_ CONST DEVMODEA *lpInitData)
 {
     LPDEVMODEW InitDataW;
+
+    if (GdiIsPrinterDc(hdc))
+    {
+        InitDataW = lpInitData ? GdiConvertToDevmodeW((LPDEVMODEA)lpInitData) : NULL;
+        if (!GdiResetPrinterDc(hdc, InitDataW)) hdc = NULL;
+        if (InitDataW) HEAP_free(InitDataW);
+        return hdc;
+    }
 
     InitDataW = GdiConvertToDevmodeW((LPDEVMODEA)lpInitData);
 
