@@ -260,13 +260,16 @@ state_release(void *ipp)
 
 	/* Make a DHCPRELEASE packet, and set appropriate per-interface
 	   flags. */
+	DiagLog("DHCPDIAG state_release: active %p\n", ip->client->active);
 	make_release(ip, ip->client->active);
 
 	/* make_request doesn't initialize xid because it normally comes
 	   from the DHCPDISCOVER, but we haven't sent a DHCPDISCOVER,
 	   so pick an xid now. */
 	ip->client->xid = RtlRandom(&foo);
+	DiagLog("DHCPDIAG state_release: sending\n");
 	send_release(ip);
+	DiagLog("DHCPDIAG state_release: sent\n");
 
 	ip->client->state = S_RELEASED;
     unbind_lease(ip);
@@ -964,13 +967,13 @@ reset_adapter( PDHCP_ADAPTER Adapter) {
 
     if( Adapter->NteContext )
     {
-        DbgPrint("DHCPDIAG reset_adapter: DeleteIPAddress(%lx)\n", Adapter->NteContext);
-        DbgPrint("DHCPDIAG reset_adapter: DeleteIPAddress -> %lu\n", DeleteIPAddress( Adapter->NteContext ));
+        DiagLog("DHCPDIAG reset_adapter: DeleteIPAddress(%lx)\n", Adapter->NteContext);
+        DiagLog("DHCPDIAG reset_adapter: DeleteIPAddress -> %lu\n", DeleteIPAddress( Adapter->NteContext ));
         Adapter->NteContext = 0;
     }
     Adapter->ApipaAddress = 0;
     set_dhcp_router_discovery(Adapter, FALSE);
-    DbgPrint("DHCPDIAG reset_adapter: router discovery off\n");
+    DiagLog("DHCPDIAG reset_adapter: router discovery off\n");
 
     if (hkey) {
         RegSetValueExA(hkey, "DhcpIPAddress", 0, REG_SZ, (LPBYTE)IpAddress, strlen(IpAddress)+1);

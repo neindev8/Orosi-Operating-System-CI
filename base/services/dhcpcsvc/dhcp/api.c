@@ -8,6 +8,7 @@
 
 #include <rosdhcp.h>
 #include <netioapi.h>
+#include <stdio.h>
 
 #define NDEBUG
 #include <reactos/debug.h>
@@ -16,6 +17,28 @@ static CRITICAL_SECTION ApiCriticalSection;
 static CONDITION_VARIABLE LeaseCondition = CONDITION_VARIABLE_INIT;
 
 extern HANDLE hAdapterStateChangedEvent;
+
+void DiagLog(const char *fmt, ...)
+{
+    char buf[256];
+    va_list args;
+    DWORD written;
+    HANDLE file;
+    int len;
+
+    va_start(args, fmt);
+    len = _vsnprintf(buf, sizeof(buf), fmt, args);
+    va_end(args);
+    if (len < 0 || len > (int)sizeof(buf))
+        len = sizeof(buf);
+    file = CreateFileA("C:\\dhcpdiag.log", FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                       NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file != INVALID_HANDLE_VALUE)
+    {
+        WriteFile(file, buf, len, &written, NULL);
+        CloseHandle(file);
+    }
+}
 
 VOID ApiInit() {
     InitializeCriticalSection( &ApiCriticalSection );
@@ -297,9 +320,10 @@ Server_ReleaseParameters(
     struct protocol* proto;
     DWORD ret = ERROR_SUCCESS;
 
-    DPRINT("Server_ReleaseParameters(%S)\n", AdapterName);
+    DiagLog("DHCPDIAG release: entered\n");
 
     ApiLock();
+    DiagLog("DHCPDIAG release: lock held\n");
 
     Adapter = AdapterFindName(AdapterName);
     if (Adapter == NULL)
@@ -308,10 +332,10 @@ Server_ReleaseParameters(
         goto done;
     }
 
-    DbgPrint("DHCPDIAG release: adapter %p nte %lx\n", Adapter, Adapter->NteContext);
+    DiagLog("DHCPDIAG release: adapter %p nte %lx\n", Adapter, Adapter->NteContext);
 
     state_release(&Adapter->DhclientInfo);
-    DbgPrint("DHCPDIAG release: state_release done\n");
+    DiagLog("DHCPDIAG release: state_release done\n");
 
     proto = find_protocol_by_adapter(&Adapter->DhclientInfo);
     if (proto)
@@ -321,6 +345,7 @@ Server_ReleaseParameters(
         SetEvent(hAdapterStateChangedEvent);
 
 done:
+    DiagLog("DHCPDIAG release: unlocking ret %lu\n", ret);
     ApiUnlock();
 
     return ret;

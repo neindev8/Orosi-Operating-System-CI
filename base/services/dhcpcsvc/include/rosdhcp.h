@@ -102,6 +102,7 @@ typedef struct _DHCP_ADAPTER
 
 int  init_client(void);
 void stop_client(void);
+void DiagLog(const char *fmt, ...);
 void dispatch_reset(void);
 
 void AdapterInit(VOID);
