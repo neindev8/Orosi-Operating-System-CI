@@ -834,8 +834,16 @@ void setup_adapter( PDHCP_ADAPTER Adapter, struct client_lease *new_lease ) {
     BOOL HaveMask = new_lease->options[DHO_SUBNET_MASK].len == (int)sizeof(ULONG);
     ULONG NewAddress = *((ULONG*)new_lease->address.iabuf);
     ULONG NewMask = HaveMask ? *((ULONG*)new_lease->options[DHO_SUBNET_MASK].data) : 0;
-    BOOL KeepAddress = HaveMask && Adapter->NteContext == NewAddress && Adapter->NteNetmask == NewMask &&
-                       IsAddressApplied(Adapter->IfMib.dwIndex, NewAddress, NewMask);
+    BOOL KeepAddress;
+
+    /* A restarted service finds its previous address already applied: take it over so release can remove it */
+    if (HaveMask && Adapter->NteContext == 0 && IsAddressApplied(Adapter->IfMib.dwIndex, NewAddress, NewMask))
+    {
+        Adapter->NteContext = NewAddress;
+        Adapter->NteNetmask = NewMask;
+    }
+    KeepAddress = HaveMask && Adapter->NteContext == NewAddress && Adapter->NteNetmask == NewMask &&
+                  IsAddressApplied(Adapter->IfMib.dwIndex, NewAddress, NewMask);
 
     strcat(Buffer, Adapter->DhclientInfo.name);
     if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, Buffer, 0, KEY_WRITE, &hkey) != ERROR_SUCCESS)
