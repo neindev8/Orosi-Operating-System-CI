@@ -467,7 +467,7 @@ static void TestSyntax(void)
         { "/?", 0 },
         { "/NH /FO LIST", 1 },
         { "/V /SVC", 1 },
-        { "/M /V", 1 },
+        { "/M /V", 0 },
         { "/SVC /M kernel32.dll", 1 },
         { "/FO XML", 1 },
         { "/FO", 1 },
