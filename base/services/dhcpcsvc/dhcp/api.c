@@ -308,9 +308,10 @@ Server_ReleaseParameters(
         goto done;
     }
 
-    DPRINT("Adapter: %p\n", Adapter);
+    DbgPrint("DHCPDIAG release: adapter %p nte %lx\n", Adapter, Adapter->NteContext);
 
     state_release(&Adapter->DhclientInfo);
+    DbgPrint("DHCPDIAG release: state_release done\n");
 
     proto = find_protocol_by_adapter(&Adapter->DhclientInfo);
     if (proto)
