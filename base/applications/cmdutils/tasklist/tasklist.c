@@ -1069,9 +1069,17 @@ static VOID PrintTask(PTASKLIST_OPTIONS Options, PTASK_INFO Task, const COLUMN *
                     ConPuts(StdOut, L"\"");
                     for (j = 0, Item = List->Buffer; j < List->Count; j++, Item = StringListNext(Item))
                     {
+                        PCWSTR ch;
+
                         if (j)
                             ConPuts(StdOut, L",");
-                        ConPuts(StdOut, Item);
+                        for (ch = Item; *ch; ch++)
+                        {
+                            if (*ch == L'"')
+                                ConPuts(StdOut, L"\"\"");
+                            else
+                                ConPrintf(StdOut, L"%lc", *ch);
+                        }
                     }
                     ConPuts(StdOut, L"\"");
                 }
@@ -1369,8 +1377,8 @@ BOOL ProcessArguments(INT argc, WCHAR **argv)
             case OPTION_MODULES:
                 Options.Mode = ModeModules;
                 ModeCount++;
-                // the module name is optional
-                if (i + 1 < argc && argv[i + 1][0] != L'/' && argv[i + 1][0] != L'-')
+                // the module name is optional; the next token is the pattern verbatim, even "/svc"
+                if (i + 1 < argc)
                     Options.ModulePattern = argv[++i];
                 break;
         }

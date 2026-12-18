@@ -415,6 +415,15 @@ static void TestModules(void)
         ok(CountRows(&Out) == 0, "unexpected rows\n");
         FreeOutput(&Out);
     }
+
+    // the token after /M is the module pattern verbatim, even when it
+    // names another option; Windows 11 reports no match, not a syntax error
+    if (RunTasklist("/M /SVC /FO CSV /NH", &Out))
+    {
+        ok(Out.ExitCode == 0, "exit code %lu\n", Out.ExitCode);
+        ok(CountRows(&Out) == 0, "unexpected rows\n");
+        FreeOutput(&Out);
+    }
 }
 
 static void TestFilters(void)
