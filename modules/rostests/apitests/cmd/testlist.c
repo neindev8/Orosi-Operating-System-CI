@@ -12,6 +12,7 @@ extern void func_fsutil(void);
 extern void func_icacls(void);
 extern void func_pushd(void);
 extern void func_script(void);
+extern void func_shutdown(void);
 extern void func_tasklist(void);
 
 const struct test winetest_testlist[] =
@@ -27,6 +28,7 @@ const struct test winetest_testlist[] =
     { "icacls", func_icacls },
     { "pushd", func_pushd },
     { "script", func_script },
+    { "shutdown", func_shutdown },
     { "tasklist", func_tasklist },
     { 0, 0 }
 };

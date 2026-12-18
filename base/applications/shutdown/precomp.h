@@ -42,9 +42,13 @@ struct CommandLineOptions
     BOOL force;
     BOOL logoff;
     BOOL restart;
+    BOOL restart_apps;
     BOOL shutdown;
     BOOL document_reason;
     BOOL hibernate;
+    BOOL timeout_specified;
+    BOOL message_specified;
+    BOOL reason_specified;
     DWORD shutdown_delay;
     LPWSTR remote_system;
     LPWSTR message;

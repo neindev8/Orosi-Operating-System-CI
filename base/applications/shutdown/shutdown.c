@@ -28,9 +28,13 @@ ParseArguments(struct CommandLineOptions* pOpts, int argc, WCHAR *argv[])
     pOpts->force = FALSE;
     pOpts->logoff = FALSE;
     pOpts->restart = FALSE;
+    pOpts->restart_apps = FALSE;
     pOpts->shutdown = FALSE;
     pOpts->document_reason = FALSE;
     pOpts->hibernate = FALSE;
+    pOpts->timeout_specified = FALSE;
+    pOpts->message_specified = FALSE;
+    pOpts->reason_specified = FALSE;
     pOpts->shutdown_delay = 30;
     pOpts->remote_system = NULL;
     pOpts->reason = ParseReasonCode(NULL); /* NOTE: NEVER use 0 here since it can delay the shutdown. */
@@ -45,11 +49,16 @@ ParseArguments(struct CommandLineOptions* pOpts, int argc, WCHAR *argv[])
     {
         if (argv[index][0] == L'-' || argv[index][0] == L'/')
         {
+            /* The switches are single characters; with only the first one
+               examined, /hybrid was taken for /h and hibernated. */
+            if (argv[index][1] == UNICODE_NULL || argv[index][2] != UNICODE_NULL)
+                goto InvalidUsage;
+
             switch (towlower(argv[index][1]))
             {
                 case L'?': /* Help */
                     ConResPuts(StdOut, IDS_USAGE);
-                    return ERROR_SUCCESS;
+                    return ERROR_BAD_ARGUMENTS;
 
                 case L'a': /* Cancel delayed shutdown */
                     pOpts->abort = TRUE;
@@ -57,10 +66,11 @@ ParseArguments(struct CommandLineOptions* pOpts, int argc, WCHAR *argv[])
 
                 case L'c': /* Comment on reason for shutdown */
                     if (index+1 >= argc)
-                        return ERROR_INVALID_DATA;
+                        goto InvalidUsage;
                     if (!argv[index+1] || wcslen(argv[index+1]) <= 512)
                     {
                         pOpts->message = argv[index+1];
+                        pOpts->message_specified = TRUE;
                         index++;
                     }
                     else
@@ -72,8 +82,9 @@ ParseArguments(struct CommandLineOptions* pOpts, int argc, WCHAR *argv[])
 
                 case L'd': /* Reason code [p|u:]xx:yy */
                     if (index+1 >= argc)
-                        return ERROR_INVALID_DATA;
+                        goto InvalidUsage;
                     pOpts->reason = ParseReasonCode(argv[index+1]);
+                    pOpts->reason_specified = TRUE;
                     index++;
                     break;
 
@@ -84,6 +95,11 @@ ParseArguments(struct CommandLineOptions* pOpts, int argc, WCHAR *argv[])
 
                 case L'f': /* Force shutdown without warning */
                     pOpts->force = TRUE;
+                    break;
+
+                case L'g': /* Restart and restart registered applications */
+                    pOpts->restart = TRUE;
+                    pOpts->restart_apps = TRUE;
                     break;
 
                 case L'h': /* Hibernate the local computer */
@@ -100,13 +116,14 @@ ParseArguments(struct CommandLineOptions* pOpts, int argc, WCHAR *argv[])
 
                 case L'm': /* Target remote systems (UNC name/IP address) */
                     if (index+1 >= argc)
-                        return ERROR_INVALID_DATA;
+                        goto InvalidUsage;
                     pOpts->remote_system = argv[index+1];
                     index++;
                     break;
 
                 case L'p': /* Turn off local computer with no warning/time-out */
                     pOpts->force = TRUE;
+                    pOpts->shutdown = TRUE;
                     pOpts->shutdown_delay = 0;
                     break;
 
@@ -119,23 +136,42 @@ ParseArguments(struct CommandLineOptions* pOpts, int argc, WCHAR *argv[])
                     break;
 
                 case L't': /* Shutdown delay */
+                {
+                    WCHAR *end;
+                    long value;
+
                     if (index+1 >= argc)
-                        return ERROR_INVALID_DATA;
-                    pOpts->shutdown_delay = _wtoi(argv[index+1]);
+                        goto InvalidUsage;
+                    value = wcstol(argv[index+1], &end, 10);
+                    if (*end != UNICODE_NULL || value < 0 || value > MAX_SHUTDOWN_TIMEOUT)
+                        goto InvalidUsage;
+                    pOpts->shutdown_delay = (DWORD)value;
+                    pOpts->timeout_specified = TRUE;
                     if (pOpts->shutdown_delay > 0)
                         pOpts->force = TRUE;
                     index++;
                     break;
+                }
 
                 default:
-                    /* Unknown arguments will exit the program. */
-                    ConResPuts(StdOut, IDS_USAGE);
-                    return ERROR_SUCCESS;
+                    goto InvalidUsage;
             }
         }
     }
 
+    if (!pOpts->abort && !pOpts->hibernate && !pOpts->logoff &&
+        !pOpts->shutdown && !pOpts->restart && !pOpts->show_gui &&
+        (pOpts->timeout_specified || pOpts->message_specified ||
+         pOpts->reason_specified || pOpts->document_reason))
+    {
+        goto InvalidUsage;
+    }
+
     return ERROR_SUCCESS;
+
+InvalidUsage:
+    ConResPuts(StdOut, IDS_USAGE);
+    return ERROR_BAD_ARGUMENTS;
 }
 
 static DWORD
@@ -203,7 +239,8 @@ int wmain(int argc, WCHAR *argv[])
     error = ParseArguments(&opts, argc, argv);
     if (error != ERROR_SUCCESS)
     {
-        DisplayError(error);
+        if (error != ERROR_BAD_ARGUMENTS)
+            DisplayError(error);
         return EXIT_FAILURE;
     }
 
@@ -220,9 +257,11 @@ int wmain(int argc, WCHAR *argv[])
         /* Abort the delayed system shutdown specified. */
         if (!AbortSystemShutdownW(opts.remote_system))
         {
+            DWORD dwError = GetLastError();
+
             ConResPuts(StdErr, IDS_ERROR_ABORT);
-            DisplayError(GetLastError());
-            return EXIT_FAILURE;
+            DisplayError(dwError);
+            return dwError ? (int)dwError : EXIT_FAILURE;
         }
         else
         {
@@ -335,6 +374,30 @@ int wmain(int argc, WCHAR *argv[])
         }
 
         /* Initiate the shutdown */
+        if (opts.restart_apps)
+        {
+            DWORD flags, dwError;
+
+            /* TODO: SHUTDOWN_RESTARTAPPS is dropped by advapi32 InitiateShutdownW
+               and cannot reach the server; the restart itself goes through. */
+            flags = SHUTDOWN_RESTART | SHUTDOWN_RESTARTAPPS;
+            if (opts.force)
+                flags |= SHUTDOWN_FORCE_SELF;
+
+            dwError = InitiateShutdownW(opts.remote_system,
+                                        opts.message,
+                                        opts.shutdown_delay,
+                                        flags,
+                                        opts.reason);
+            if (dwError != ERROR_SUCCESS)
+            {
+                ConResPuts(StdErr, IDS_ERROR_RESTART);
+                DisplayError(dwError);
+                return EXIT_FAILURE;
+            }
+            return EXIT_SUCCESS;
+        }
+
         if (!InitiateSystemShutdownExW(opts.remote_system,
                                        opts.message,
                                        opts.shutdown_delay,
