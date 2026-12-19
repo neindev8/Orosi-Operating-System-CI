@@ -18,6 +18,9 @@
 #define CHILD_NO_LEVEL        0x2
 #define CHILD_NO_LABEL_GROUP  0x4
 #define CHILD_BROKEN          0x8
+#define CHILD_NO_PROFILE_DIR  0x10
+#define CHILD_NO_HIVE         0x20
+#define CHILD_HKCU_NOT_USER   0x40
 
 static
 DWORD
@@ -68,6 +71,39 @@ RunChild(
     return Result;
 }
 
+/* What the child sees of its own profile: the directory, the loaded hive under the user's SID, and that HKCU is that hive */
+static
+DWORD
+RunProfileChild(
+    _In_ PCSTR ExpectedSid)
+{
+    WCHAR Profile[MAX_PATH], Name[128];
+    HKEY hUser, hCurrent;
+    DWORD Attr, Result = 0, Value = 0x4C4E54, Read = 0, Size = sizeof(Read), Type;
+
+    if (!GetEnvironmentVariableW(L"USERPROFILE", Profile, ARRAYSIZE(Profile)) ||
+        (Attr = GetFileAttributesW(Profile)) == INVALID_FILE_ATTRIBUTES || !(Attr & FILE_ATTRIBUTE_DIRECTORY) ||
+        wcsstr(Profile, TEST_USER) == NULL)
+        Result |= CHILD_NO_PROFILE_DIR;
+
+    StringCchPrintfW(Name, ARRAYSIZE(Name), L"%hs", ExpectedSid);
+    if (RegOpenKeyExW(HKEY_USERS, Name, 0, KEY_ALL_ACCESS, &hUser) != ERROR_SUCCESS)
+        return Result | CHILD_NO_HIVE | CHILD_HKCU_NOT_USER;
+
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\LntProfileMark", 0, NULL, 0, KEY_ALL_ACCESS, NULL, &hCurrent, NULL) != ERROR_SUCCESS ||
+        RegSetValueExW(hCurrent, L"Mark", 0, REG_DWORD, (PBYTE)&Value, sizeof(Value)) != ERROR_SUCCESS)
+        Result |= CHILD_HKCU_NOT_USER;
+    else
+    {
+        RegCloseKey(hCurrent);
+        if (RegGetValueW(hUser, L"Software\\LntProfileMark", L"Mark", RRF_RT_REG_DWORD, &Type, &Read, &Size) != ERROR_SUCCESS ||
+            Read != Value)
+            Result |= CHILD_HKCU_NOT_USER;
+    }
+    RegCloseKey(hUser);
+    return Result;
+}
+
 static
 BOOL
 StartAs(
@@ -81,10 +117,11 @@ StartAs(
     PROCESS_INFORMATION ProcessInfo = {0};
     WCHAR CommandLine[MAX_PATH + 128], Exe[MAX_PATH];
     BOOL Result;
+    PCWSTR Mode = (LogonFlags & LOGON_WITH_PROFILE) ? L"profile" : L"child";
 
     *ExitCode = MAXDWORD;
     GetModuleFileNameW(NULL, Exe, ARRAYSIZE(Exe));
-    StringCchPrintfW(CommandLine, ARRAYSIZE(CommandLine), L"\"%ls\" CreateProcessWithLogon child %hs", Exe, ExpectedSid);
+    StringCchPrintfW(CommandLine, ARRAYSIZE(CommandLine), L"\"%ls\" CreateProcessWithLogon %ls %hs", Exe, Mode, ExpectedSid);
     Result = CreateProcessWithLogonW(User, L".", Password, LogonFlags, NULL, CommandLine, CREATE_NO_WINDOW,
                                      NULL, NULL, &StartupInfo, &ProcessInfo);
     if (!Result)
@@ -118,6 +155,8 @@ START_TEST(CreateProcessWithLogon)
 
     if (winetest_get_mainargs(&argv) >= 4 && !strcmp(argv[2], "child"))
         ExitProcess(RunChild(argv[3]));
+    if (winetest_get_mainargs(&argv) >= 4 && !strcmp(argv[2], "profile"))
+        ExitProcess(RunProfileChild(argv[3]));
 
     UserInfo.usri1_name = TEST_USER;
     UserInfo.usri1_password = TEST_PASSWORD;
@@ -152,6 +191,16 @@ START_TEST(CreateProcessWithLogon)
         ok(!(ExitCode & CHILD_OTHER_USER), "the child does not run as %ls (child code 0x%lx)\n", TEST_USER, ExitCode);
         ok(!(ExitCode & (CHILD_NO_LEVEL | CHILD_NO_LABEL_GROUP)), "the child's token has no integrity label (child code 0x%lx)\n", ExitCode);
         ok(!(ExitCode & CHILD_BROKEN) && ExitCode != MAXDWORD, "the child could not look at its token (0x%lx)\n", ExitCode);
+    }
+
+    /* LOGON_WITH_PROFILE: the user's profile directory and hive are loaded, and HKCU is that hive */
+    Result = StartAs(TEST_USER, TEST_PASSWORD, LOGON_WITH_PROFILE, UserSid, &ExitCode);
+    ok(Result, "CreateProcessWithLogonW(LOGON_WITH_PROFILE) failed %lu\n", GetLastError());
+    if (Result)
+    {
+        ok(!(ExitCode & CHILD_NO_PROFILE_DIR), "USERPROFILE of the child is not an existing directory of %ls (child code 0x%lx)\n", TEST_USER, ExitCode);
+        ok(!(ExitCode & CHILD_NO_HIVE), "the user's hive is not loaded under its SID (child code 0x%lx)\n", ExitCode);
+        ok(!(ExitCode & CHILD_HKCU_NOT_USER), "HKCU of the child is not the user's hive (child code 0x%lx)\n", ExitCode);
     }
 
     Result = StartAs(TEST_USER, L"not the password", 0, UserSid, &ExitCode);
