@@ -850,8 +850,11 @@ NTSTATUS IPAddInterfaceAddress(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Address
 
     TcpDiag("TCPDIAG add: unlocked\n");
     TiSignalChange();
+    TcpDiag("TCPDIAG add: signalled\n");
     TiNsiNotifyIpTable(TI_NSI_FAMILY_IPV4, TI_NSI_TABLE_UNICAST, TI_NSI_CHANGE_ADD);
+    TcpDiag("TCPDIAG add: nsi1\n");
     TiNsiNotifyIpTable(TI_NSI_FAMILY_IPV4, TI_NSI_TABLE_FORWARD, TI_NSI_CHANGE_ADD);
+    TcpDiag("TCPDIAG add: nsi2\n");
     return STATUS_SUCCESS;
 }
 

@@ -1852,7 +1852,9 @@ NTSTATUS DispTdiSetIPAddress( PIRP Irp, PIO_STACK_LOCATION IrpSp ) {
             IpAddrChange->Address = Instance;
             Irp->IoStatus.Information = sizeof(IP_SET_ADDRESS);
         }
+        TcpDiag("TCPDIAG disp: add returned %lx\n", Status);
         IPDereferenceInterface(TargetIF);
+        TcpDiag("TCPDIAG disp: deref done\n");
     }
 
     TcpDiag("TCPDIAG disp: SetIPAddress status %lx\n", Status);
