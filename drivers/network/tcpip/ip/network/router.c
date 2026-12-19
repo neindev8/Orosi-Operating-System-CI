@@ -300,10 +300,14 @@ PFIB_ENTRY RouterAddRoute(
     NBReferenceNeighbor(Router);
 
     /* Add FIB to the forward information base */
+    TcpDiag("TCPDIAG rt: insert\n");
     TcpipInterlockedInsertTailList(&FIBListHead, &FIBE->ListEntry, &FIBLock);
+    TcpDiag("TCPDIAG rt: inserted\n");
 
     TiSignalChange();
+    TcpDiag("TCPDIAG rt: signalled\n");
     TiNsiNotifyIpTable(TI_NSI_FAMILY_IPV4, TI_NSI_TABLE_FORWARD, TI_NSI_CHANGE_ADD);
+    TcpDiag("TCPDIAG rt: nsi\n");
     return FIBE;
 }
 

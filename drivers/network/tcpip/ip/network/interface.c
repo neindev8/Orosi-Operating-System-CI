@@ -816,17 +816,22 @@ NTSTATUS IPAddInterfaceAddress(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Address
         return Status;
     }
 
+    TcpDiag("TCPDIAG add: nb add\n");
     NCE = NBAddNeighbor(Interface, &Nte->Unicast, Interface->Address,
                         Interface->AddressLength, NUD_PERMANENT, 0);
+    TcpDiag("TCPDIAG add: nb added %p owner %d\n", NCE, (int)Nte->RouteOwner);
     if (NCE)
     {
         if (Nte->RouteOwner)
         {
             AddrWidenAddress(&Network, &Nte->Unicast, &Nte->Netmask);
+            TcpDiag("TCPDIAG add: route add\n");
             if (!RouterAddRoute(&Network, &Nte->Netmask, NCE, 1))
                 TI_DbgPrint(MIN_TRACE, ("Could not add route due to insufficient resources.\n"));
+            TcpDiag("TCPDIAG add: route added\n");
         }
         NBDereferenceNeighbor(NCE);
+        TcpDiag("TCPDIAG add: nce deref\n");
     }
     else
     {
