@@ -27,7 +27,7 @@ static ULONG TcpDiagHead, TcpDiagTail;
 static KSPIN_LOCK TcpDiagLock;
 static volatile LONG TcpDiagStarted;
 
-static VOID TcpDiagThread(PVOID Context)
+static VOID NTAPI TcpDiagThread(PVOID Context)
 {
     UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\SystemRoot\\tcpdiag.txt");
     OBJECT_ATTRIBUTES Attr;
