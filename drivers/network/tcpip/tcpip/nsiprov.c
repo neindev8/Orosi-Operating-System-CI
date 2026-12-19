@@ -23,6 +23,8 @@
 #include <nsikm.h>
 #include <tcpip_undoc.h>
 
+VOID TcpDiag(const char *Format, ...);
+
 typedef UCHAR BYTE;
 typedef ULONG DWORD;
 typedef struct _OVERLAPPED OVERLAPPED;
@@ -1988,17 +1990,23 @@ TiNsiNotifyIpTable(
 
     if (!TiNsiNotifyReady || Family >= 2 || Table >= 4)
         return;
+    TcpDiag("TCPDIAG nsi: f%lu t%lu c%lu\n", Family, Table, Change);
     if (InterlockedCompareExchange(&TiNsiNotifyThrottled[Family][Table], 1, 0) != 0)
     {
         /* Inside the window: fold into the trailing notification */
         InterlockedOr(&TiNsiNotifyPending[Family][Table], 1 << Change);
+        TcpDiag("TCPDIAG nsi: throttled\n");
         TiNsiNotifyArmTimer();
+        TcpDiag("TCPDIAG nsi: throttled armed\n");
         return;
     }
     Provider = TiNsiIpProvider(Family, Table);
+    TcpDiag("TCPDIAG nsi: notify %p\n", Provider);
     if (Provider != NULL)
         NsiNotifyChange(Provider, (NSI_CHANGE_TYPE)Change, NULL, 0);
+    TcpDiag("TCPDIAG nsi: notified\n");
     TiNsiNotifyArmTimer();
+    TcpDiag("TCPDIAG nsi: armed\n");
 }
 
 static VOID
