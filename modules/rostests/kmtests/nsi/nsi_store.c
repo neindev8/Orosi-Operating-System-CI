@@ -411,6 +411,73 @@ TestNotifications(VOID)
     }
 }
 
+#define REARM_MAX 32
+
+typedef struct _REARM
+{
+    volatile LONG Completions;
+    volatile LONG Stop;
+    PFILE_OBJECT File;
+    PIRP Irps[REARM_MAX + 1];
+} REARM, *PREARM;
+
+/* A consumer that queues its next request from its completion routine, as a notify loop does */
+static NTSTATUS NTAPI
+RearmComplete(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp,
+    _In_opt_ PVOID Context)
+{
+    PREARM Rearm = Context;
+    LONG Count = InterlockedIncrement(&Rearm->Completions);
+    PIRP Next;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+    UNREFERENCED_PARAMETER(Irp);
+    if (!Rearm->Stop && Count < REARM_MAX && (Next = IoAllocateIrp(1, FALSE)) != NULL)
+    {
+        Rearm->Irps[Count] = Next;
+        IoSetCompletionRoutine(Next, RearmComplete, Rearm, TRUE, TRUE, TRUE);
+        IoSetNextIrpStackLocation(Next);
+        IoGetCurrentIrpStackLocation(Next)->FileObject = Rearm->File;
+        NsiRequestChangeNotificationKm(&TestModule, NSISTORE_TABLE, Next);
+    }
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+/* One change completes the requests queued when it is raised, not the one its completion queues next */
+static VOID
+TestRearmingConsumer(VOID)
+{
+    REARM Rearm;
+    FILE_OBJECT File;
+    NTSTATUS Status;
+    ULONG i;
+
+    RtlZeroMemory(&Rearm, sizeof(Rearm));
+    RtlZeroMemory(&File, sizeof(File));
+    Rearm.File = &File;
+    Rearm.Irps[0] = IoAllocateIrp(1, FALSE);
+    if (Rearm.Irps[0] == NULL)
+        return;
+    IoSetCompletionRoutine(Rearm.Irps[0], RearmComplete, &Rearm, TRUE, TRUE, TRUE);
+    IoSetNextIrpStackLocation(Rearm.Irps[0]);
+    IoGetCurrentIrpStackLocation(Rearm.Irps[0])->FileObject = &File;
+    Status = NsiRequestChangeNotificationKm(&TestModule, NSISTORE_TABLE, Rearm.Irps[0]);
+    ok_eq_hex(Status, STATUS_PENDING);
+
+    NsiNotifyChange(MainProvider, NsiChangeParameter, NULL, 0);
+    ok(Rearm.Completions == 1, "one change completed %ld requests of a re-arming consumer, expected 1\n", Rearm.Completions);
+
+    Rearm.Stop = 1;
+    NsiCancelChangeNotificationsKm(&File);
+    for (i = 0; i <= REARM_MAX; i++)
+    {
+        if (Rearm.Irps[i] != NULL)
+            IoFreeIrp(Rearm.Irps[i]);
+    }
+}
+
 typedef struct _NOTIFY_THREAD
 {
     PNSI_PROVIDER Provider;
@@ -601,6 +668,7 @@ TestMessageHandler(
     TestEnumeration();
     TestRows();
     TestNotifications();
+    TestRearmingConsumer();
     TestNotifyRaces();
     return STATUS_SUCCESS;
 }
