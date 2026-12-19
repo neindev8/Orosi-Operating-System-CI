@@ -144,6 +144,39 @@ void CheckValidation(UNICODE_STRING* PathName)
     ok(Status == STATUS_INVALID_PARAMETER || Status == STATUS_ACCESS_VIOLATION,
        "oversized length: 0x%lx\n", Status);
 
+    /* A name ending exactly at a page boundary must not be over-probed */
+    {
+        static const WCHAR BoundaryPath[] = L"\\??\\C:\\pageboundaryprobe";
+        PVOID Pages = VirtualAlloc(NULL, 2 * PAGE_SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if (Pages)
+        {
+            DWORD OldProtect;
+            if (VirtualProtect((PUCHAR)Pages + PAGE_SIZE, PAGE_SIZE, PAGE_NOACCESS, &OldProtect))
+            {
+                const SIZE_T BoundaryChars = sizeof(BoundaryPath) / sizeof(WCHAR) - 1;
+                PWCHAR BoundaryBuffer = (PWCHAR)((PUCHAR)Pages + PAGE_SIZE) - BoundaryChars;
+                APPHELP_CACHE_SERVICE_LOOKUP BoundaryEntry;
+
+                RtlCopyMemory(BoundaryBuffer, BoundaryPath, sizeof(BoundaryPath) - sizeof(WCHAR));
+                BoundaryEntry.ImageName.Buffer = BoundaryBuffer;
+                BoundaryEntry.ImageName.Length = (USHORT)(BoundaryChars * sizeof(WCHAR));
+                BoundaryEntry.ImageName.MaximumLength = (USHORT)(BoundaryChars * sizeof(WCHAR));
+                BoundaryEntry.ImageHandle = INVALID_HANDLE_VALUE;
+                Status = pNtApphelpCacheControl(ApphelpCacheServiceLookup, &BoundaryEntry);
+                ok_ntstatus(Status, STATUS_NOT_FOUND);
+            }
+            else
+            {
+                skip("VirtualProtect failed %lu\n", GetLastError());
+            }
+            VirtualFree(Pages, 0, MEM_RELEASE);
+        }
+        else
+        {
+            skip("VirtualAlloc failed %lu\n", GetLastError());
+        }
+    }
+
     /* Just call the dump function */
     Status = pNtApphelpCacheControl(ApphelpCacheServiceDump, NULL);
     ok_ntstatus(Status, MayModify ? STATUS_SUCCESS : STATUS_ACCESS_DENIED);
