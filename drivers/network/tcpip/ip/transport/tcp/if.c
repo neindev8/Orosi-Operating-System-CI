@@ -421,7 +421,7 @@ TCPRemoveInterfaceAddressCallback(void *arg)
     PIP_NTE Nte = msg->Nte;
     struct netif *Netif = Nte->TCPContext;
 
-    DbgPrint("TCPDIAG rm-cb: netif %p ifctx %p\n", Netif, Nte->Interface->TCPContext);
+    TcpDiag("TCPDIAG rm-cb: netif %p ifctx %p\n", Netif, Nte->Interface->TCPContext);
     if (!Netif)
         return;
 
@@ -448,9 +448,9 @@ TCPRemoveInterfaceAddress(PIP_NTE Nte)
     msg.Nte = Nte;
     msg.Alias = NULL;
 
-    DbgPrint("TCPDIAG rm: posting\n");
+    TcpDiag("TCPDIAG rm: posting\n");
     (void)tcpip_callback_wait(TCPRemoveInterfaceAddressCallback, &msg);
-    DbgPrint("TCPDIAG rm: done\n");
+    TcpDiag("TCPDIAG rm: done\n");
 
     if (msg.Alias)
         ExFreePoolWithTag(msg.Alias, NTE_TAG);

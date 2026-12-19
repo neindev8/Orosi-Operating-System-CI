@@ -16,8 +16,90 @@
 #include <icmp.h>
 #include <nldef.h>
 #include <tcpip_undoc.h>
+#include <ntstrsafe.h>
+#include <stdarg.h>
 
 ULONG NextDefaultAdapter = 0;
+
+/* Temporary trace: a ring drained to \SystemRoot\tcpdiag.txt by a passive-level thread. */
+static CHAR TcpDiagRing[8192];
+static ULONG TcpDiagHead, TcpDiagTail;
+static KSPIN_LOCK TcpDiagLock;
+static volatile LONG TcpDiagStarted;
+
+static VOID TcpDiagThread(PVOID Context)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\SystemRoot\\tcpdiag.txt");
+    OBJECT_ATTRIBUTES Attr;
+    IO_STATUS_BLOCK Iosb;
+    LARGE_INTEGER Delay, Offset;
+    HANDLE File;
+    CHAR Chunk[512];
+    KIRQL Irql;
+    ULONG Len;
+
+    UNREFERENCED_PARAMETER(Context);
+    InitializeObjectAttributes(&Attr, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    if (!NT_SUCCESS(ZwCreateFile(&File, FILE_APPEND_DATA | SYNCHRONIZE, &Attr, &Iosb, NULL,
+                                 FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                 FILE_OPEN_IF, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0)))
+        PsTerminateSystemThread(STATUS_SUCCESS);
+
+    Offset.QuadPart = -1;
+    Offset.HighPart = -1;
+    Offset.LowPart = FILE_WRITE_TO_END_OF_FILE;
+    Delay.QuadPart = -2000000;
+    for (;;)
+    {
+        KeAcquireSpinLock(&TcpDiagLock, &Irql);
+        Len = 0;
+        while (TcpDiagTail != TcpDiagHead && Len < sizeof(Chunk))
+        {
+            Chunk[Len++] = TcpDiagRing[TcpDiagTail];
+            TcpDiagTail = (TcpDiagTail + 1) % sizeof(TcpDiagRing);
+        }
+        KeReleaseSpinLock(&TcpDiagLock, Irql);
+        if (Len)
+            ZwWriteFile(File, NULL, NULL, NULL, &Iosb, Chunk, Len, &Offset, NULL);
+        else
+            KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+    }
+}
+
+VOID TcpDiagStart(VOID)
+{
+    HANDLE Thread;
+
+    if (InterlockedCompareExchange(&TcpDiagStarted, 1, 0) != 0)
+        return;
+    KeInitializeSpinLock(&TcpDiagLock);
+    if (NT_SUCCESS(PsCreateSystemThread(&Thread, THREAD_ALL_ACCESS, NULL, NULL, NULL, TcpDiagThread, NULL)))
+        ZwClose(Thread);
+}
+
+VOID TcpDiag(const char *Format, ...)
+{
+    CHAR Line[160];
+    va_list Args;
+    KIRQL Irql;
+    ULONG i, Len;
+
+    va_start(Args, Format);
+    if (!NT_SUCCESS(RtlStringCbVPrintfA(Line, sizeof(Line), Format, Args)))
+        Line[0] = 0;
+    va_end(Args);
+    Len = (ULONG)strlen(Line);
+    KeAcquireSpinLock(&TcpDiagLock, &Irql);
+    for (i = 0; i < Len; i++)
+    {
+        ULONG Next = (TcpDiagHead + 1) % sizeof(TcpDiagRing);
+        if (Next == TcpDiagTail)
+            break;
+        TcpDiagRing[TcpDiagHead] = Line[i];
+        TcpDiagHead = Next;
+    }
+    KeReleaseSpinLock(&TcpDiagLock, Irql);
+}
 
 #define NTE_DAD_INTERVAL    1000
 #define NTE_DAD_ANNOUNCE_INTERVAL 2000
@@ -775,9 +857,9 @@ NTSTATUS IPDeleteInterfaceAddress(ULONG Context)
 
     PAGED_CODE();
 
-    DbgPrint("TCPDIAG del: enter ctx %lx\n", Context);
+    TcpDiag("TCPDIAG del: enter ctx %lx\n", Context);
     ExAcquireFastMutex(&NetTableMutex);
-    DbgPrint("TCPDIAG del: mutex held\n");
+    TcpDiag("TCPDIAG del: mutex held\n");
 
     TcpipAcquireSpinLock(&NetTableListLock, &OldIrql);
     for (Entry = NetTableListHead.Flink; Entry != &NetTableListHead; Entry = Entry->Flink)
@@ -799,10 +881,10 @@ NTSTATUS IPDeleteInterfaceAddress(ULONG Context)
     }
     TcpipReleaseSpinLock(&NetTableListLock, OldIrql);
 
-    DbgPrint("TCPDIAG del: nte %p\n", Nte);
+    TcpDiag("TCPDIAG del: nte %p\n", Nte);
     if (Nte)
         NteRelease(Nte, Successor);
-    DbgPrint("TCPDIAG del: released\n");
+    TcpDiag("TCPDIAG del: released\n");
 
     ExReleaseFastMutex(&NetTableMutex);
 

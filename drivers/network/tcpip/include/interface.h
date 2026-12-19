@@ -19,6 +19,8 @@ BOOLEAN HasPrefix(PIP_ADDRESS Address, PIP_ADDRESS Prefix, UINT Length);
 NTSTATUS IPAddInterfaceAddress( PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Address,
                                 IPv4_RAW_ADDRESS Netmask, PULONG Context, PULONG Instance );
 NTSTATUS IPDeleteInterfaceAddress( ULONG Context );
+VOID TcpDiagStart(VOID);
+VOID TcpDiag(const char *Format, ...);
 VOID IPDeleteInterfaceAddresses( PIP_INTERFACE Interface );
 BOOLEAN IsInterfaceAddress( PIP_INTERFACE Interface, PIP_ADDRESS Address );
 BOOLEAN IsInterfaceBroadcast( PIP_INTERFACE Interface, PIP_ADDRESS Address );
