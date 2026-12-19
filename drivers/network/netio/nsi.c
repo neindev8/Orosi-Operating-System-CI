@@ -8,8 +8,88 @@
 #include <ntifs.h>
 #include <netiodef.h>
 #include <nsikm.h>
+#include <ntstrsafe.h>
+#include <stdarg.h>
 
 #define TAG_NSI 'tSsN'
+
+/* Temporary trace: a ring drained to \SystemRoot\nsidiag.txt by a passive-level thread. */
+static CHAR NsiDiagRing[16384];
+static ULONG NsiDiagHead, NsiDiagTail;
+static KSPIN_LOCK NsiDiagLock;
+static volatile LONG NsiDiagStarted;
+
+static VOID NTAPI NsiDiagThread(PVOID Context)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\SystemRoot\\nsidiag.txt");
+    OBJECT_ATTRIBUTES Attr;
+    IO_STATUS_BLOCK Iosb;
+    LARGE_INTEGER Delay, Offset;
+    HANDLE File;
+    CHAR Chunk[512];
+    KIRQL Irql;
+    ULONG Len;
+
+    UNREFERENCED_PARAMETER(Context);
+    InitializeObjectAttributes(&Attr, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    if (!NT_SUCCESS(ZwCreateFile(&File, FILE_APPEND_DATA | SYNCHRONIZE, &Attr, &Iosb, NULL,
+                                 FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                 FILE_OPEN_IF, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0)))
+        PsTerminateSystemThread(STATUS_SUCCESS);
+    Offset.HighPart = -1;
+    Offset.LowPart = FILE_WRITE_TO_END_OF_FILE;
+    Delay.QuadPart = -2000000;
+    for (;;)
+    {
+        KeAcquireSpinLock(&NsiDiagLock, &Irql);
+        Len = 0;
+        while (NsiDiagTail != NsiDiagHead && Len < sizeof(Chunk))
+        {
+            Chunk[Len++] = NsiDiagRing[NsiDiagTail];
+            NsiDiagTail = (NsiDiagTail + 1) % sizeof(NsiDiagRing);
+        }
+        KeReleaseSpinLock(&NsiDiagLock, Irql);
+        if (Len)
+            ZwWriteFile(File, NULL, NULL, NULL, &Iosb, Chunk, Len, &Offset, NULL);
+        else
+            KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+    }
+}
+
+static VOID NsiDiagStart(VOID)
+{
+    HANDLE Thread;
+
+    if (InterlockedCompareExchange(&NsiDiagStarted, 1, 0) != 0)
+        return;
+    KeInitializeSpinLock(&NsiDiagLock);
+    if (NT_SUCCESS(PsCreateSystemThread(&Thread, THREAD_ALL_ACCESS, NULL, NULL, NULL, NsiDiagThread, NULL)))
+        ZwClose(Thread);
+}
+
+static VOID NsiDiag(const char *Format, ...)
+{
+    CHAR Line[160];
+    va_list Args;
+    KIRQL Irql;
+    ULONG i, Len;
+
+    va_start(Args, Format);
+    if (!NT_SUCCESS(RtlStringCbVPrintfA(Line, sizeof(Line), Format, Args)))
+        Line[0] = 0;
+    va_end(Args);
+    Len = (ULONG)strlen(Line);
+    KeAcquireSpinLock(&NsiDiagLock, &Irql);
+    for (i = 0; i < Len; i++)
+    {
+        ULONG Next = (NsiDiagHead + 1) % sizeof(NsiDiagRing);
+        if (Next == NsiDiagTail)
+            break;
+        NsiDiagRing[NsiDiagHead] = Line[i];
+        NsiDiagHead = Next;
+    }
+    KeReleaseSpinLock(&NsiDiagLock, Irql);
+}
 
 typedef struct _NSI_PROVIDER
 {
@@ -225,9 +305,11 @@ NsiCsqCompleteCanceledIrp(
     _In_ PIRP Irp)
 {
     UNREFERENCED_PARAMETER(Csq);
+    NsiDiag("NSIDIAG cancel: irp %p\n", Irp);
     Irp->IoStatus.Status = STATUS_CANCELLED;
     Irp->IoStatus.Information = 0;
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    NsiDiag("NSIDIAG cancel: completed %p\n", Irp);
 }
 
 static VOID
@@ -239,12 +321,16 @@ NsiDrainPendingIrps(
 {
     PIRP Irp;
 
+    NsiDiag("NSIDIAG drain: prov %p table %lu\n", Provider, Provider->Table);
     while ((Irp = IoCsqRemoveNextIrp(&Provider->Csq, FileObject)) != NULL)
     {
+        NsiDiag("NSIDIAG drain: irp %p thr %p\n", Irp, Irp->Tail.Overlay.Thread);
         Irp->IoStatus.Status = Status;
         Irp->IoStatus.Information = Information;
         IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
+        NsiDiag("NSIDIAG drain: completed %p\n", Irp);
     }
+    NsiDiag("NSIDIAG drain: empty\n");
 }
 
 NTSTATUS
@@ -344,11 +430,17 @@ NsiNotifyChange(
     UNREFERENCED_PARAMETER(Key);
     UNREFERENCED_PARAMETER(KeySize);
 
+    NsiDiag("NSIDIAG notify: enter %p\n", Provider);
     if (!NsiReferenceRegisteredProvider(Provider))
+    {
+        NsiDiag("NSIDIAG notify: not registered %p\n", Provider);
         return;
+    }
+    NsiDiag("NSIDIAG notify: referenced %p\n", Provider);
     /* The request has no output: the completion itself is the news */
     NsiDrainPendingIrps(Provider, NULL, STATUS_SUCCESS, 0);
     NsiDereferenceProvider(Provider);
+    NsiDiag("NSIDIAG notify: done %p\n", Provider);
 }
 
 NTSTATUS
@@ -360,8 +452,10 @@ NsiRequestChangeNotificationKm(
 {
     PNSI_PROVIDER Provider = NsiReferenceProvider(Module, Table);
 
+    NsiDiagStart();
     if (Provider == NULL)
         return STATUS_NOT_FOUND;
+    NsiDiag("NSIDIAG request: prov %p table %lu irp %p\n", Provider, Table, Irp);
     IoMarkIrpPending(Irp);
     IoCsqInsertIrp(&Provider->Csq, Irp, NULL);
     NsiDereferenceProvider(Provider);
