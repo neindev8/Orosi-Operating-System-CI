@@ -376,6 +376,7 @@ TCPAddInterfaceAddressCallback(void *arg)
     netmask.addr = Nte->Netmask.Address.IPv4Address;
     gw.addr = 0;
 
+    TcpDiag("TCPDIAG add-cb: netif %p cur %lx alias %p\n", Netif, (ULONG)netif_ip4_addr(Netif)->addr, msg->Alias);
     if (ip4_addr_isany_val(*netif_ip4_addr(Netif)))
     {
         netif_set_addr(Netif, &ipaddr, &netmask, &gw);

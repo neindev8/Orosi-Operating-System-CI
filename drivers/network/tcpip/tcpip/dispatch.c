@@ -1825,6 +1825,8 @@ NTSTATUS DispTdiSetIPAddress( PIRP Irp, PIO_STACK_LOCATION IrpSp ) {
         return STATUS_INVALID_PARAMETER;
     }
 
+    TcpDiagStart();
+    TcpDiag("TCPDIAG disp: SetIPAddress irp\n");
     TI_DbgPrint(MID_TRACE,("Setting IP Address for adapter %d\n",
 			   IpAddrChange->NteIndex));
     TcpipAcquireSpinLock(&InterfaceListLock, &OldIrql);
@@ -1853,6 +1855,7 @@ NTSTATUS DispTdiSetIPAddress( PIRP Irp, PIO_STACK_LOCATION IrpSp ) {
         IPDereferenceInterface(TargetIF);
     }
 
+    TcpDiag("TCPDIAG disp: SetIPAddress status %lx\n", Status);
     Irp->IoStatus.Status = Status;
     return Status;
 }

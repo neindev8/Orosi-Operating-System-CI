@@ -788,7 +788,9 @@ NTSTATUS IPAddInterfaceAddress(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Address
     AddrInitIPv4(&Nte->Netmask, Netmask);
     AddrInitIPv4(&Nte->Broadcast, DN2H(Netmask) >= 0xFFFFFFFE ? 0xFFFFFFFF : (Address | ~Netmask));
 
+    TcpDiag("TCPDIAG add: before mutex %lx\n", Address);
     ExAcquireFastMutex(&NetTableMutex);
+    TcpDiag("TCPDIAG add: mutex held\n");
 
     TcpipAcquireSpinLock(&NetTableListLock, &OldIrql);
     if (NteFindAddress(NULL, Address, FALSE) || NteIsSubnetBroadcast(Address))
@@ -831,10 +833,13 @@ NTSTATUS IPAddInterfaceAddress(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Address
         TI_DbgPrint(MIN_TRACE, ("Could not create NCE.\n"));
     }
 
+    TcpDiag("TCPDIAG add: tcp add\n");
     TCPAddInterfaceAddress(Nte);
+    TcpDiag("TCPDIAG add: tcp added\n");
 
     if (Nte->DadState == IpDadStatePreferred && Interface != Loopback)
         RdiscStart(Interface);
+    TcpDiag("TCPDIAG add: rdisc done\n");
 
     if (Context)
         *Context = Nte->Context;
@@ -843,6 +848,7 @@ NTSTATUS IPAddInterfaceAddress(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Address
 
     ExReleaseFastMutex(&NetTableMutex);
 
+    TcpDiag("TCPDIAG add: unlocked\n");
     TiSignalChange();
     TiNsiNotifyIpTable(TI_NSI_FAMILY_IPV4, TI_NSI_TABLE_UNICAST, TI_NSI_CHANGE_ADD);
     TiNsiNotifyIpTable(TI_NSI_FAMILY_IPV4, TI_NSI_TABLE_FORWARD, TI_NSI_CHANGE_ADD);
