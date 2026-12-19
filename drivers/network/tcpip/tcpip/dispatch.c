@@ -1867,6 +1867,7 @@ NTSTATUS DispTdiDeleteIPAddress( PIRP Irp, PIO_STACK_LOCATION IrpSp ) {
     else
         Status = IPDeleteInterfaceAddress(*(PULONG)Irp->AssociatedIrp.SystemBuffer);
 
+    TcpDiag("TCPDIAG disp: delete status %lx\n", Status);
     Irp->IoStatus.Status = Status;
     return Status;
 }

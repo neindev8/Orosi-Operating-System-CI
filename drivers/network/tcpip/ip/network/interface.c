@@ -890,9 +890,13 @@ NTSTATUS IPDeleteInterfaceAddress(ULONG Context)
 
     if (!Nte)
         return STATUS_NOT_FOUND;
+    TcpDiag("TCPDIAG del: signal\n");
     TiSignalChange();
+    TcpDiag("TCPDIAG del: signalled\n");
     TiNsiNotifyIpTable(TI_NSI_FAMILY_IPV4, TI_NSI_TABLE_UNICAST, TI_NSI_CHANGE_DELETE);
+    TcpDiag("TCPDIAG del: nsi1\n");
     TiNsiNotifyIpTable(TI_NSI_FAMILY_IPV4, TI_NSI_TABLE_FORWARD, TI_NSI_CHANGE_DELETE);
+    TcpDiag("TCPDIAG del: nsi2\n");
     return STATUS_SUCCESS;
 }
 
