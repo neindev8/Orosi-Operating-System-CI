@@ -775,7 +775,9 @@ NTSTATUS IPDeleteInterfaceAddress(ULONG Context)
 
     PAGED_CODE();
 
+    DbgPrint("TCPDIAG del: enter ctx %lx\n", Context);
     ExAcquireFastMutex(&NetTableMutex);
+    DbgPrint("TCPDIAG del: mutex held\n");
 
     TcpipAcquireSpinLock(&NetTableListLock, &OldIrql);
     for (Entry = NetTableListHead.Flink; Entry != &NetTableListHead; Entry = Entry->Flink)
@@ -797,8 +799,10 @@ NTSTATUS IPDeleteInterfaceAddress(ULONG Context)
     }
     TcpipReleaseSpinLock(&NetTableListLock, OldIrql);
 
+    DbgPrint("TCPDIAG del: nte %p\n", Nte);
     if (Nte)
         NteRelease(Nte, Successor);
+    DbgPrint("TCPDIAG del: released\n");
 
     ExReleaseFastMutex(&NetTableMutex);
 

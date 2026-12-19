@@ -1860,6 +1860,7 @@ NTSTATUS DispTdiSetIPAddress( PIRP Irp, PIO_STACK_LOCATION IrpSp ) {
 NTSTATUS DispTdiDeleteIPAddress( PIRP Irp, PIO_STACK_LOCATION IrpSp ) {
     NTSTATUS Status;
 
+    DbgPrint("TCPDIAG disp: DeleteIPAddress irp\n");
     if (IrpSp->Parameters.DeviceIoControl.InputBufferLength < sizeof(ULONG))
         Status = STATUS_INVALID_PARAMETER;
     else
