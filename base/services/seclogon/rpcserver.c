@@ -370,6 +370,61 @@ SeclTargetIsLocal(
     return GetComputerNameW(Computer, &Length) && _wcsicmp(Domain, Computer) == 0;
 }
 
+/* The profile stays loaded for as long as the process runs in it, then goes with the token */
+typedef struct _PROFILE_WATCH
+{
+    HANDLE hToken;
+    HANDLE hProfile;
+    HANDLE hProcess;
+    HANDLE hWait;
+} PROFILE_WATCH, *PPROFILE_WATCH;
+
+static
+VOID
+CALLBACK
+ProfileProcessExited(
+    _In_ PVOID Context,
+    _In_ BOOLEAN TimedOut)
+{
+    PPROFILE_WATCH Watch = Context;
+
+    UnloadUserProfile(Watch->hToken, Watch->hProfile);
+    CloseHandle(Watch->hToken);
+    UnregisterWait(Watch->hWait);
+    CloseHandle(Watch->hProcess);
+    HeapFree(GetProcessHeap(), 0, Watch);
+}
+
+/* Takes hToken and hProfile over on success; on FALSE they stay with the caller */
+static
+BOOL
+WatchProfile(
+    _In_ HANDLE hToken,
+    _In_ HANDLE hProfile,
+    _In_ HANDLE hProcess)
+{
+    PPROFILE_WATCH Watch = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Watch));
+
+    if (Watch == NULL)
+        return FALSE;
+    if (!DuplicateHandle(GetCurrentProcess(), hProcess, GetCurrentProcess(), &Watch->hProcess,
+                         SYNCHRONIZE, FALSE, 0))
+    {
+        HeapFree(GetProcessHeap(), 0, Watch);
+        return FALSE;
+    }
+    Watch->hToken = hToken;
+    Watch->hProfile = hProfile;
+    if (!RegisterWaitForSingleObject(&Watch->hWait, Watch->hProcess, ProfileProcessExited,
+                                     Watch, INFINITE, WT_EXECUTEONLYONCE))
+    {
+        CloseHandle(Watch->hProcess);
+        HeapFree(GetProcessHeap(), 0, Watch);
+        return FALSE;
+    }
+    return TRUE;
+}
+
 VOID
 __stdcall
 SeclCreateProcessWithLogonW(
@@ -552,6 +607,13 @@ SeclCreateProcessWithLogonW(
 
     if (Grant && WatchDesktopGrant(Grant, ProcessInfo.hProcess))
         Grant = NULL;
+
+    /* The child lives in the loaded hive; the service lets go of it when the child exits */
+    if (ProfileInfo.hProfile != NULL && WatchProfile(hToken, ProfileInfo.hProfile, ProcessInfo.hProcess))
+    {
+        ProfileInfo.hProfile = NULL;
+        hToken = NULL;
+    }
 
     /* Return process info to the caller */
     if (pResponse != NULL)
