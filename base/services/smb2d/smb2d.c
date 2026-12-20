@@ -803,6 +803,15 @@ static void Serve(HANDLE dev)
                 break;
         }
 
+        {
+            FILE *tf = fopen("C:\\smb2d-trace.txt", "a");
+            if (tf)
+            {
+                fprintf(tf, "op %lu id %I64u len %lu -> status %08lx reply %lu\n", (unsigned long)up->Opcode,
+                        (unsigned long long)up->Id, (unsigned long)up->Length, (unsigned long)status, (unsigned long)replyLen);
+                fclose(tf);
+            }
+        }
         if (up->TokenHandle)
         {
             CloseHandle((HANDLE)(ULONG_PTR)up->TokenHandle);
