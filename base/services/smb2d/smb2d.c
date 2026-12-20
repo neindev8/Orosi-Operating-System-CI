@@ -751,6 +751,15 @@ static void Serve(HANDLE dev)
             continue;
         }
 
+        {
+            FILE *tf = fopen("C:\\smb2d-trace.txt", "a");
+            if (tf)
+            {
+                fprintf(tf, "recv op %lu id %I64u len %lu\n", (unsigned long)up->Opcode,
+                        (unsigned long long)up->Id, (unsigned long)up->Length);
+                fclose(tf);
+            }
+        }
         switch (up->Opcode)
         {
             case SMB2RDR_UP_PING:
