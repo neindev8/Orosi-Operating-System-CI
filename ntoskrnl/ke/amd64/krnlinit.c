@@ -13,6 +13,9 @@
 #define NDEBUG
 #include <debug.h>
 
+/* The ntdll service stubs (sdk/include/asm/syscalls.inc) test this field at 0x7FFE0308 */
+C_ASSERT(FIELD_OFFSET(KUSER_SHARED_DATA, SystemCall) == 0x308);
+
 extern ULONG_PTR MainSSDT[];
 extern UCHAR MainSSPT[];
 

@@ -22,6 +22,17 @@ START_TEST(SyscallStub)
         ok(!memcmp(Code + 8, Tail, sizeof(Tail)), "%s: stub body differs from mov eax / test SystemCall / syscall / int 2e\n",
            Names[i]);
     }
+    {
+        HMODULE Win32u = LoadLibraryW(L"win32u.dll");
+        const UCHAR *Code = Win32u ? (const UCHAR *)GetProcAddress(Win32u, "NtUserGetMessage") : NULL;
+
+        ok(Code != NULL, "win32u NtUserGetMessage not found
+");
+        if (Code)
+            ok(Code[0] == 0x4C && Code[1] == 0x8B && Code[2] == 0xD1 && Code[3] == 0xB8 && !memcmp(Code + 8, Tail, sizeof(Tail)),
+               "win32u NtUserGetMessage: stub body differs
+");
+    }
     ok(SharedUserData->SystemCall == 0, "SystemCall %lu\n", SharedUserData->SystemCall);
 #else
     skip("x64 stub layout only\n");
