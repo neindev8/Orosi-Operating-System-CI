@@ -65,6 +65,9 @@ endif()
 # Regtest
 add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/bootcdregtest/regtest.cmd DESTINATION reactos/bin FOR all)
 
+# Package installer run at the first logon (HKLM RunOnce in hivesft.inf)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/orosipkg.cmd DESTINATION reactos/system32 FOR all)
+
 # autorun.inf
 add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/autorun.inf DESTINATION root NO_CAB FOR bootcd livecd)
 
