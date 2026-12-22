@@ -224,6 +224,8 @@ co_IntSendDeactivateMessages(HWND hWndPrev, HWND hWnd, BOOL Clear)
          co_IntSendMessage(hWndPrev, WM_ACTIVATE,
                     MAKEWPARAM(WA_INACTIVE, (WndPrev->style & WS_MINIMIZE) ? 0x20 : 0),
                     (LPARAM)hWnd);
+         DbgPrint("FOCUSDBG ACTIVATE old=%p new=%p inactive pid=%lu\n",
+                  hWndPrev, hWnd, HandleToUlong(PsGetCurrentProcessId()));
 
          if (Wnd)
          {
@@ -712,6 +714,12 @@ IntSendFocusMessages( PTHREADINFO pti, PWND pWnd)
    pWndPrev = ThreadQueue->spwndFocus;
    if (pWndPrev)
       UserRefObjectCo(pWndPrev, &Ref);
+
+   DbgPrint("FOCUSDBG FOCUS prev=%p new=%p cur=%p pid=%lu\n",
+            pWndPrev ? UserHMGetHandle(pWndPrev) : NULL,
+            pWnd ? UserHMGetHandle(pWnd) : NULL,
+            ThreadQueue->spwndFocus ? UserHMGetHandle(ThreadQueue->spwndFocus) : NULL,
+            HandleToUlong(PsGetCurrentProcessId()));
 
    /* check if the specified window can be set in the input data of a given queue */
    if (!pWnd || ThreadQueue == pWnd->head.pti->MessageQueue)
