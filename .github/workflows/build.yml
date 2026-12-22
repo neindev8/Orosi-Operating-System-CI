@@ -739,7 +739,7 @@ jobs:
       run: |
         OUT=${{steps.configure.outputs.outdir}}
         mkdir -p apitests-out/i386
-        find "$OUT/modules/rostests/apitests" -type f -name 'uacvirt_apitest.exe' -exec cp -v {} apitests-out/i386/ \;
+        find "$OUT/modules/rostests/apitests" -type f \( -name 'uacvirt_apitest.exe' -o -name 'appinfo_apitest.exe' -o -name 'advapi32_apitest.exe' \) -exec cp -v {} apitests-out/i386/ \;
         find "$OUT/modules/rostests/tests" -type f \( -name 'lowil.exe' -o -name 'lowilrun.exe' -o -name 'elevadm.exe' -o -name 'uacvirt.exe' -o -name 'uacvirt_m.exe' -o -name 'uacvirt_a.exe' \) -exec cp -v {} apitests-out/i386/ \;
         # Bugcheck Phase I test pair for the i386 VM milestone.
         mkdir -p apitests-out/i386/crashtest
