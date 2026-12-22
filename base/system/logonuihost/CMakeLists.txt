@@ -14,6 +14,7 @@ list(APPEND SOURCE
     users.c
     logonuihost.h)
 
+add_rc_deps(logonuihost.rc ${CMAKE_CURRENT_SOURCE_DIR}/logonuihost.exe.manifest)
 add_executable(logonuihost ${SOURCE} logonuihost.rc)
 set_module_type(logonuihost win32gui UNICODE)
 target_link_libraries(logonuihost luhgfx wluiclient credser uuid wine ${PSEH_LIB})

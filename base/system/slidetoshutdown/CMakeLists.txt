@@ -1,4 +1,5 @@
 
+add_rc_deps(slidetoshutdown.rc ${CMAKE_CURRENT_SOURCE_DIR}/slidetoshutdown.exe.manifest)
 add_executable(slidetoshutdown slidetoshutdown.c slidetoshutdown.rc)
 set_module_type(slidetoshutdown win32gui UNICODE)
 target_link_libraries(slidetoshutdown luhgfx uuid wine)

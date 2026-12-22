@@ -8,6 +8,9 @@
 
 #include "resource.h"
 
+/* Per-monitor DPI aware like LogonUI: it scales its own layout from the screen it covers */
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "slidetoshutdown.exe.manifest"
+
 /* UTF-8 */
 #pragma code_page(65001)
 
