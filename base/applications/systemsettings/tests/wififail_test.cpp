@@ -39,6 +39,14 @@ int main()
     CHECK(!tracker.ClearAll());
     CHECK(!tracker.Find(L"other", NULL));
 
+    bool win32 = false;
+    CHECK(tracker.Record(L"casadeNE", 1225, true));
+    CHECK(tracker.Find(L"casadeNE", &reason, &win32) && reason == 1225 && win32);
+    CHECK(tracker.Record(L"casadeNE", 1225, false));
+    CHECK(tracker.Find(L"casadeNE", &reason, &win32) && !win32);
+    CHECK(tracker.Record(L"caf\x00e9 \x2615", 7));
+    CHECK(tracker.Find(L"caf\x00e9 \x2615", NULL));
+    CHECK(tracker.Clear(L"caf\x00e9 \x2615"));
     CHECK(tracker.Record(L"casadeNE", 5));
     CHECK(tracker.Find(L"casadeNE", NULL));
 

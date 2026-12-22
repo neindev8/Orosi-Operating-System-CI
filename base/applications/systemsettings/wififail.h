@@ -17,25 +17,27 @@ public:
     {
         std::wstring Ssid;
         unsigned long Reason;
+        bool Win32;
     };
 
-    bool Record(const std::wstring &ssid, unsigned long reason)
+    bool Record(const std::wstring &ssid, unsigned long reason, bool win32 = false)
     {
         for (size_t i = 0; i < m_Entries.size(); i++)
         {
             if (m_Entries[i].Ssid != ssid)
                 continue;
-            if (m_Entries[i].Reason == reason)
+            if (m_Entries[i].Reason == reason && m_Entries[i].Win32 == win32)
                 return false;
             m_Entries[i].Reason = reason;
+            m_Entries[i].Win32 = win32;
             return true;
         }
-        Entry entry = { ssid, reason };
+        Entry entry = { ssid, reason, win32 };
         m_Entries.push_back(entry);
         return true;
     }
 
-    bool Find(const std::wstring &ssid, unsigned long *reason) const
+    bool Find(const std::wstring &ssid, unsigned long *reason, bool *win32 = NULL) const
     {
         for (size_t i = 0; i < m_Entries.size(); i++)
         {
@@ -43,6 +45,8 @@ public:
             {
                 if (reason)
                     *reason = m_Entries[i].Reason;
+                if (win32)
+                    *win32 = m_Entries[i].Win32;
                 return true;
             }
         }

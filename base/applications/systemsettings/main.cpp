@@ -102,35 +102,27 @@ InterfaceChanged(PVOID context, PMIB_IPINTERFACE_ROW row, MIB_NOTIFICATION_TYPE 
     PostMessageW((HWND)context, WM_SETTINGS_REFRESH, 0, 0);
 }
 
+std::wstring SsidText(const DOT11_SSID &ssid);
+
 static VOID WINAPI
 WlanChanged(PWLAN_NOTIFICATION_DATA data, PVOID context)
 {
     if (!data || data->NotificationSource != WLAN_NOTIFICATION_SOURCE_ACM)
         return;
-    if (data->NotificationCode == wlan_notification_acm_connection_attempt_fail &&
+    if ((data->NotificationCode == wlan_notification_acm_connection_attempt_fail ||
+         data->NotificationCode == wlan_notification_acm_connection_complete) &&
         data->dwDataSize >= sizeof(WLAN_CONNECTION_NOTIFICATION_DATA) && data->pData)
     {
         const WLAN_CONNECTION_NOTIFICATION_DATA *connection = (const WLAN_CONNECTION_NOTIFICATION_DATA *)data->pData;
-        std::wstring *name = new std::wstring();
+        std::wstring *name = new std::wstring(SsidText(connection->dot11Ssid));
+        WPARAM code = (WPARAM)connection->wlanReasonCode;
 
-        for (ULONG i = 0; i < connection->dot11Ssid.uSSIDLength && i < DOT11_SSID_MAX_LENGTH; i++)
-            name->push_back((WCHAR)connection->dot11Ssid.ucSSID[i]);
         if (name->empty())
             *name = connection->strProfileName;
-        if (!PostMessageW((HWND)context, WM_SETTINGS_WIFI_FAILED, (WPARAM)connection->wlanReasonCode, (LPARAM)name))
-            delete name;
-    }
-    if (data->NotificationCode == wlan_notification_acm_connection_complete &&
-        data->dwDataSize >= sizeof(WLAN_CONNECTION_NOTIFICATION_DATA) && data->pData)
-    {
-        const WLAN_CONNECTION_NOTIFICATION_DATA *connection = (const WLAN_CONNECTION_NOTIFICATION_DATA *)data->pData;
-        std::wstring *name = new std::wstring();
-
-        for (ULONG i = 0; i < connection->dot11Ssid.uSSIDLength && i < DOT11_SSID_MAX_LENGTH; i++)
-            name->push_back((WCHAR)connection->dot11Ssid.ucSSID[i]);
-        if (name->empty())
-            *name = connection->strProfileName;
-        if (!PostMessageW((HWND)context, WM_SETTINGS_WIFI_FAILED, (WPARAM)-1, (LPARAM)name))
+        if (data->NotificationCode == wlan_notification_acm_connection_complete &&
+            connection->wlanReasonCode == WLAN_REASON_CODE_SUCCESS)
+            code = (WPARAM)-1;
+        if (!PostMessageW((HWND)context, WM_SETTINGS_WIFI_FAILED, code, (LPARAM)name))
             delete name;
     }
     switch (data->NotificationCode)
@@ -241,19 +233,19 @@ public:
         SetTimer(m_hwnd, TIMER_REFRESH, milliseconds, NULL);
     }
 
-    bool WifiFailure(const std::wstring &ssid, unsigned long *reason) const override
+    bool WifiFailure(const std::wstring &ssid, unsigned long *reason, bool *win32) const override
     {
-        return m_WifiFailures.Find(ssid, reason);
+        return m_WifiFailures.Find(ssid, reason, win32);
     }
 
-    void SetWifiFailure(const std::wstring &ssid, unsigned long reason) override
+    void SetWifiFailure(const std::wstring &ssid, unsigned long reason, bool win32) override
     {
         WCHAR line[200];
 
-        StringCchPrintfW(line, _countof(line), L"Settings: Wi-Fi attempt failed ssid=%.64s reason=0x%08lX\n",
-                         ssid.c_str(), reason);
+        StringCchPrintfW(line, _countof(line), L"Settings: Wi-Fi attempt failed ssid=%.64s %s=0x%08lX\n",
+                         ssid.c_str(), win32 ? L"error" : L"reason", reason);
         OutputDebugStringW(line);
-        if (m_WifiFailures.Record(ssid, reason))
+        if (m_WifiFailures.Record(ssid, reason, win32))
             SetTimer(m_hwnd, TIMER_SETTING, 150, NULL);
     }
 
@@ -666,7 +658,7 @@ protected:
                 if (wParam == (WPARAM)-1)
                     ClearWifiFailure(*name);
                 else if (m_Page == PageId::WiFi)
-                    SetWifiFailure(*name, (unsigned long)wParam);
+                    SetWifiFailure(*name, (unsigned long)wParam, false);
                 delete name;
                 return 0;
             }

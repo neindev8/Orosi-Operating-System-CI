@@ -111,7 +111,7 @@ SetAirplaneMode(bool on)
     WriteDword(HKEY_CURRENT_USER, EXPLORER_KEY, L"AirplaneMode", on);
 }
 
-static std::wstring
+std::wstring
 SsidText(const DOT11_SSID &ssid)
 {
     WCHAR text[DOT11_SSID_MAX_LENGTH + 1];
@@ -578,11 +578,15 @@ BuildWiFi(PageBuilder &page)
         else
         {
             unsigned long reason = 0;
+            bool win32 = false;
             WCHAR code[32];
 
-            if (host->WifiFailure(network.Ssid, &reason))
+            if (host->WifiFailure(network.Ssid, &reason, &win32))
             {
-                StringCchPrintfW(code, _countof(code), L" (0x%08lX)", reason);
+                if (win32)
+                    StringCchPrintfW(code, _countof(code), L" (error %lu)", reason);
+                else
+                    StringCchPrintfW(code, _countof(code), L" (reason 0x%08lX)", reason);
                 detail = Str(IDS_WIFI_CANT_CONNECT) + code;
             }
         }
@@ -604,7 +608,7 @@ BuildWiFi(PageBuilder &page)
                                               result = ConnectWifi(host->Window(), network);
                                           }
                                           if (result != ERROR_SUCCESS && result != ERROR_CANCELLED)
-                                              host->SetWifiFailure(network.Ssid, result);
+                                              host->SetWifiFailure(network.Ssid, result, true);
                                           host->SetTimerRefresh(3000);
                                       });
         row.Accent = network.Connected ? false : true;
