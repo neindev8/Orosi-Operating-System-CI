@@ -278,7 +278,13 @@ co_WinPosSetOtherForegroundWindow(PWND Wnd)
 {
     PTHREADINFO pti = gptiCurrent;
     ULONG AllowForeground = pti->TIF_flags & TIF_ALLOWFOREGROUNDACTIVATE;
-    BOOL Ret = co_IntSetForegroundWindow(Wnd);
+    BOOL Ret;
+    DbgPrint("FOCUSDBG AOWM-SET pid=%lu chosen=%p owner=%p
+",
+             HandleToUlong(PsGetCurrentProcessId()),
+             Wnd ? UserHMGetHandle(Wnd) : NULL,
+             (Wnd && Wnd->spwndOwner) ? UserHMGetHandle(Wnd->spwndOwner) : NULL);
+    Ret = co_IntSetForegroundWindow(Wnd);
 
     if (!Wnd || Wnd->head.pti != pti)
         pti->TIF_flags |= AllowForeground;
@@ -298,6 +304,16 @@ BOOL FASTCALL ActivateOtherWindowMin(PWND Wnd)
     //ERR("AOWM 1 %p\n", UserHMGetHandle(Wnd));
     ActivePrev = (pti->MessageQueue->spwndActivePrev != NULL);
     FindTopWnd = TRUE;
+
+    DbgPrint("FOCUSDBG AOWM pid=%lu hidden=%p atom=%04x style=%lx ex=%lx owner=%p activePrev=%p
+",
+             HandleToUlong(PsGetCurrentProcessId()),
+             Wnd ? UserHMGetHandle(Wnd) : NULL,
+             Wnd ? Wnd->pcls->atomClassName : 0,
+             Wnd ? Wnd->style : 0,
+             Wnd ? Wnd->ExStyle : 0,
+             (Wnd && Wnd->spwndOwner) ? UserHMGetHandle(Wnd->spwndOwner) : NULL,
+             pti->MessageQueue->spwndActivePrev ? UserHMGetHandle(pti->MessageQueue->spwndActivePrev) : NULL);
 
     if (Wnd->spwndOwner)
     {
@@ -2624,6 +2640,12 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
       {
          Window->head.pti->TIF_flags |= TIF_ALLOWFOREGROUNDACTIVATE;
       }
+      DbgPrint("FOCUSDBG HS op=H wnd=%p atom=%04x style=%lx owner=%p fg=%p pid=%lu
+",
+               UserHMGetHandle(Window), Window->pcls->atomClassName, Window->style,
+               Window->spwndOwner ? UserHMGetHandle(Window->spwndOwner) : NULL,
+               (gpqForeground && gpqForeground->spwndActive) ? UserHMGetHandle(gpqForeground->spwndActive) : NULL,
+               HandleToUlong(PsGetCurrentProcessId()));
       Window->style &= ~WS_VISIBLE; //IntSetStyle( Window, 0, WS_VISIBLE );
       Window->head.pti->cVisWindows--;
       IntNotifyWinEvent(EVENT_OBJECT_HIDE, Window, OBJID_WINDOW, CHILDID_SELF, WEF_SETBYWNDPTI);
@@ -2653,6 +2675,12 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
       }
 
       IntUpdatePaintCountVisibility(Window, TRUE);
+      DbgPrint("FOCUSDBG HS op=S wnd=%p atom=%04x style=%lx owner=%p fg=%p pid=%lu
+",
+               UserHMGetHandle(Window), Window->pcls->atomClassName, Window->style,
+               Window->spwndOwner ? UserHMGetHandle(Window->spwndOwner) : NULL,
+               (gpqForeground && gpqForeground->spwndActive) ? UserHMGetHandle(gpqForeground->spwndActive) : NULL,
+               HandleToUlong(PsGetCurrentProcessId()));
       Window->style |= WS_VISIBLE; //IntSetStyle( Window, WS_VISIBLE, 0 );
       Window->head.pti->cVisWindows++;
       IntNotifyWinEvent(EVENT_OBJECT_SHOW, Window, OBJID_WINDOW, CHILDID_SELF, WEF_SETBYWNDPTI);
