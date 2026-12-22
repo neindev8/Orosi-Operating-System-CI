@@ -100,6 +100,563 @@ static handle_t ConnectService()
     return Binding;
 }
 
+/* ---- automation support ---------------------------------------------------------------- */
+
+static const IID IID_EsEventObjectCollection = {0xF89AC270, 0xD4EB, 0x11D1, {0xB6, 0x82, 0x00, 0x80, 0x5F, 0xC7, 0x92, 0x16}};
+static const IID IID_EsEnumEventObject = {0xF4A07D63, 0x2E25, 0x11D1, {0x99, 0x64, 0x00, 0xC0, 0x4F, 0xBB, 0xB3, 0x45}};
+static const IID IID_EsEventProperty = {0xDA538EE2, 0xF4DE, 0x11D1, {0xB6, 0xBB, 0x00, 0x80, 0x5F, 0xC7, 0x92, 0x16}};
+
+struct IEsEnumEventObject : public IUnknown
+{
+    STDMETHOD(Clone)(IEsEnumEventObject **Result) PURE;
+    STDMETHOD(Next)(ULONG Count, IUnknown **Items, ULONG *Fetched) PURE;
+    STDMETHOD(Reset)() PURE;
+    STDMETHOD(Skip)(ULONG Count) PURE;
+};
+
+struct IEsEventObjectCollection : public IDispatch
+{
+    STDMETHOD(get__NewEnum)(IUnknown **Enum) PURE;
+    STDMETHOD(get_Item)(BSTR Key, VARIANT *Item) PURE;
+    STDMETHOD(get_NewEnum)(IEsEnumEventObject **Enum) PURE;
+    STDMETHOD(get_Count)(long *Count) PURE;
+    STDMETHOD(Add)(VARIANT *Item, BSTR Key) PURE;
+    STDMETHOD(Remove)(BSTR Key) PURE;
+};
+
+struct IEsEventProperty : public IDispatch
+{
+    STDMETHOD(get_Name)(BSTR *Name) PURE;
+    STDMETHOD(put_Name)(BSTR Name) PURE;
+    STDMETHOD(get_Value)(VARIANT *Value) PURE;
+    STDMETHOD(put_Value)(VARIANT *Value) PURE;
+};
+
+/* The type library ships inside es.dll; each automation interface resolves its ITypeInfo from it once */
+static ITypeLib *g_TypeLib = NULL;
+
+static HRESULT EsGetTypeInfo(REFIID Iid, ITypeInfo **Info)
+{
+    ITypeLib *Lib = g_TypeLib;
+    WCHAR Path[MAX_PATH];
+
+    if (Lib == NULL)
+    {
+        ITypeLib *Loaded = NULL;
+        HMODULE Module = NULL;
+        HRESULT Result;
+
+        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                reinterpret_cast<PCWSTR>(&EsGetTypeInfo), &Module) ||
+            GetModuleFileNameW(Module, Path, MAX_PATH) == 0)
+            return HRESULT_FROM_WIN32(GetLastError());
+
+        Result = LoadTypeLibEx(Path, REGKIND_NONE, &Loaded);
+        if (FAILED(Result))
+            return Result;
+        Lib = static_cast<ITypeLib *>(InterlockedCompareExchangePointer(reinterpret_cast<PVOID *>(&g_TypeLib), Loaded, NULL));
+        if (Lib != NULL)
+            Loaded->Release();
+        else
+            Lib = Loaded;
+    }
+    return Lib->GetTypeInfoOfGuid(Iid, Info);
+}
+
+/* IDispatch of a dual interface through its type library entry */
+#define ES_DISPATCH(Interface, Iid) \
+    STDMETHODIMP GetTypeInfoCount(UINT *Count) override { *Count = 1; return S_OK; } \
+    STDMETHODIMP GetTypeInfo(UINT Index, LCID, ITypeInfo **Info) override \
+    { \
+        if (Index != 0) \
+            return DISP_E_BADINDEX; \
+        return EsGetTypeInfo(Iid, Info); \
+    } \
+    STDMETHODIMP GetIDsOfNames(REFIID, LPOLESTR *Names, UINT Count, LCID, DISPID *Ids) override \
+    { \
+        ITypeInfo *Info; \
+        HRESULT Result = EsGetTypeInfo(Iid, &Info); \
+        if (FAILED(Result)) \
+            return Result; \
+        Result = DispGetIDsOfNames(Info, Names, Count, Ids); \
+        Info->Release(); \
+        return Result; \
+    } \
+    STDMETHODIMP Invoke(DISPID Id, REFIID, LCID, WORD Flags, DISPPARAMS *Params, VARIANT *Result, EXCEPINFO *Excep, UINT *ArgErr) override \
+    { \
+        ITypeInfo *Info; \
+        HRESULT Hr = EsGetTypeInfo(Iid, &Info); \
+        if (FAILED(Hr)) \
+            return Hr; \
+        Hr = DispInvoke(static_cast<Interface *>(this), Info, Id, Flags, Params, Result, Excep, ArgErr); \
+        Info->Release(); \
+        return Hr; \
+    }
+
+/* A name and a value; the building block of the property collections */
+class EventProperty final : public IEsEventProperty, public HeapObject
+{
+public:
+    EventProperty() { InterlockedIncrement(&g_Objects); VariantInit(&m_Value); }
+
+    STDMETHODIMP QueryInterface(REFIID Iid, void **Out) override
+    {
+        if (IsEqualIID(Iid, IID_IUnknown) || IsEqualIID(Iid, IID_IDispatch) || IsEqualIID(Iid, IID_EsEventProperty))
+        {
+            *Out = static_cast<IEsEventProperty *>(this);
+            AddRef();
+            return S_OK;
+        }
+        *Out = NULL;
+        return E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&m_Refs); }
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        LONG Refs = InterlockedDecrement(&m_Refs);
+
+        if (Refs == 0)
+        {
+            SysFreeString(m_Name);
+            VariantClear(&m_Value);
+            InterlockedDecrement(&g_Objects);
+            delete this;
+        }
+        return Refs;
+    }
+
+    ES_DISPATCH(IEsEventProperty, IID_EsEventProperty)
+
+    STDMETHODIMP get_Name(BSTR *Name) override
+    {
+        *Name = SysAllocString(m_Name != NULL ? m_Name : L"");
+        return *Name != NULL ? S_OK : E_OUTOFMEMORY;
+    }
+    STDMETHODIMP put_Name(BSTR Name) override
+    {
+        BSTR Copy = SysAllocString(Name != NULL ? Name : L"");
+
+        if (Copy == NULL)
+            return E_OUTOFMEMORY;
+        SysFreeString(m_Name);
+        m_Name = Copy;
+        return S_OK;
+    }
+    STDMETHODIMP get_Value(VARIANT *Value) override
+    {
+        VariantInit(Value);
+        return VariantCopy(Value, &m_Value);
+    }
+    STDMETHODIMP put_Value(VARIANT *Value) override
+    {
+        VARIANT Copy;
+        HRESULT Result;
+
+        VariantInit(&Copy);
+        Result = VariantCopy(&Copy, Value);
+        if (SUCCEEDED(Result))
+        {
+            VariantClear(&m_Value);
+            m_Value = Copy;
+        }
+        return Result;
+    }
+
+private:
+    LONG m_Refs = 1;
+    BSTR m_Name = NULL;
+    VARIANT m_Value;
+};
+
+/* A snapshot of collection members shared by the enumerators; Key is the member's id */
+struct Snapshot
+{
+    LONG Refs;
+    ULONG Count;
+    IUnknown **Items;
+};
+
+static VOID ReleaseSnapshot(Snapshot *Shot)
+{
+    ULONG i;
+
+    if (InterlockedDecrement(&Shot->Refs) != 0)
+        return;
+    for (i = 0; i < Shot->Count; i++)
+        Shot->Items[i]->Release();
+    HeapFree(GetProcessHeap(), 0, Shot->Items);
+    HeapFree(GetProcessHeap(), 0, Shot);
+}
+
+/* IEnumVARIANT over a snapshot, for script "for each" */
+class VariantEnum final : public IEnumVARIANT, public HeapObject
+{
+public:
+    VariantEnum(Snapshot *Shot, ULONG Position) : m_Shot(Shot), m_Position(Position)
+    {
+        InterlockedIncrement(&Shot->Refs);
+        InterlockedIncrement(&g_Objects);
+    }
+
+    STDMETHODIMP QueryInterface(REFIID Iid, void **Out) override
+    {
+        if (IsEqualIID(Iid, IID_IUnknown) || IsEqualIID(Iid, IID_IEnumVARIANT))
+        {
+            *Out = static_cast<IEnumVARIANT *>(this);
+            AddRef();
+            return S_OK;
+        }
+        *Out = NULL;
+        return E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&m_Refs); }
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        LONG Refs = InterlockedDecrement(&m_Refs);
+
+        if (Refs == 0)
+        {
+            ReleaseSnapshot(m_Shot);
+            InterlockedDecrement(&g_Objects);
+            delete this;
+        }
+        return Refs;
+    }
+
+    STDMETHODIMP Next(ULONG Count, VARIANT *Items, ULONG *Fetched) override
+    {
+        ULONG Done = 0;
+
+        while (Done < Count && m_Position < m_Shot->Count)
+        {
+            IDispatch *Dispatch = NULL;
+
+            VariantInit(&Items[Done]);
+            if (SUCCEEDED(m_Shot->Items[m_Position]->QueryInterface(IID_IDispatch, reinterpret_cast<void **>(&Dispatch))))
+            {
+                Items[Done].vt = VT_DISPATCH;
+                Items[Done].pdispVal = Dispatch;
+            }
+            else
+            {
+                Items[Done].vt = VT_UNKNOWN;
+                Items[Done].punkVal = m_Shot->Items[m_Position];
+                Items[Done].punkVal->AddRef();
+            }
+            Done++;
+            m_Position++;
+        }
+        if (Fetched != NULL)
+            *Fetched = Done;
+        return Done == Count ? S_OK : S_FALSE;
+    }
+    STDMETHODIMP Skip(ULONG Count) override
+    {
+        ULONG Left = m_Shot->Count - m_Position;
+
+        if (Count > Left)
+        {
+            m_Position = m_Shot->Count;
+            return S_FALSE;
+        }
+        m_Position += Count;
+        return S_OK;
+    }
+    STDMETHODIMP Reset() override { m_Position = 0; return S_OK; }
+    STDMETHODIMP Clone(IEnumVARIANT **Result) override
+    {
+        *Result = new VariantEnum(m_Shot, m_Position);
+        return *Result != NULL ? S_OK : E_OUTOFMEMORY;
+    }
+
+private:
+    LONG m_Refs = 1;
+    Snapshot *m_Shot;
+    ULONG m_Position;
+};
+
+/* IEnumEventObject over the same snapshot */
+class ObjectEnum final : public IEsEnumEventObject, public HeapObject
+{
+public:
+    ObjectEnum(Snapshot *Shot, ULONG Position) : m_Shot(Shot), m_Position(Position)
+    {
+        InterlockedIncrement(&Shot->Refs);
+        InterlockedIncrement(&g_Objects);
+    }
+
+    STDMETHODIMP QueryInterface(REFIID Iid, void **Out) override
+    {
+        if (IsEqualIID(Iid, IID_IUnknown) || IsEqualIID(Iid, IID_EsEnumEventObject))
+        {
+            *Out = static_cast<IEsEnumEventObject *>(this);
+            AddRef();
+            return S_OK;
+        }
+        *Out = NULL;
+        return E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&m_Refs); }
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        LONG Refs = InterlockedDecrement(&m_Refs);
+
+        if (Refs == 0)
+        {
+            ReleaseSnapshot(m_Shot);
+            InterlockedDecrement(&g_Objects);
+            delete this;
+        }
+        return Refs;
+    }
+
+    STDMETHODIMP Next(ULONG Count, IUnknown **Items, ULONG *Fetched) override
+    {
+        ULONG Done = 0;
+
+        while (Done < Count && m_Position < m_Shot->Count)
+        {
+            Items[Done] = m_Shot->Items[m_Position++];
+            Items[Done]->AddRef();
+            Done++;
+        }
+        if (Fetched != NULL)
+            *Fetched = Done;
+        return Done == Count ? S_OK : S_FALSE;
+    }
+    STDMETHODIMP Skip(ULONG Count) override
+    {
+        ULONG Left = m_Shot->Count - m_Position;
+
+        if (Count > Left)
+        {
+            m_Position = m_Shot->Count;
+            return S_FALSE;
+        }
+        m_Position += Count;
+        return S_OK;
+    }
+    STDMETHODIMP Reset() override { m_Position = 0; return S_OK; }
+    STDMETHODIMP Clone(IEsEnumEventObject **Result) override
+    {
+        *Result = new ObjectEnum(m_Shot, m_Position);
+        return *Result != NULL ? S_OK : E_OUTOFMEMORY;
+    }
+
+private:
+    LONG m_Refs = 1;
+    Snapshot *m_Shot;
+    ULONG m_Position;
+};
+
+/* The members of a result set or property list, each reachable by its id */
+class ObjectCollection final : public IEsEventObjectCollection, public HeapObject
+{
+public:
+    ObjectCollection() { InterlockedIncrement(&g_Objects); }
+
+    STDMETHODIMP QueryInterface(REFIID Iid, void **Out) override
+    {
+        if (IsEqualIID(Iid, IID_IUnknown) || IsEqualIID(Iid, IID_IDispatch) || IsEqualIID(Iid, IID_EsEventObjectCollection))
+        {
+            *Out = static_cast<IEsEventObjectCollection *>(this);
+            AddRef();
+            return S_OK;
+        }
+        *Out = NULL;
+        return E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&m_Refs); }
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        LONG Refs = InterlockedDecrement(&m_Refs);
+
+        if (Refs == 0)
+        {
+            ULONG i;
+
+            for (i = 0; i < m_Count; i++)
+            {
+                SysFreeString(m_Keys[i]);
+                m_Items[i]->Release();
+            }
+            HeapFree(GetProcessHeap(), 0, m_Keys);
+            HeapFree(GetProcessHeap(), 0, m_Items);
+            InterlockedDecrement(&g_Objects);
+            delete this;
+        }
+        return Refs;
+    }
+
+    ES_DISPATCH(IEsEventObjectCollection, IID_EsEventObjectCollection)
+
+    STDMETHODIMP get__NewEnum(IUnknown **Enum) override
+    {
+        Snapshot *Shot = TakeSnapshot();
+
+        *Enum = NULL;
+        if (Shot == NULL)
+            return E_OUTOFMEMORY;
+        *Enum = static_cast<IEnumVARIANT *>(new VariantEnum(Shot, 0));
+        ReleaseSnapshot(Shot);
+        return *Enum != NULL ? S_OK : E_OUTOFMEMORY;
+    }
+    STDMETHODIMP get_NewEnum(IEsEnumEventObject **Enum) override
+    {
+        Snapshot *Shot = TakeSnapshot();
+
+        *Enum = NULL;
+        if (Shot == NULL)
+            return E_OUTOFMEMORY;
+        *Enum = new ObjectEnum(Shot, 0);
+        ReleaseSnapshot(Shot);
+        return *Enum != NULL ? S_OK : E_OUTOFMEMORY;
+    }
+    STDMETHODIMP get_Item(BSTR Key, VARIANT *Item) override
+    {
+        IUnknown *Found = Find(Key);
+        IDispatch *Dispatch = NULL;
+
+        VariantInit(Item);
+        if (Found == NULL)
+            return E_INVALIDARG;
+        if (SUCCEEDED(Found->QueryInterface(IID_IDispatch, reinterpret_cast<void **>(&Dispatch))))
+        {
+            Item->vt = VT_DISPATCH;
+            Item->pdispVal = Dispatch;
+        }
+        else
+        {
+            Item->vt = VT_UNKNOWN;
+            Item->punkVal = Found;
+            Found->AddRef();
+        }
+        Found->Release();
+        return S_OK;
+    }
+    STDMETHODIMP get_Count(long *Count) override { *Count = static_cast<long>(m_Count); return S_OK; }
+    STDMETHODIMP Add(VARIANT *Item, BSTR Key) override
+    {
+        IUnknown *Object = NULL;
+        HRESULT Result;
+
+        if (Item == NULL || Key == NULL || Key[0] == L'\0')
+            return E_INVALIDARG;
+        if ((Item->vt == VT_DISPATCH || Item->vt == VT_UNKNOWN) && Item->punkVal != NULL)
+            Object = Item->punkVal;
+        else
+            return E_INVALIDARG;
+        Result = AddItem(Key, Object);
+        return Result;
+    }
+    STDMETHODIMP Remove(BSTR Key) override { return RemoveItem(Key); }
+
+    /* Takes its own reference to Object; an existing member with the same id is an error */
+    HRESULT AddItem(PCWSTR Key, IUnknown *Object)
+    {
+        BSTR *Keys;
+        IUnknown **Items;
+        BSTR Copy;
+        IUnknown *Existing = Find(Key);
+
+        if (Existing != NULL)
+        {
+            Existing->Release();
+            return HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
+        }
+        Copy = SysAllocString(Key);
+        Keys = static_cast<BSTR *>(HeapAlloc(GetProcessHeap(), 0, (m_Count + 1) * sizeof(BSTR)));
+        Items = static_cast<IUnknown **>(HeapAlloc(GetProcessHeap(), 0, (m_Count + 1) * sizeof(IUnknown *)));
+        if (Copy == NULL || Keys == NULL || Items == NULL)
+        {
+            SysFreeString(Copy);
+            HeapFree(GetProcessHeap(), 0, Keys);
+            HeapFree(GetProcessHeap(), 0, Items);
+            return E_OUTOFMEMORY;
+        }
+        if (m_Count != 0)
+        {
+            CopyMemory(Keys, m_Keys, m_Count * sizeof(BSTR));
+            CopyMemory(Items, m_Items, m_Count * sizeof(IUnknown *));
+        }
+        HeapFree(GetProcessHeap(), 0, m_Keys);
+        HeapFree(GetProcessHeap(), 0, m_Items);
+        Object->AddRef();
+        Keys[m_Count] = Copy;
+        Items[m_Count] = Object;
+        m_Keys = Keys;
+        m_Items = Items;
+        m_Count++;
+        return S_OK;
+    }
+
+    HRESULT RemoveItem(PCWSTR Key)
+    {
+        ULONG i;
+
+        for (i = 0; i < m_Count; i++)
+        {
+            if (lstrcmpiW(m_Keys[i], Key) == 0)
+            {
+                SysFreeString(m_Keys[i]);
+                m_Items[i]->Release();
+                MoveMemory(&m_Keys[i], &m_Keys[i + 1], (m_Count - i - 1) * sizeof(BSTR));
+                MoveMemory(&m_Items[i], &m_Items[i + 1], (m_Count - i - 1) * sizeof(IUnknown *));
+                m_Count--;
+                return S_OK;
+            }
+        }
+        return E_INVALIDARG;
+    }
+
+    /* Returns the member with a reference, or NULL */
+    IUnknown *Find(PCWSTR Key)
+    {
+        ULONG i;
+
+        if (Key == NULL)
+            return NULL;
+        for (i = 0; i < m_Count; i++)
+        {
+            if (lstrcmpiW(m_Keys[i], Key) == 0)
+            {
+                m_Items[i]->AddRef();
+                return m_Items[i];
+            }
+        }
+        return NULL;
+    }
+
+private:
+    Snapshot *TakeSnapshot()
+    {
+        Snapshot *Shot = static_cast<Snapshot *>(HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(Snapshot)));
+        ULONG i;
+
+        if (Shot == NULL)
+            return NULL;
+        Shot->Refs = 1;
+        Shot->Items = static_cast<IUnknown **>(HeapAlloc(GetProcessHeap(), 0, (m_Count != 0 ? m_Count : 1) * sizeof(IUnknown *)));
+        if (Shot->Items == NULL)
+        {
+            HeapFree(GetProcessHeap(), 0, Shot);
+            return NULL;
+        }
+        for (i = 0; i < m_Count; i++)
+        {
+            Shot->Items[i] = m_Items[i];
+            m_Items[i]->AddRef();
+        }
+        Shot->Count = m_Count;
+        return Shot;
+    }
+
+    LONG m_Refs = 1;
+    ULONG m_Count = 0;
+    BSTR *m_Keys = NULL;
+    IUnknown **m_Items = NULL;
+};
+
 /* ---- IEventSubscription ---------------------------------------------------------------- */
 
 class Subscription final : public IEsEventSubscription, public HeapObject
@@ -137,17 +694,17 @@ public:
             SysFreeString(m_Interface);
             if (m_Subscriber != NULL)
                 m_Subscriber->Release();
+            if (m_PublisherProps != NULL)
+                m_PublisherProps->Release();
+            if (m_SubscriberProps != NULL)
+                m_SubscriberProps->Release();
             InterlockedDecrement(&g_Objects);
             delete this;
         }
         return Refs;
     }
 
-    /* Automation entry points arrive with the type library */
-    STDMETHODIMP GetTypeInfoCount(UINT *Count) override { *Count = 0; return S_OK; }
-    STDMETHODIMP GetTypeInfo(UINT, LCID, ITypeInfo **) override { return E_NOTIMPL; }
-    STDMETHODIMP GetIDsOfNames(REFIID, LPOLESTR *, UINT, LCID, DISPID *) override { return E_NOTIMPL; }
-    STDMETHODIMP Invoke(DISPID, REFIID, LCID, WORD, DISPPARAMS *, VARIANT *, EXCEPINFO *, UINT *) override { return E_NOTIMPL; }
+    ES_DISPATCH(IEsEventSubscription, IID_EsEventSubscription)
 
 #define ES_BSTR_PROPERTY(Prop, Field) \
     STDMETHODIMP get_##Prop(BSTR *Value) override { return GetText(Field, Value); } \
@@ -185,16 +742,138 @@ public:
     STDMETHODIMP get_Enabled(BOOL *Value) override { *Value = m_Enabled; return S_OK; }
     STDMETHODIMP put_Enabled(BOOL Value) override { m_Enabled = Value; return S_OK; }
 
-    STDMETHODIMP GetPublisherProperty(BSTR, VARIANT *) override { return E_NOTIMPL; }
-    STDMETHODIMP PutPublisherProperty(BSTR, VARIANT *) override { return E_NOTIMPL; }
-    STDMETHODIMP RemovePublisherProperty(BSTR) override { return E_NOTIMPL; }
-    STDMETHODIMP GetPublisherPropertyCollection(IUnknown **) override { return E_NOTIMPL; }
-    STDMETHODIMP GetSubscriberProperty(BSTR, VARIANT *) override { return E_NOTIMPL; }
-    STDMETHODIMP PutSubscriberProperty(BSTR, VARIANT *) override { return E_NOTIMPL; }
-    STDMETHODIMP RemoveSubscriberProperty(BSTR) override { return E_NOTIMPL; }
-    STDMETHODIMP GetSubscriberPropertyCollection(IUnknown **) override { return E_NOTIMPL; }
+    STDMETHODIMP GetPublisherProperty(BSTR Name, VARIANT *Value) override { return GetProperty(m_PublisherProps, Name, Value); }
+    STDMETHODIMP PutPublisherProperty(BSTR Name, VARIANT *Value) override { return PutProperty(&m_PublisherProps, Name, Value); }
+    STDMETHODIMP RemovePublisherProperty(BSTR Name) override { return RemoveProperty(m_PublisherProps, Name); }
+    STDMETHODIMP GetPublisherPropertyCollection(IUnknown **Collection) override { return PropertyCollection(&m_PublisherProps, Collection); }
+    STDMETHODIMP GetSubscriberProperty(BSTR Name, VARIANT *Value) override { return GetProperty(m_SubscriberProps, Name, Value); }
+    STDMETHODIMP PutSubscriberProperty(BSTR Name, VARIANT *Value) override { return PutProperty(&m_SubscriberProps, Name, Value); }
+    STDMETHODIMP RemoveSubscriberProperty(BSTR Name) override { return RemoveProperty(m_SubscriberProps, Name); }
+    STDMETHODIMP GetSubscriberPropertyCollection(IUnknown **Collection) override { return PropertyCollection(&m_SubscriberProps, Collection); }
+
+    /* Rebuilds a subscription object from what the service keeps; a subscriber that cannot be unmarshaled yields NULL */
+    static Subscription *FromRecord(const ES_SUB_INFO *Info)
+    {
+        Subscription *Sub = new Subscription();
+        HGLOBAL Memory;
+        IStream *Stream = NULL;
+
+        if (Sub == NULL)
+            return NULL;
+
+        Memory = GlobalAlloc(GMEM_MOVEABLE, Info->cbObject);
+        if (Memory != NULL)
+        {
+            PVOID Locked = GlobalLock(Memory);
+
+            if (Locked != NULL)
+            {
+                CopyMemory(Locked, Info->pObject, Info->cbObject);
+                GlobalUnlock(Memory);
+                if (FAILED(CreateStreamOnHGlobal(Memory, TRUE, &Stream)))
+                    Stream = NULL;
+            }
+            if (Stream == NULL)
+                GlobalFree(Memory);
+        }
+        if (Stream == NULL || FAILED(CoUnmarshalInterface(Stream, IID_IUnknown, reinterpret_cast<void **>(&Sub->m_Subscriber))))
+        {
+            if (Stream != NULL)
+                Stream->Release();
+            Sub->Release();
+            return NULL;
+        }
+        Stream->Release();
+
+        Sub->SetText(&Sub->m_Id, Info->pszId);
+        Sub->SetText(&Sub->m_EventClass, Info->pszEventClass);
+        Sub->SetText(&Sub->m_Name, Info->pszName);
+        Sub->SetText(&Sub->m_Publisher, Info->pszPublisher);
+        Sub->SetText(&Sub->m_Method, Info->pszMethod);
+        Sub->SetText(&Sub->m_SubscriberClsid, Info->pszSubscriberClsid);
+        Sub->SetText(&Sub->m_Description, Info->pszDescription);
+        Sub->SetText(&Sub->m_Machine, Info->pszMachine);
+        Sub->SetText(&Sub->m_Interface, Info->pszInterfaceId);
+        Sub->SetText(&Sub->m_Owner, Info->pszOwner);
+        Sub->m_Enabled = (Info->dwFlags & 1) != 0;
+        Sub->m_PerUser = (Info->dwFlags & 2) != 0;
+        return Sub;
+    }
 
 private:
+    static HRESULT GetProperty(ObjectCollection *Bag, BSTR Name, VARIANT *Value)
+    {
+        IUnknown *Found = Bag != NULL ? Bag->Find(Name) : NULL;
+        IEsEventProperty *Prop = NULL;
+        HRESULT Result;
+
+        VariantInit(Value);
+        if (Found == NULL)
+            return E_INVALIDARG;
+        Result = Found->QueryInterface(IID_EsEventProperty, reinterpret_cast<void **>(&Prop));
+        Found->Release();
+        if (FAILED(Result))
+            return Result;
+        Result = Prop->get_Value(Value);
+        Prop->Release();
+        return Result;
+    }
+    static HRESULT PutProperty(ObjectCollection **Bag, BSTR Name, VARIANT *Value)
+    {
+        IUnknown *Found;
+        IEsEventProperty *Prop = NULL;
+        HRESULT Result;
+
+        if (Name == NULL || Name[0] == L'\0' || Value == NULL)
+            return E_INVALIDARG;
+        if (*Bag == NULL)
+        {
+            *Bag = new ObjectCollection();
+            if (*Bag == NULL)
+                return E_OUTOFMEMORY;
+        }
+        Found = (*Bag)->Find(Name);
+        if (Found != NULL)
+        {
+            Result = Found->QueryInterface(IID_EsEventProperty, reinterpret_cast<void **>(&Prop));
+            Found->Release();
+        }
+        else
+        {
+            EventProperty *Created = new EventProperty();
+
+            if (Created == NULL)
+                return E_OUTOFMEMORY;
+            Result = Created->put_Name(Name);
+            if (SUCCEEDED(Result))
+                Result = (*Bag)->AddItem(Name, static_cast<IEsEventProperty *>(Created));
+            if (SUCCEEDED(Result))
+                Prop = static_cast<IEsEventProperty *>(Created);
+            else
+                Created->Release();
+        }
+        if (FAILED(Result))
+            return Result;
+        Result = Prop->put_Value(Value);
+        Prop->Release();
+        return Result;
+    }
+    static HRESULT RemoveProperty(ObjectCollection *Bag, BSTR Name)
+    {
+        return Bag != NULL ? Bag->RemoveItem(Name) : E_INVALIDARG;
+    }
+    static HRESULT PropertyCollection(ObjectCollection **Bag, IUnknown **Collection)
+    {
+        if (*Bag == NULL)
+        {
+            *Bag = new ObjectCollection();
+            if (*Bag == NULL)
+                return E_OUTOFMEMORY;
+        }
+        *Collection = static_cast<IEsEventObjectCollection *>(*Bag);
+        (*Collection)->AddRef();
+        return S_OK;
+    }
     static HRESULT GetText(BSTR Field, BSTR *Value)
     {
         *Value = SysAllocString(Field != NULL ? Field : L"");
@@ -229,13 +908,16 @@ private:
     IUnknown *m_Subscriber = NULL;
     BOOL m_PerUser = FALSE;
     BOOL m_Enabled = TRUE;
+    ObjectCollection *m_PublisherProps = NULL;
+    ObjectCollection *m_SubscriberProps = NULL;
 };
 
 /* ---- IEventSystem ---------------------------------------------------------------------- */
 
 static BOOL IsSubscriptionProgId(BSTR ProgId)
 {
-    return ProgId != NULL && lstrcmpiW(ProgId, L"EventSystem.EventSubscription") == 0;
+    return ProgId != NULL && (lstrcmpiW(ProgId, L"EventSystem.EventSubscription") == 0 ||
+                              lstrcmpiW(ProgId, L"EventSystem.EventSubscriptionCollection") == 0);
 }
 
 /* Pulls the subscription id out of a query such as: SubscriptionID == {guid} */
@@ -287,13 +969,77 @@ public:
         return Refs;
     }
 
-    STDMETHODIMP GetTypeInfoCount(UINT *Count) override { *Count = 0; return S_OK; }
-    STDMETHODIMP GetTypeInfo(UINT, LCID, ITypeInfo **) override { return E_NOTIMPL; }
-    STDMETHODIMP GetIDsOfNames(REFIID, LPOLESTR *, UINT, LCID, DISPID *) override { return E_NOTIMPL; }
-    STDMETHODIMP Invoke(DISPID, REFIID, LCID, WORD, DISPPARAMS *, VARIANT *, EXCEPINFO *, UINT *) override { return E_NOTIMPL; }
+    ES_DISPATCH(IEsEventSystem, IID_EsEventSystem)
 
-    STDMETHODIMP Query(BSTR, BSTR, int *, IUnknown **) override { return E_NOTIMPL; }
-    STDMETHODIMP QueryS(BSTR, BSTR, IUnknown **) override { return E_NOTIMPL; }
+    STDMETHODIMP Query(BSTR ProgId, BSTR Criteria, int *ErrorIndex, IUnknown **Result) override
+    {
+        if (ErrorIndex != NULL)
+            *ErrorIndex = 0;
+        return QueryS(ProgId, Criteria, Result);
+    }
+
+    /* Lists the stored subscriptions that match the criteria: ALL, or Field == value terms joined by AND */
+    STDMETHODIMP QueryS(BSTR ProgId, BSTR Criteria, IUnknown **Result) override
+    {
+        ES_SUB_INFO *Records = NULL;
+        DWORD Count = 0;
+        DWORD Error;
+        DWORD i;
+        handle_t Binding;
+        ObjectCollection *Collection;
+        HRESULT Hr = S_OK;
+
+        if (Result == NULL)
+            return E_POINTER;
+        *Result = NULL;
+        /* TODO: EventSystem.EventClassCollection needs IEventClass objects built from the catalog */
+        if (ProgId == NULL || lstrcmpiW(ProgId, L"EventSystem.EventSubscriptionCollection") != 0)
+            return E_NOTIMPL;
+        if (Criteria == NULL || Criteria[0] == L'\0')
+            return E_INVALIDARG;
+
+        Binding = ConnectService();
+        if (Binding == NULL)
+            return HRESULT_FROM_WIN32(ERROR_SERVICE_NOT_ACTIVE);
+        RpcTryExcept
+        {
+            Error = Client_EsrQuerySubscriptions(Binding, &Count, &Records);
+        }
+        RpcExcept(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Error = ERROR_SERVICE_NOT_ACTIVE;
+        }
+        RpcEndExcept;
+        RpcBindingFree(&Binding);
+        if (Error != ERROR_SUCCESS)
+            return HRESULT_FROM_WIN32(Error);
+
+        Collection = new ObjectCollection();
+        if (Collection == NULL)
+            Hr = E_OUTOFMEMORY;
+        for (i = 0; SUCCEEDED(Hr) && i < Count; i++)
+        {
+            Subscription *Sub;
+
+            Sub = Subscription::FromRecord(&Records[i]);
+            if (Sub == NULL)
+                continue;
+            if (Matches(Sub, Criteria))
+                Hr = Collection->AddItem(Records[i].pszId, static_cast<IEsEventSubscription *>(Sub));
+            Sub->Release();
+        }
+        FreeRecords(Records, Count);
+        if (FAILED(Hr))
+        {
+            if (Collection != NULL)
+                Collection->Release();
+            return Hr;
+        }
+        *Result = static_cast<IEsEventObjectCollection *>(Collection);
+        return S_OK;
+    }
+
+    /* TODO: the change-notification class id is not measured on Win11 yet */
     STDMETHODIMP get_EventObjectChangeEventClassID(BSTR *) override { return E_NOTIMPL; }
 
     STDMETHODIMP Store(BSTR ProgId, IUnknown *Object) override
@@ -405,6 +1151,148 @@ public:
 
 private:
     enum { ES_ID_TEXT = 64, ES_FLAG_ENABLED = 1, ES_FLAG_PERUSER = 2 };
+
+    static VOID FreeRecords(ES_SUB_INFO *Records, DWORD Count)
+    {
+        DWORD i;
+
+        for (i = 0; i < Count; i++)
+        {
+            midl_user_free(Records[i].pszId);
+            midl_user_free(Records[i].pszEventClass);
+            midl_user_free(Records[i].pszName);
+            midl_user_free(Records[i].pszPublisher);
+            midl_user_free(Records[i].pszMethod);
+            midl_user_free(Records[i].pszSubscriberClsid);
+            midl_user_free(Records[i].pszDescription);
+            midl_user_free(Records[i].pszMachine);
+            midl_user_free(Records[i].pszInterfaceId);
+            midl_user_free(Records[i].pszOwner);
+            midl_user_free(Records[i].pObject);
+        }
+        midl_user_free(Records);
+    }
+
+    /* Reads one string property of a subscription by its automation name */
+    static BOOL ReadField(IEsEventSubscription *Sub, PCWSTR Field, WCHAR *Out, DWORD OutChars)
+    {
+        BSTR Text = NULL;
+        BOOL Flag;
+        HRESULT Hr;
+
+        Out[0] = L'\0';
+        if (lstrcmpiW(Field, L"SubscriptionID") == 0)
+            Hr = Sub->get_SubscriptionID(&Text);
+        else if (lstrcmpiW(Field, L"SubscriptionName") == 0)
+            Hr = Sub->get_SubscriptionName(&Text);
+        else if (lstrcmpiW(Field, L"PublisherID") == 0)
+            Hr = Sub->get_PublisherID(&Text);
+        else if (lstrcmpiW(Field, L"EventClassID") == 0)
+            Hr = Sub->get_EventClassID(&Text);
+        else if (lstrcmpiW(Field, L"MethodName") == 0)
+            Hr = Sub->get_MethodName(&Text);
+        else if (lstrcmpiW(Field, L"SubscriberCLSID") == 0)
+            Hr = Sub->get_SubscriberCLSID(&Text);
+        else if (lstrcmpiW(Field, L"OwnerSID") == 0)
+            Hr = Sub->get_OwnerSID(&Text);
+        else if (lstrcmpiW(Field, L"Description") == 0)
+            Hr = Sub->get_Description(&Text);
+        else if (lstrcmpiW(Field, L"MachineName") == 0)
+            Hr = Sub->get_MachineName(&Text);
+        else if (lstrcmpiW(Field, L"InterfaceID") == 0)
+            Hr = Sub->get_InterfaceID(&Text);
+        else if (lstrcmpiW(Field, L"PerUser") == 0)
+        {
+            Hr = Sub->get_PerUser(&Flag);
+            if (SUCCEEDED(Hr))
+                lstrcpynW(Out, Flag ? L"TRUE" : L"FALSE", OutChars);
+            return SUCCEEDED(Hr);
+        }
+        else if (lstrcmpiW(Field, L"Enabled") == 0)
+        {
+            Hr = Sub->get_Enabled(&Flag);
+            if (SUCCEEDED(Hr))
+                lstrcpynW(Out, Flag ? L"TRUE" : L"FALSE", OutChars);
+            return SUCCEEDED(Hr);
+        }
+        else
+            return FALSE;
+
+        if (FAILED(Hr))
+            return FALSE;
+        lstrcpynW(Out, Text != NULL ? Text : L"", OutChars);
+        SysFreeString(Text);
+        return TRUE;
+    }
+
+    static BOOL IsSpace(WCHAR Ch) { return Ch == L' ' || Ch == L'\t'; }
+
+    /* ALL, or Field == value / Field != value terms joined by AND; values may be quoted */
+    static BOOL Matches(IEsEventSubscription *Sub, PCWSTR Criteria)
+    {
+        PCWSTR Cursor = Criteria;
+
+        while (IsSpace(*Cursor))
+            Cursor++;
+        if (lstrcmpiW(Criteria, L"ALL") == 0)
+            return TRUE;
+
+        for (;;)
+        {
+            WCHAR Field[64];
+            WCHAR Want[256];
+            WCHAR Have[256];
+            DWORD Length = 0;
+            BOOL Negate;
+            BOOL Equal;
+
+            while (IsSpace(*Cursor))
+                Cursor++;
+            while (*Cursor != L'\0' && !IsSpace(*Cursor) && *Cursor != L'=' && *Cursor != L'!' && Length < 63)
+                Field[Length++] = *Cursor++;
+            Field[Length] = L'\0';
+            while (IsSpace(*Cursor))
+                Cursor++;
+            if (Length == 0 || (*Cursor != L'=' && *Cursor != L'!') || Cursor[1] != L'=')
+                return FALSE;
+            Negate = *Cursor == L'!';
+            Cursor += 2;
+            while (IsSpace(*Cursor))
+                Cursor++;
+
+            Length = 0;
+            if (*Cursor == L'"' || *Cursor == L'\'')
+            {
+                WCHAR Quote = *Cursor++;
+
+                while (*Cursor != L'\0' && *Cursor != Quote && Length < 255)
+                    Want[Length++] = *Cursor++;
+                if (*Cursor == Quote)
+                    Cursor++;
+            }
+            else
+            {
+                while (*Cursor != L'\0' && !IsSpace(*Cursor) && Length < 255)
+                    Want[Length++] = *Cursor++;
+            }
+            Want[Length] = L'\0';
+
+            if (!ReadField(Sub, Field, Have, 256))
+                return FALSE;
+            Equal = lstrcmpiW(Have, Want) == 0;
+            if (Equal == Negate)
+                return FALSE;
+
+            while (IsSpace(*Cursor))
+                Cursor++;
+            if (*Cursor == L'\0')
+                return TRUE;
+            if ((Cursor[0] != L'A' && Cursor[0] != L'a') || (Cursor[1] != L'N' && Cursor[1] != L'n') ||
+                (Cursor[2] != L'D' && Cursor[2] != L'd') || !IsSpace(Cursor[3]))
+                return FALSE;
+            Cursor += 3;
+        }
+    }
 
     static HRESULT SendSubscription(BSTR Id, BSTR EventClass, BSTR Name, BSTR *Extra, BOOL Enabled, BOOL PerUser, IUnknown *Subscriber)
     {

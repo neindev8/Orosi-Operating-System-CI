@@ -1,0 +1,128 @@
+/*
+ * PROJECT:     LiberNT COM+ Event System
+ * LICENSE:     GPL-2.0+ (https://spdx.org/licenses/GPL-2.0+)
+ * PURPOSE:     Type library for the automation side of es.dll (IDs and layout match the Win11 type library)
+ * COPYRIGHT:   Copyright 2026 Leeway Open Software
+ */
+import "oaidl.idl";
+import "ocidl.idl";
+
+interface IEnumEventObject;
+interface IEventObjectCollection;
+
+[
+    uuid(4e14fb90-2e22-11d1-9964-00c04fbbb345),
+    version(1.0),
+    helpstring("EventSystem 1.0 Type Library")
+]
+library EventSystemLib
+{
+    importlib("stdole2.tlb");
+
+    [
+        object,
+        uuid(f4a07d63-2e25-11d1-9964-00c04fbbb345),
+        pointer_default(unique)
+    ]
+    interface IEnumEventObject : IUnknown
+    {
+        [id(1)] HRESULT Clone([out] IEnumEventObject **ppInterface);
+        [id(3)] HRESULT Next([in] ULONG cReqElem, [out] IUnknown **ppInterface, [out] ULONG *cRetElem);
+        [id(4)] HRESULT Reset();
+        [id(5)] HRESULT Skip([in] ULONG cSkipElem);
+    };
+
+    [
+        object,
+        uuid(f89ac270-d4eb-11d1-b682-00805fc79216),
+        dual,
+        oleautomation,
+        pointer_default(unique)
+    ]
+    interface IEventObjectCollection : IDispatch
+    {
+        [id(-4), propget, restricted] HRESULT _NewEnum([out, retval] IUnknown **ppUnkEnum);
+        [id(0), propget] HRESULT Item([in] BSTR objectID, [out, retval] VARIANT *pItem);
+        [id(1), propget] HRESULT NewEnum([out, retval] IEnumEventObject **ppEnum);
+        [id(2), propget] HRESULT Count([out, retval] long *pCount);
+        [id(3)] HRESULT Add([in] VARIANT *item, [in] BSTR objectID);
+        [id(4)] HRESULT Remove([in] BSTR objectID);
+    };
+
+    [
+        object,
+        uuid(da538ee2-f4de-11d1-b6bb-00805fc79216),
+        dual,
+        oleautomation,
+        pointer_default(unique)
+    ]
+    interface IEventProperty : IDispatch
+    {
+        [id(1), propget] HRESULT Name([out, retval] BSTR *propertyName);
+        [id(1), propput] HRESULT Name([in] BSTR propertyName);
+        [id(2), propget] HRESULT Value([out, retval] VARIANT *propertyValue);
+        [id(2), propput] HRESULT Value([in] VARIANT *propertyValue);
+    };
+
+    [
+        object,
+        uuid(4e14fb9f-2e22-11d1-9964-00c04fbbb345),
+        dual,
+        oleautomation,
+        pointer_default(unique)
+    ]
+    interface IEventSystem : IDispatch
+    {
+        [id(1)] HRESULT Query([in] BSTR progID, [in] BSTR queryCriteria, [out] int *errorIndex, [out, retval] IUnknown **ppInterface);
+        [id(2)] HRESULT Store([in] BSTR progID, [in] IUnknown *pInterface);
+        [id(3)] HRESULT Remove([in] BSTR progID, [in] BSTR queryCriteria, [out] int *errorIndex);
+        [id(4), propget] HRESULT EventObjectChangeEventClassID([out, retval] BSTR *pbstrEventClassID);
+        [id(5)] HRESULT QueryS([in] BSTR progID, [in] BSTR queryCriteria, [out, retval] IUnknown **ppInterface);
+        [id(6)] HRESULT RemoveS([in] BSTR progID, [in] BSTR queryCriteria);
+    };
+
+    [
+        object,
+        uuid(4a6b0e15-2e38-11d1-9965-00c04fbbb345),
+        dual,
+        oleautomation,
+        pointer_default(unique)
+    ]
+    interface IEventSubscription : IDispatch
+    {
+        [id(1), propget] HRESULT SubscriptionID([out, retval] BSTR *pbstrSubscriptionID);
+        [id(1), propput] HRESULT SubscriptionID([in] BSTR bstrSubscriptionID);
+        [id(2), propget] HRESULT SubscriptionName([out, retval] BSTR *pbstrSubscriptionName);
+        [id(2), propput] HRESULT SubscriptionName([in] BSTR bstrSubscriptionName);
+        [id(3), propget] HRESULT PublisherID([out, retval] BSTR *pbstrPublisherID);
+        [id(3), propput] HRESULT PublisherID([in] BSTR bstrPublisherID);
+        [id(4), propget] HRESULT EventClassID([out, retval] BSTR *pbstrEventClassID);
+        [id(4), propput] HRESULT EventClassID([in] BSTR bstrEventClassID);
+        [id(5), propget] HRESULT MethodName([out, retval] BSTR *pbstrMethodName);
+        [id(5), propput] HRESULT MethodName([in] BSTR bstrMethodName);
+        [id(6), propget] HRESULT SubscriberCLSID([out, retval] BSTR *pbstrSubscriberCLSID);
+        [id(6), propput] HRESULT SubscriberCLSID([in] BSTR bstrSubscriberCLSID);
+        [id(7), propget] HRESULT SubscriberInterface([out, retval] IUnknown **ppSubscriberInterface);
+        [id(7), propput] HRESULT SubscriberInterface([in] IUnknown *pSubscriberInterface);
+        [id(8), propget] HRESULT PerUser([out, retval] BOOL *pfPerUser);
+        [id(8), propput] HRESULT PerUser([in] BOOL fPerUser);
+        [id(9), propget] HRESULT OwnerSID([out, retval] BSTR *pbstrOwnerSID);
+        [id(9), propput] HRESULT OwnerSID([in] BSTR bstrOwnerSID);
+        [id(10), propget] HRESULT Enabled([out, retval] BOOL *pfEnabled);
+        [id(10), propput] HRESULT Enabled([in] BOOL fEnabled);
+        [id(11), propget] HRESULT Description([out, retval] BSTR *pbstrDescription);
+        [id(11), propput] HRESULT Description([in] BSTR bstrDescription);
+        [id(12), propget] HRESULT MachineName([out, retval] BSTR *pbstrMachineName);
+        [id(12), propput] HRESULT MachineName([in] BSTR bstrMachineName);
+        [id(13)] HRESULT GetPublisherProperty([in] BSTR bstrPropertyName, [out, retval] VARIANT *propertyValue);
+        [id(14)] HRESULT PutPublisherProperty([in] BSTR bstrPropertyName, [in] VARIANT *propertyValue);
+        [id(15)] HRESULT RemovePublisherProperty([in] BSTR bstrPropertyName);
+        [id(16)] HRESULT GetPublisherPropertyCollection([out, retval] IEventObjectCollection **collection);
+        [id(17)] HRESULT GetSubscriberProperty([in] BSTR bstrPropertyName, [out, retval] VARIANT *propertyValue);
+        [id(18)] HRESULT PutSubscriberProperty([in] BSTR bstrPropertyName, [in] VARIANT *propertyValue);
+        [id(19)] HRESULT RemoveSubscriberProperty([in] BSTR bstrPropertyName);
+        [id(20)] HRESULT GetSubscriberPropertyCollection([out, retval] IEventObjectCollection **collection);
+        [id(21), propget] HRESULT InterfaceID([out, retval] BSTR *pbstrInterfaceID);
+        [id(21), propput] HRESULT InterfaceID([in] BSTR bstrInterfaceID);
+    };
+}
