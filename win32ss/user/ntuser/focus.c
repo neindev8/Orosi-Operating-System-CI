@@ -1407,6 +1407,8 @@ IntUserSetActiveWindow(
       {
          pti->TIF_flags |= TIF_ALLOWFOREGROUNDACTIVATE;
          //ERR("IntUserSetActiveWindow 3c FG set\n");
+         DbgPrint("FOCUSDBG ISAW pid=%lu hwnd=%p\n",
+                  HandleToUlong(PsGetProcessId(pti->ppi->peProcess)), UserHMGetHandle(Wnd));
          Ret = co_IntSetForegroundAndFocusWindow(Wnd, bMouse, TRUE, TRUE);
          if (AllowFG)
          {
@@ -1429,6 +1431,8 @@ co_IntMouseActivateWindow(PWND Wnd)
    TRACE("Mouse Active\n");
    if (Wnd && (Wnd->ExStyle & WS_EX_NOACTIVATE))
       return TRUE;
+   DbgPrint("FOCUSDBG MAW pid=%lu hwnd=%p\n",
+            HandleToUlong(PsGetCurrentProcessId()), UserHMGetHandle(Wnd));
    return co_IntSetForegroundAndFocusWindow(Wnd, TRUE, TRUE, TRUE);
 }
 
@@ -1553,6 +1557,8 @@ co_UserSetFocus(PWND Window)
             {
                 pti->ppi->W32PF_flags |= W32PF_ALLOWFOREGROUNDACTIVATE;
             }
+            DbgPrint("FOCUSDBG SFFOCUS pid=%lu hwnd=%p\n",
+                     HandleToUlong(PsGetProcessId(pti->ppi->peProcess)), UserHMGetHandle(pwndTop));
             if (!co_IntSetForegroundAndFocusWindow(pwndTop, FALSE, TRUE, FALSE))
             {
                ERR("SetFocus: Set Foreground and Focus Failed!\n");
@@ -1737,6 +1743,8 @@ co_IntSetForegroundWindow(PWND Window)
 {
    if (Window) ASSERT_REFS_CO(Window);
 
+   DbgPrint("FOCUSDBG SFWIN pid=%lu hwnd=%p\n",
+            HandleToUlong(PsGetCurrentProcessId()), UserHMGetHandle(Window));
    return co_IntSetForegroundAndFocusWindow(Window, FALSE, TRUE, TRUE);
 }
 
@@ -1748,6 +1756,8 @@ co_IntSetForegroundWindowMouse(PWND Window)
 {
    if (Window) ASSERT_REFS_CO(Window);
 
+   DbgPrint("FOCUSDBG SFWM pid=%lu hwnd=%p\n",
+            HandleToUlong(PsGetCurrentProcessId()), UserHMGetHandle(Window));
    return co_IntSetForegroundAndFocusWindow(Window, TRUE, FALSE, TRUE);
 }
 
