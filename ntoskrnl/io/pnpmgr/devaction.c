@@ -3145,6 +3145,28 @@ PipQueryAndRemoveDevice(
         InsertTailList(&Devices, Link);
     }
 
+    /* A boot or paging path device vetoes the whole set before any query-remove reaches a file system */
+    for (Link = Devices.Flink; Link != &Devices; Link = Link->Flink)
+    {
+        PNP_DEVICE_STATE PnpState;
+
+        Entry = CONTAINING_RECORD(Link, PIP_REMOVE_ENTRY, Link);
+        Node = IopGetDeviceNode(Entry->DeviceObject);
+        /* Ask the state live: a driver need not invalidate it after a usage change */
+        if (Node->State == DeviceNodeStarted && NT_SUCCESS(PiIrpQueryPnPDeviceState(Node, &PnpState)))
+        {
+            if (PnpState & PNP_DEVICE_NOT_DISABLEABLE)
+                Node->UserFlags |= DNUF_NOT_DISABLEABLE;
+            else
+                Node->UserFlags &= ~DNUF_NOT_DISABLEABLE;
+        }
+        if (Node->UserFlags & DNUF_NOT_DISABLEABLE)
+        {
+            Status = PipSetRemovalVeto(RemoveData, Node, PNP_VetoNonDisableable);
+            goto Cleanup;
+        }
+    }
+
     /* Complete every query before sending any remove IRP. A veto must leave
      * the whole subtree usable, including devices that already accepted. */
     for (Link = Devices.Blink; Link != &Devices; Link = Link->Blink)
