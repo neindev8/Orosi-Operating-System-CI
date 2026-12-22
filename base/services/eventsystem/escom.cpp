@@ -505,7 +505,7 @@ static const PCWSTR NetworkMethods[] = {L"ConnectionMade", L"ConnectionMadeNoQOC
                                         L"DestinationReachable", L"DestinationReachableNoQOCInfo"};
 static const PCWSTR LogonMethods[] = {L"Logon", L"Logoff", L"StartShell", L"DisplayLock", L"DisplayUnlock",
                                       L"StartScreenSaver", L"StopScreenSaver"};
-static const PCWSTR OnNowMethods[] = {L"OnAcPower", L"OnBatteryPower", L"BatteryLow"};
+static const PCWSTR OnNowMethods[] = {L"OnACPower", L"OnBatteryPower", L"BatteryLow"};
 static const PCWSTR Logon2Methods[] = {L"Logon", L"Logoff", L"SessionDisconnect", L"SessionReconnect", L"PostShell"};
 
 static const EventClassInfo EventClasses[] = {
