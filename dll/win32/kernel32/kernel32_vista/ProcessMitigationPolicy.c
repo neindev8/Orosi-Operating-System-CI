@@ -20,6 +20,8 @@ typedef struct _K32_PROCESS_MITIGATION_INFORMATION
 } K32_PROCESS_MITIGATION_INFORMATION;
 
 #define K32_PROCESS_SIDE_CHANNEL_ISOLATION_POLICY ((PROCESS_MITIGATION_POLICY)14)
+#define K32_PROCESS_REDIRECTION_TRUST_POLICY ((PROCESS_MITIGATION_POLICY)16)
+#define K32_PROCESS_SEHOP_POLICY ((PROCESS_MITIGATION_POLICY)18)
 
 /* One supported value bit for each creation policy implemented below. */
 #define K32_MITIGATION_OPTIONS_WORD1 0x1111101111111101ULL
@@ -69,7 +71,7 @@ GetProcessMitigationPolicy(
     BOOL Permanent;
 #endif
 
-    if ((ULONG)MitigationPolicy > (ULONG)K32_PROCESS_SIDE_CHANNEL_ISOLATION_POLICY || !lpBuffer)
+    if ((ULONG)MitigationPolicy > (ULONG)K32_PROCESS_SEHOP_POLICY || !lpBuffer)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -90,14 +92,15 @@ GetProcessMitigationPolicy(
         return TRUE;
     }
 
-    if (MitigationPolicy == ProcessControlFlowGuardPolicy)
+    if (MitigationPolicy == K32_PROCESS_SEHOP_POLICY)
     {
-        if (dwLength != sizeof(DWORD) || hProcess != GetCurrentProcess())
+        if (dwLength != sizeof(DWORD))
         {
-            SetLastError(hProcess != GetCurrentProcess() ? ERROR_NOT_SUPPORTED : ERROR_INVALID_PARAMETER);
+            SetLastError(ERROR_INVALID_PARAMETER);
             return FALSE;
         }
-        *(PDWORD)lpBuffer = K32IsCurrentImageCfgEnabled() ? 1 : 0;
+        /* Exception chain validation is not implemented, so EnableSehop stays clear */
+        *(PDWORD)lpBuffer = 0;
         return TRUE;
     }
 
@@ -112,7 +115,8 @@ GetProcessMitigationPolicy(
         MitigationPolicy == ProcessImageLoadPolicy ||
         MitigationPolicy == ProcessSystemCallFilterPolicy ||
         MitigationPolicy == ProcessPayloadRestrictionPolicy ||
-        MitigationPolicy == K32_PROCESS_SIDE_CHANNEL_ISOLATION_POLICY)
+        MitigationPolicy == ProcessControlFlowGuardPolicy ||
+        MitigationPolicy >= K32_PROCESS_SIDE_CHANNEL_ISOLATION_POLICY)
     {
         K32_PROCESS_MITIGATION_INFORMATION Information = {MitigationPolicy, 0};
         NTSTATUS Status;
@@ -127,6 +131,11 @@ GetProcessMitigationPolicy(
         {
             BaseSetLastNTError(Status);
             return FALSE;
+        }
+        if (MitigationPolicy == ProcessControlFlowGuardPolicy && hProcess == GetCurrentProcess() &&
+            K32IsCurrentImageCfgEnabled())
+        {
+            Information.Flags |= 1;
         }
         *(PDWORD)lpBuffer = Information.Flags;
         return TRUE;
@@ -163,7 +172,7 @@ SetProcessMitigationPolicy(
 {
     PK32_PROCESS_MITIGATION_DEP_POLICY DepPolicy;
 
-    if ((ULONG)MitigationPolicy > (ULONG)K32_PROCESS_SIDE_CHANNEL_ISOLATION_POLICY)
+    if ((ULONG)MitigationPolicy > (ULONG)K32_PROCESS_REDIRECTION_TRUST_POLICY)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -181,7 +190,7 @@ SetProcessMitigationPolicy(
         MitigationPolicy == ProcessImageLoadPolicy ||
         MitigationPolicy == ProcessSystemCallFilterPolicy ||
         MitigationPolicy == ProcessPayloadRestrictionPolicy ||
-        MitigationPolicy == K32_PROCESS_SIDE_CHANNEL_ISOLATION_POLICY)
+        MitigationPolicy >= K32_PROCESS_SIDE_CHANNEL_ISOLATION_POLICY)
     {
         K32_PROCESS_MITIGATION_INFORMATION Information = {MitigationPolicy, 0};
         NTSTATUS Status;

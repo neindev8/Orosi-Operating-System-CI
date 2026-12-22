@@ -135,6 +135,50 @@ TestPolicyChild(ULONG Index)
     else if (Policy == ProcessChildProcessPolicy) TestChildProcess();
 }
 
+static void
+ExpectSetError(PROCESS_MITIGATION_POLICY Policy, DWORD Value, DWORD Error)
+{
+    SetLastError(0xdeadbeef);
+    ok(!SetPolicy(Policy, Value), "policy %d took 0x%lx\n", Policy, Value);
+    ok(GetLastError() == Error, "policy %d value 0x%lx error %lu, expected %lu\n", Policy, Value, GetLastError(), Error);
+}
+
+static void
+TestWin11Classes(void)
+{
+    DWORD Value;
+
+    Value = GetPolicy((PROCESS_MITIGATION_POLICY)15);
+    ok(Value == 0x100, "user shadow stack policy 0x%lx\n", Value);
+    ok(GetPolicy((PROCESS_MITIGATION_POLICY)16) == 0, "redirection trust set in a new process\n");
+    SetLastError(0xdeadbeef);
+    ok(!GetProcessMitigationPolicy(GetCurrentProcess(), (PROCESS_MITIGATION_POLICY)17, &Value, sizeof(Value)),
+       "user pointer auth policy reported on x86/x64\n");
+    ok(GetLastError() == ERROR_NOT_SUPPORTED, "user pointer auth error %lu\n", GetLastError());
+    ok(GetProcessMitigationPolicy(GetCurrentProcess(), (PROCESS_MITIGATION_POLICY)18, &Value, sizeof(Value)),
+       "SEHOP policy failed %lu\n", GetLastError());
+    SetLastError(0xdeadbeef);
+    ok(!GetProcessMitigationPolicy(GetCurrentProcess(), (PROCESS_MITIGATION_POLICY)19, &Value, sizeof(Value)),
+       "activation context trust policy reported\n");
+    ok(GetLastError() == ERROR_INVALID_PARAMETER, "activation context trust error %lu\n", GetLastError());
+
+    ExpectSetError(ProcessControlFlowGuardPolicy, 0, ERROR_ACCESS_DENIED);
+    ExpectSetError(ProcessControlFlowGuardPolicy, 1, ERROR_ACCESS_DENIED);
+    ExpectSetError(ProcessControlFlowGuardPolicy, 8, ERROR_NOT_SUPPORTED);
+    ExpectSetError(ProcessControlFlowGuardPolicy, 0x20, ERROR_INVALID_PARAMETER);
+    ExpectSetError((PROCESS_MITIGATION_POLICY)15, 0, ERROR_ACCESS_DENIED);
+    ExpectSetError((PROCESS_MITIGATION_POLICY)15, 1, ERROR_ACCESS_DENIED);
+    ExpectSetError((PROCESS_MITIGATION_POLICY)15, 0x400, ERROR_INVALID_PARAMETER);
+    ok(SetPolicy((PROCESS_MITIGATION_POLICY)15, 0x100), "unchanged user shadow stack policy refused %lu\n", GetLastError());
+    ExpectSetError((PROCESS_MITIGATION_POLICY)16, 4, ERROR_INVALID_PARAMETER);
+    ExpectSetError((PROCESS_MITIGATION_POLICY)17, 0, ERROR_INVALID_PARAMETER);
+    ExpectSetError((PROCESS_MITIGATION_POLICY)18, 0, ERROR_INVALID_PARAMETER);
+    ExpectSetError((PROCESS_MITIGATION_POLICY)19, 0, ERROR_INVALID_PARAMETER);
+
+    ok(SetPolicy((PROCESS_MITIGATION_POLICY)16, 1), "EnforceRedirectionTrust failed %lu\n", GetLastError());
+    ok(GetPolicy((PROCESS_MITIGATION_POLICY)16) == 1, "redirection trust reads 0x%lx\n", GetPolicy((PROCESS_MITIGATION_POLICY)16));
+}
+
 START_TEST(ProcessMitigationPolicy)
 {
     WCHAR Application[MAX_PATH], CommandLine[MAX_PATH + 48];
@@ -171,4 +215,6 @@ START_TEST(ProcessMitigationPolicy)
         CloseHandle(Process.hThread);
         CloseHandle(Process.hProcess);
     }
+
+    TestWin11Classes();
 }

@@ -2386,7 +2386,9 @@ typedef struct _EPROCESS
             ULONG RestrictCoreSharing : 1;
             ULONG DisallowFsctlSystemCalls : 1;
             ULONG AuditDisallowFsctlSystemCalls : 1;
-            ULONG MitigationFlags3Spare : 29;
+            ULONG EnforceRedirectionTrust : 1;
+            ULONG AuditRedirectionTrust : 1;
+            ULONG MitigationFlags3Spare : 27;
         } MitigationFlags3Values;
     };
     union
