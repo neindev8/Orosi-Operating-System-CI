@@ -30,7 +30,7 @@ static const WCHAR *const LogonNames[] = {L"Logon", L"Logoff", L"StartShell", L"
 class Sink : public IDispatch
 {
 public:
-    Sink() : m_Refs(1), m_Calls(0), m_Last(0), m_Event(CreateEventW(NULL, FALSE, FALSE, NULL))
+    Sink() : m_Refs(1), m_Calls(0), m_Last(0), m_Level(-1), m_Event(CreateEventW(NULL, FALSE, FALSE, NULL))
     {
         m_User[0] = L'\0';
     }
@@ -70,6 +70,22 @@ public:
     STDMETHODIMP Invoke(DISPID Id, REFIID, LCID, WORD, DISPPARAMS *Params, VARIANT *, EXCEPINFO *, UINT *)
     {
         m_Last = Id;
+        /* The publisher must arrive at identification level: enough to authorize it, never to act as it */
+        if (SUCCEEDED(CoImpersonateClient()))
+        {
+            HANDLE Token;
+
+            if (OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &Token))
+            {
+                SECURITY_IMPERSONATION_LEVEL Level;
+                DWORD Returned;
+
+                if (GetTokenInformation(Token, TokenImpersonationLevel, &Level, sizeof(Level), &Returned))
+                    m_Level = static_cast<LONG>(Level);
+                CloseHandle(Token);
+            }
+            CoRevertToSecurity();
+        }
         if (Params->cArgs == 1 && Params->rgvarg[0].vt == VT_BSTR && Params->rgvarg[0].bstrVal != NULL)
             lstrcpynW(m_User, Params->rgvarg[0].bstrVal, ARRAYSIZE(m_User));
         InterlockedIncrement(&m_Calls);
@@ -80,14 +96,66 @@ public:
     BOOL WaitForCall(DWORD Milliseconds) { return WaitForSingleObject(m_Event, Milliseconds) == WAIT_OBJECT_0; }
     LONG Calls() const { return m_Calls; }
     DISPID Last() const { return m_Last; }
+    LONG Level() const { return m_Level; }
     const WCHAR *User() const { return m_User; }
 
 private:
     LONG m_Refs;
     volatile LONG m_Calls;
     DISPID m_Last;
+    volatile LONG m_Level;
     HANDLE m_Event;
     WCHAR m_User[64];
+};
+
+/* A subscriber whose marshaled form is an OBJREF_CUSTOM: the service must refuse to keep it */
+class CustomSink : public IDispatch, public IMarshal
+{
+public:
+    CustomSink() : m_Refs(1) {}
+
+    STDMETHODIMP QueryInterface(REFIID Iid, void **Out)
+    {
+        if (IsEqualIID(Iid, IID_IUnknown) || IsEqualIID(Iid, IID_IDispatch))
+            *Out = static_cast<IDispatch *>(this);
+        else if (IsEqualIID(Iid, IID_IMarshal))
+            *Out = static_cast<IMarshal *>(this);
+        else
+        {
+            *Out = NULL;
+            return E_NOINTERFACE;
+        }
+        AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() { return InterlockedIncrement(&m_Refs); }
+    STDMETHODIMP_(ULONG) Release() { return InterlockedDecrement(&m_Refs); }
+    STDMETHODIMP GetTypeInfoCount(UINT *Count) { *Count = 0; return S_OK; }
+    STDMETHODIMP GetTypeInfo(UINT, LCID, ITypeInfo **) { return E_NOTIMPL; }
+    STDMETHODIMP GetIDsOfNames(REFIID, LPOLESTR *, UINT, LCID, DISPID *) { return DISP_E_UNKNOWNNAME; }
+    STDMETHODIMP Invoke(DISPID, REFIID, LCID, WORD, DISPPARAMS *, VARIANT *, EXCEPINFO *, UINT *) { return S_OK; }
+    STDMETHODIMP GetUnmarshalClass(REFIID, void *, DWORD, void *, DWORD, CLSID *Class)
+    {
+        *Class = CLSID_TestSubscription;
+        return S_OK;
+    }
+    STDMETHODIMP GetMarshalSizeMax(REFIID, void *, DWORD, void *, DWORD, ULONG *Size)
+    {
+        *Size = 16;
+        return S_OK;
+    }
+    STDMETHODIMP MarshalInterface(IStream *Stream, REFIID, void *, DWORD, void *, DWORD)
+    {
+        static const BYTE Data[16] = {1, 2, 3, 4};
+
+        return Stream->Write(Data, sizeof(Data), NULL);
+    }
+    STDMETHODIMP UnmarshalInterface(IStream *, REFIID, void **) { return E_NOTIMPL; }
+    STDMETHODIMP ReleaseMarshalData(IStream *) { return S_OK; }
+    STDMETHODIMP DisconnectObject(DWORD) { return S_OK; }
+
+private:
+    LONG m_Refs;
 };
 
 static HRESULT FireLogon(IDispatch *Class, PCWSTR Method, PCWSTR User)
@@ -265,6 +333,42 @@ START_TEST(delivery)
     Hr = CountIn(System, L"EventSystem.EventClassCollection", L"PerUser == TRUE", &Count, &ErrorIndex);
     ok(Hr == EVENT_E_QUERY_FIELD_ES, "subscription field on classes returned 0x%08lx\n", Hr);
 
+    /* A subscriber that marshals itself as a custom OBJREF is refused at Store */
+    {
+        IDispatch *Probe = NULL;
+        CustomSink Custom;
+        WCHAR ProbeId[64];
+        GUID ProbeGuid;
+        VARIANT StoreArgs[2];
+
+        CoCreateGuid(&ProbeGuid);
+        StringFromGUID2(ProbeGuid, ProbeId, ARRAYSIZE(ProbeId));
+        Hr = CoCreateInstance(CLSID_TestSubscription, NULL, CLSCTX_INPROC_SERVER, IID_IDispatch, reinterpret_cast<void **>(&Probe));
+        if (SUCCEEDED(Hr))
+        {
+            PutText(Probe, L"SubscriptionID", ProbeId);
+            PutText(Probe, L"EventClassID", L"{D5978630-5B9F-11D1-8DD2-00AA004ABD5E}");
+            VariantInit(&StoreArgs[0]);
+            StoreArgs[0].vt = VT_UNKNOWN;
+            StoreArgs[0].punkVal = static_cast<IDispatch *>(&Custom);
+            Call(Probe, L"SubscriberInterface", DISPATCH_PROPERTYPUT, StoreArgs, 1, NULL);
+            VariantInit(&StoreArgs[0]);
+            StoreArgs[0].vt = VT_BOOL;
+            StoreArgs[0].boolVal = VARIANT_TRUE;
+            Call(Probe, L"PerUser", DISPATCH_PROPERTYPUT, StoreArgs, 1, NULL);
+            VariantInit(&StoreArgs[0]);
+            StoreArgs[0].vt = VT_BSTR;
+            StoreArgs[0].bstrVal = SysAllocString(L"EventSystem.EventSubscription");
+            VariantInit(&StoreArgs[1]);
+            StoreArgs[1].vt = VT_DISPATCH;
+            StoreArgs[1].pdispVal = Probe;
+            Hr = Call(System, L"Store", DISPATCH_METHOD, StoreArgs, 2, NULL);
+            SysFreeString(StoreArgs[0].bstrVal);
+            ok(FAILED(Hr), "Store of a custom OBJREF subscriber returned 0x%08lx\n", Hr);
+            Probe->Release();
+        }
+    }
+
     /* Describe a transient per-user subscription to the SENS logon class and keep it */
     CoCreateGuid(&Guid);
     StringFromGUID2(Guid, Id, ARRAYSIZE(Id));
@@ -306,6 +410,7 @@ START_TEST(delivery)
     Hr = FireLogon(SensClass, L"DisplayLock", L"EVENTSYSTEM\\apitest");
     ok(Hr == S_OK, "DisplayLock fire returned 0x%08lx\n", Hr);
     ok(Receiver.Calls() == 1, "subscriber got %ld calls\n", Receiver.Calls());
+    ok(Receiver.Level() == SecurityIdentification, "publisher arrived at impersonation level %ld\n", Receiver.Level());
     ok(Receiver.Last() == 4, "subscriber saw method %ld, expected DisplayLock (4)\n", static_cast<long>(Receiver.Last()));
     ok(lstrcmpW(Receiver.User(), L"EVENTSYSTEM\\apitest") == 0, "subscriber saw user '%ls'\n", Receiver.User());
 

@@ -13,6 +13,7 @@
 #include <esrpc_s.h>
 
 #define ES_MAX_SUBSCRIPTIONS 512
+#define ES_MAX_PER_OWNER 64
 #define ES_MAX_OBJECT 65536
 #define ES_MAX_ARGS 16
 #define ES_ID_CHARS 64
@@ -146,6 +147,22 @@ static VOID FreeSubscription(Subscription *Sub)
     HeapFree(GetProcessHeap(), 0, Sub);
 }
 
+#define ES_OBJREF_SIGNATURE 0x574F454D
+#define ES_OBJREF_STANDARD 1
+#define ES_OBJREF_MIN_SIZE 68
+
+static BOOL IsStandardObjref(const BYTE *Object, DWORD Size)
+{
+    DWORD Signature;
+    DWORD Flags;
+
+    if (Size < ES_OBJREF_MIN_SIZE)
+        return FALSE;
+    CopyMemory(&Signature, Object, sizeof(Signature));
+    CopyMemory(&Flags, Object + sizeof(Signature), sizeof(Flags));
+    return Signature == ES_OBJREF_SIGNATURE && Flags == ES_OBJREF_STANDARD;
+}
+
 extern "C" DWORD __stdcall Server_EsrStoreSubscription(handle_t Binding, ES_SUB_INFO *Info)
 {
     PCWSTR SubscriptionId = Info != NULL ? Info->pszId : NULL;
@@ -158,9 +175,14 @@ extern "C" DWORD __stdcall Server_EsrStoreSubscription(handle_t Binding, ES_SUB_
     BOOL IsAdmin;
     Subscription *Sub;
     Subscription **Link;
+    DWORD OwnerCount = 0;
 
     if (Info == NULL || !ShortText(SubscriptionId) || !ShortText(EventClassId) || ObjectSize == 0 || ObjectSize > ES_MAX_OBJECT ||
         Object == NULL)
+        return ERROR_INVALID_PARAMETER;
+
+    /* Only a standard marshaled interface pointer is kept: custom and handler OBJREFs would load a caller-chosen unmarshaler here */
+    if (!IsStandardObjref(Object, ObjectSize))
         return ERROR_INVALID_PARAMETER;
 
     if (!GetCaller(Binding, Owner, ES_SID_CHARS, &IsSystem, &IsAdmin))
@@ -195,14 +217,24 @@ extern "C" DWORD __stdcall Server_EsrStoreSubscription(handle_t Binding, ES_SUB_
     Sub->InterfaceId = DuplicateOptional(Info->pszInterfaceId);
 
     EnterCriticalSection(&g_Lock);
+    /* An id is unique per owner, so another user cannot take a known id and block the real owner */
     for (Link = &g_Subscriptions; *Link != NULL; Link = &(*Link)->Next)
     {
+        if (lstrcmpiW((*Link)->Owner, Sub->Owner) != 0)
+            continue;
+        OwnerCount++;
         if (lstrcmpiW((*Link)->Id, Sub->Id) == 0)
         {
             LeaveCriticalSection(&g_Lock);
             FreeSubscription(Sub);
             return ERROR_ALREADY_EXISTS;
         }
+    }
+    if (!IsSystem && OwnerCount >= ES_MAX_PER_OWNER)
+    {
+        LeaveCriticalSection(&g_Lock);
+        FreeSubscription(Sub);
+        return ERROR_TOO_MANY_NAMES;
     }
     if (g_SubscriptionCount >= ES_MAX_SUBSCRIPTIONS)
     {
@@ -243,12 +275,9 @@ extern "C" DWORD __stdcall Server_EsrRemoveSubscription(handle_t Binding, WCHAR 
             *Link = Found->Next;
             g_SubscriptionCount--;
             Result = ERROR_SUCCESS;
+            break;
         }
-        else
-        {
-            Result = ERROR_ACCESS_DENIED;
-        }
-        break;
+        Result = ERROR_ACCESS_DENIED;
     }
     LeaveCriticalSection(&g_Lock);
 
@@ -346,9 +375,9 @@ static HRESULT DeliverOne(DeliverJob *Job)
     Result = Unknown->QueryInterface(IID_IDispatch, reinterpret_cast<void **>(&Dispatch));
     if (SUCCEEDED(Result))
     {
-        /* Dynamic cloaking makes the call carry the impersonated publisher, never the service account */
+        /* Dynamic cloaking makes the call carry the publisher as an identification token: the sink may authorize it, never act as it */
         Result = CoSetProxyBlanket(Dispatch, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, NULL, RPC_C_AUTHN_LEVEL_PKT_PRIVACY,
-                                   RPC_C_IMP_LEVEL_IMPERSONATE, NULL, EOAC_DYNAMIC_CLOAKING);
+                                   RPC_C_IMP_LEVEL_IDENTIFY, NULL, EOAC_DYNAMIC_CLOAKING);
     }
     if (SUCCEEDED(Result))
     {
@@ -427,7 +456,7 @@ static DeliverJob *NewJob(const Subscription *Sub, HANDLE Token, PCWSTR Method, 
     Job->Method = DuplicateText(Method);
     Job->Object = static_cast<BYTE *>(HeapAlloc(GetProcessHeap(), 0, Sub->ObjectSize));
     if (Job->Done == NULL || Job->Method == NULL || Job->Object == NULL ||
-        !DuplicateHandle(GetCurrentProcess(), Token, GetCurrentProcess(), &Job->Token, 0, FALSE, DUPLICATE_SAME_ACCESS))
+        !DuplicateTokenEx(Token, TOKEN_QUERY | TOKEN_IMPERSONATE, NULL, SecurityIdentification, TokenImpersonation, &Job->Token))
     {
         Job->Refs = 1;
         ReleaseJob(Job);
@@ -622,10 +651,14 @@ extern "C" DWORD __stdcall Server_EsrQuerySubscriptions(handle_t Binding, DWORD 
     DWORD Filled = 0;
     DWORD Result = ERROR_SUCCESS;
 
-    UNREFERENCED_PARAMETER(Binding);
+    WCHAR Caller[ES_SID_CHARS];
+    BOOL IsSystem;
+    BOOL IsAdmin;
 
     *Count = 0;
     *Records = NULL;
+    if (!GetCaller(Binding, Caller, ES_SID_CHARS, &IsSystem, &IsAdmin))
+        return ERROR_ACCESS_DENIED;
 
     EnterCriticalSection(&g_Lock);
     Out = static_cast<ES_SUB_INFO *>(midl_user_allocate((g_SubscriptionCount != 0 ? g_SubscriptionCount : 1) * sizeof(ES_SUB_INFO)));
@@ -638,6 +671,10 @@ extern "C" DWORD __stdcall Server_EsrQuerySubscriptions(handle_t Binding, DWORD 
     for (Sub = g_Subscriptions; Sub != NULL && Filled < g_SubscriptionCount; Sub = Sub->Next)
     {
         ES_SUB_INFO *Info = &Out[Filled];
+
+        /* Another user's per-user subscription stays private to its owner, system and administrators */
+        if ((Sub->Flags & ES_FLAG_PERUSER) != 0 && !IsSystem && !IsAdmin && lstrcmpiW(Sub->Owner, Caller) != 0)
+            continue;
 
         ZeroMemory(Info, sizeof(*Info));
         Info->pszId = RpcText(Sub->Id);
