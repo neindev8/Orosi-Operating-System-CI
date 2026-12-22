@@ -41,10 +41,10 @@ DumpNlm(void)
     if (FAILED(hr))
         return;
     Flag = 0;
-    hr = INetworkListManager_get_IsConnectedToInternet(Mgr, &Flag);
+    hr = INetworkListManager_IsConnectedToInternet(Mgr, &Flag);
     wprintf(L"NLM IsConnectedToInternet: hr=0x%08lx value=%d\n", (ULONG)hr, (int)Flag);
     Flag = 0;
-    hr = INetworkListManager_get_IsConnected(Mgr, &Flag);
+    hr = INetworkListManager_IsConnected(Mgr, &Flag);
     wprintf(L"NLM IsConnected: hr=0x%08lx value=%d\n", (ULONG)hr, (int)Flag);
     Conn = 0;
     hr = INetworkListManager_GetConnectivity(Mgr, &Conn);
