@@ -2176,7 +2176,6 @@ static const PSP_MITIGATION_MAP PspMitigationMaps[] =
     { PSP_SIDE_CHANNEL_ISOLATION_POLICY, 5, { { 0, 30 }, { 0, 31 }, { 1, 12 }, { 1, 13 }, { 2, 0 } } },
     { PSP_USER_SHADOW_STACK_POLICY, 10,
       { { 1, 14 }, { 1, 15 }, { 1, 17 }, { 1, 18 }, { 1, 20 }, { 1, 21 }, { 1, 22 }, { 1, 23 }, { 1, 30 }, { 1, 31 } } },
-    { PSP_REDIRECTION_TRUST_POLICY, 2, { { 2, 3 }, { 2, 4 } } },
 };
 
 static
@@ -2488,6 +2487,9 @@ PspSetExtendedMitigationPolicy(
         return (Flags & 0x18) ? STATUS_NOT_SUPPORTED : STATUS_ACCESS_DENIED;
     if (Policy == PSP_USER_SHADOW_STACK_POLICY)
         return Flags == PsGetProcessMitigationPolicyFlags(Process, Policy) ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
+    /* FIXME: accepted like Windows 11 but neither stored nor enforced: no redirection guard yet, and its Windows storage is unknown */
+    if (Policy == PSP_REDIRECTION_TRUST_POLICY)
+        return STATUS_SUCCESS;
     /*
      * These policies are creation-time/query-only on Windows.  In
      * particular, ProcessSystemCallFilterPolicy and

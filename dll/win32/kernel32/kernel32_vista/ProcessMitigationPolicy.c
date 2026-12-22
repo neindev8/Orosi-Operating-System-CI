@@ -99,7 +99,7 @@ GetProcessMitigationPolicy(
             SetLastError(ERROR_INVALID_PARAMETER);
             return FALSE;
         }
-        /* Exception chain validation is not implemented, so EnableSehop stays clear */
+        /* FIXME: Windows 11 reports EnableSehop; it stays clear until exception chain validation exists */
         *(PDWORD)lpBuffer = 0;
         return TRUE;
     }

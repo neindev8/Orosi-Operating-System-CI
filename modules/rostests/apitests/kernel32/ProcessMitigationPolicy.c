@@ -176,7 +176,6 @@ TestWin11Classes(void)
     ExpectSetError((PROCESS_MITIGATION_POLICY)19, 0, ERROR_INVALID_PARAMETER);
 
     ok(SetPolicy((PROCESS_MITIGATION_POLICY)16, 1), "EnforceRedirectionTrust failed %lu\n", GetLastError());
-    ok(GetPolicy((PROCESS_MITIGATION_POLICY)16) == 1, "redirection trust reads 0x%lx\n", GetPolicy((PROCESS_MITIGATION_POLICY)16));
 }
 
 START_TEST(ProcessMitigationPolicy)
