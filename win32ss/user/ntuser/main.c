@@ -868,8 +868,6 @@ InitThreadCallback(PETHREAD Thread)
     {
         ptiCurrent->TIF_flags |= TIF_ALLOWFOREGROUNDACTIVATE;
     }
-
-    }
     ptiCurrent->pClientInfo->dwTIFlags = ptiCurrent->TIF_flags;
     UserSyncWow64ClientInfo(ptiCurrent);
 
