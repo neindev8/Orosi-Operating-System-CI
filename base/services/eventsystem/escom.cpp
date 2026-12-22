@@ -13,8 +13,27 @@
 /* Interface layouts follow the public Windows SDK (EventSys.Idl) */
 static const IID IID_EsEventSystem = {0x4E14FB9F, 0x2E22, 0x11D1, {0x99, 0x64, 0x00, 0xC0, 0x4F, 0xBB, 0xB3, 0x45}};
 static const IID IID_EsEventSubscription = {0x4A6B0E15, 0x2E38, 0x11D1, {0x99, 0x65, 0x00, 0xC0, 0x4F, 0xBB, 0xB3, 0x45}};
+static const IID IID_EsEventClass = {0xFB2B72A0, 0x7A68, 0x11D1, {0x88, 0xF9, 0x00, 0x80, 0xC7, 0xD7, 0x71, 0xBF}};
 static const CLSID CLSID_EsEventSystem = {0x4E14FBA2, 0x2E22, 0x11D1, {0x99, 0x64, 0x00, 0xC0, 0x4F, 0xBB, 0xB3, 0x45}};
 static const CLSID CLSID_EsEventSubscription = {0x7542E960, 0x79C7, 0x11D1, {0x88, 0xF9, 0x00, 0x80, 0xC7, 0xD7, 0x71, 0xBF}};
+
+struct IEsEventClass : public IDispatch
+{
+    STDMETHOD(get_EventClassID)(BSTR *Value) PURE;
+    STDMETHOD(put_EventClassID)(BSTR Value) PURE;
+    STDMETHOD(get_EventClassName)(BSTR *Value) PURE;
+    STDMETHOD(put_EventClassName)(BSTR Value) PURE;
+    STDMETHOD(get_OwnerSID)(BSTR *Value) PURE;
+    STDMETHOD(put_OwnerSID)(BSTR Value) PURE;
+    STDMETHOD(get_FiringInterfaceID)(BSTR *Value) PURE;
+    STDMETHOD(put_FiringInterfaceID)(BSTR Value) PURE;
+    STDMETHOD(get_Description)(BSTR *Value) PURE;
+    STDMETHOD(put_Description)(BSTR Value) PURE;
+    STDMETHOD(get_CustomConfigCLSID)(BSTR *Value) PURE;
+    STDMETHOD(put_CustomConfigCLSID)(BSTR Value) PURE;
+    STDMETHOD(get_TypeLib)(BSTR *Value) PURE;
+    STDMETHOD(put_TypeLib)(BSTR Value) PURE;
+};
 
 struct IEsEventSystem : public IDispatch
 {
@@ -935,6 +954,127 @@ static BOOL ParseSubscriptionId(BSTR Criteria, WCHAR *Id, DWORD IdChars)
     return TRUE;
 }
 
+/* An event class read from the catalog; the values are copies, the catalog itself is edited through the registry */
+class EventClassRecord final : public IEsEventClass, public HeapObject
+{
+public:
+    EventClassRecord() { InterlockedIncrement(&g_Objects); }
+
+    STDMETHODIMP QueryInterface(REFIID Iid, void **Out) override
+    {
+        if (IsEqualIID(Iid, IID_IUnknown) || IsEqualIID(Iid, IID_IDispatch) || IsEqualIID(Iid, IID_EsEventClass))
+        {
+            *Out = static_cast<IEsEventClass *>(this);
+            AddRef();
+            return S_OK;
+        }
+        *Out = NULL;
+        return E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&m_Refs); }
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        LONG Refs = InterlockedDecrement(&m_Refs);
+
+        if (Refs == 0)
+        {
+            DWORD i;
+
+            for (i = 0; i < 7; i++)
+                SysFreeString(m_Text[i]);
+            InterlockedDecrement(&g_Objects);
+            delete this;
+        }
+        return Refs;
+    }
+
+    ES_DISPATCH(IEsEventClass, IID_EsEventClass)
+
+#define ES_CLASS_PROPERTY(Prop, Slot) \
+    STDMETHODIMP get_##Prop(BSTR *Value) override { return Get(Slot, Value); } \
+    STDMETHODIMP put_##Prop(BSTR Value) override { return Set(Slot, Value); }
+
+    ES_CLASS_PROPERTY(EventClassID, 0)
+    ES_CLASS_PROPERTY(EventClassName, 1)
+    ES_CLASS_PROPERTY(OwnerSID, 2)
+    ES_CLASS_PROPERTY(FiringInterfaceID, 3)
+    ES_CLASS_PROPERTY(Description, 4)
+    ES_CLASS_PROPERTY(CustomConfigCLSID, 5)
+    ES_CLASS_PROPERTY(TypeLib, 6)
+
+    /* Builds the object from one catalog key; the registry value names are the ones Win11 writes */
+    static EventClassRecord *FromKey(HKEY Key)
+    {
+        static const PCWSTR Values[7] = {L"EventClassID", L"EventClassName", L"OwnerSID", L"FiringInterfaceIID",
+                                         L"Description", L"CustomConfigCLSID", L"TypeLib"};
+        EventClassRecord *Record = new EventClassRecord();
+        DWORD i;
+
+        if (Record == NULL)
+            return NULL;
+        for (i = 0; i < 7; i++)
+        {
+            WCHAR Text[512];
+            DWORD Type;
+            DWORD Size = sizeof(Text) - sizeof(WCHAR);
+
+            Text[0] = L'\0';
+            if (RegQueryValueExW(Key, Values[i], NULL, &Type, reinterpret_cast<BYTE *>(Text), &Size) != ERROR_SUCCESS ||
+                Type != REG_SZ)
+                Text[0] = L'\0';
+            else
+                Text[Size / sizeof(WCHAR)] = L'\0';
+            Record->m_Text[i] = SysAllocString(Text);
+            if (Record->m_Text[i] == NULL)
+            {
+                Record->Release();
+                return NULL;
+            }
+        }
+        return Record;
+    }
+
+    /* Value of a field by its automation name, for the query criteria */
+    static BOOL FieldSlot(PCWSTR Field, DWORD *Slot)
+    {
+        static const PCWSTR Names[7] = {L"EventClassID", L"EventClassName", L"OwnerSID", L"FiringInterfaceID",
+                                        L"Description", L"CustomConfigCLSID", L"TypeLib"};
+        DWORD i;
+
+        for (i = 0; i < 7; i++)
+        {
+            if (lstrcmpiW(Field, Names[i]) == 0)
+            {
+                *Slot = i;
+                return TRUE;
+            }
+        }
+        return FALSE;
+    }
+
+    BSTR Text(DWORD Slot) const { return m_Text[Slot]; }
+
+private:
+    HRESULT Get(DWORD Slot, BSTR *Value)
+    {
+        *Value = SysAllocString(m_Text[Slot] != NULL ? m_Text[Slot] : L"");
+        return *Value != NULL ? S_OK : E_OUTOFMEMORY;
+    }
+    HRESULT Set(DWORD Slot, BSTR Value)
+    {
+        BSTR Copy = SysAllocString(Value != NULL ? Value : L"");
+
+        if (Copy == NULL)
+            return E_OUTOFMEMORY;
+        SysFreeString(m_Text[Slot]);
+        m_Text[Slot] = Copy;
+        return S_OK;
+    }
+
+    LONG m_Refs = 1;
+    BSTR m_Text[7] = {};
+};
+
 class EventSystemObject final : public IEsEventSystem, public HeapObject
 {
 public:
@@ -984,6 +1124,54 @@ public:
         return RunQuery(ProgId, Criteria, &Index, Result);
     }
 
+    /* Walks the catalog's EventClasses key; every subkey is one class */
+    static HRESULT QueryClasses(const QueryTerms *Query, IUnknown **Result)
+    {
+        HKEY Root;
+        ObjectCollection *Collection;
+        HRESULT Hr = S_OK;
+        DWORD Index;
+
+        Collection = new ObjectCollection();
+        if (Collection == NULL)
+            return E_OUTOFMEMORY;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                          L"SOFTWARE\\Microsoft\\EventSystem\\{26c409cc-ae86-11d1-b616-00805fc79216}\\EventClasses",
+                          0, KEY_READ, &Root) == ERROR_SUCCESS)
+        {
+            for (Index = 0; SUCCEEDED(Hr); Index++)
+            {
+                WCHAR Name[256];
+                DWORD Chars = 256;
+                HKEY Key;
+                EventClassRecord *Record;
+
+                if (RegEnumKeyExW(Root, Index, Name, &Chars, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+                    break;
+                if (RegOpenKeyExW(Root, Name, 0, KEY_READ, &Key) != ERROR_SUCCESS)
+                    continue;
+                Record = EventClassRecord::FromKey(Key);
+                RegCloseKey(Key);
+                if (Record == NULL)
+                {
+                    Hr = E_OUTOFMEMORY;
+                    break;
+                }
+                if (Matches(NULL, Record, Query))
+                    Hr = Collection->AddItem(Name, static_cast<IEsEventClass *>(Record));
+                Record->Release();
+            }
+            RegCloseKey(Root);
+        }
+        if (FAILED(Hr))
+        {
+            Collection->Release();
+            return Hr;
+        }
+        *Result = static_cast<IEsEventObjectCollection *>(Collection);
+        return S_OK;
+    }
+
     HRESULT RunQuery(BSTR ProgId, BSTR Criteria, int *ErrorIndex, IUnknown **Result)
     {
         QueryTerms Parsed;
@@ -998,10 +1186,16 @@ public:
         if (Result == NULL)
             return E_POINTER;
         *Result = NULL;
-        /* TODO: EventSystem.EventClassCollection needs IEventClass objects built from the catalog */
+        if (ProgId != NULL && lstrcmpiW(ProgId, L"EventSystem.EventClassCollection") == 0)
+        {
+            Hr = ParseCriteria(Criteria != NULL ? Criteria : L"", &Parsed, ErrorIndex, TRUE);
+            if (FAILED(Hr))
+                return Hr;
+            return QueryClasses(&Parsed, Result);
+        }
         if (ProgId == NULL || lstrcmpiW(ProgId, L"EventSystem.EventSubscriptionCollection") != 0)
             return E_NOTIMPL;
-        Hr = ParseCriteria(Criteria != NULL ? Criteria : L"", &Parsed, ErrorIndex);
+        Hr = ParseCriteria(Criteria != NULL ? Criteria : L"", &Parsed, ErrorIndex, FALSE);
         if (FAILED(Hr))
             return Hr;
 
@@ -1031,7 +1225,7 @@ public:
             Sub = Subscription::FromRecord(&Records[i]);
             if (Sub == NULL)
                 continue;
-            if (Matches(Sub, &Parsed))
+            if (Matches(Sub, NULL, &Parsed))
                 Hr = Collection->AddItem(Records[i].pszId, static_cast<IEsEventSubscription *>(Sub));
             Sub->Release();
         }
@@ -1265,7 +1459,7 @@ private:
     }
 
     /* Field == value / Field != value terms joined by AND or OR; ALL stands alone. Failures carry the Win11 codes and text index */
-    static HRESULT ParseCriteria(PCWSTR Text, QueryTerms *Out, int *ErrorIndex)
+    static HRESULT ParseCriteria(PCWSTR Text, QueryTerms *Out, int *ErrorIndex, BOOL Classes)
     {
         PCWSTR Cursor = Text;
         DWORD Group = 0;
@@ -1324,7 +1518,9 @@ private:
                 *ErrorIndex = static_cast<int>(Start - Text);
                 return EVENT_E_QUERY_SYNTAX;
             }
-            if (!IsKnownField(Probe, T->Field))
+            DWORD ClassSlot;
+
+            if (Classes ? !EventClassRecord::FieldSlot(T->Field, &ClassSlot) : !IsKnownField(Probe, T->Field))
             {
                 Probe->Release();
                 *ErrorIndex = static_cast<int>(Start - Text);
@@ -1397,7 +1593,7 @@ private:
     }
 
     /* The terms of one OR group must all hold; the subscription matches when any group does */
-    static BOOL Matches(IEsEventSubscription *Sub, const QueryTerms *Query)
+    static BOOL Matches(IEsEventSubscription *Sub, EventClassRecord *Class, const QueryTerms *Query)
     {
         DWORD Group;
         DWORD i;
@@ -1415,7 +1611,20 @@ private:
 
                 if (T->Group != Group)
                     continue;
-                if (!ReadField(Sub, T->Field, Have, 256) || (lstrcmpiW(Have, T->Value) == 0) == (T->Negate != FALSE))
+                BOOL Readable;
+                DWORD Slot;
+
+                if (Class != NULL)
+                {
+                    Readable = EventClassRecord::FieldSlot(T->Field, &Slot);
+                    if (Readable)
+                        lstrcpynW(Have, Class->Text(Slot), 256);
+                }
+                else
+                {
+                    Readable = ReadField(Sub, T->Field, Have, 256);
+                }
+                if (!Readable || (lstrcmpiW(Have, T->Value) == 0) == (T->Negate != FALSE))
                 {
                     GroupOk = FALSE;
                     break;

@@ -66,6 +66,31 @@ library EventSystemLib
 
     [
         object,
+        uuid(fb2b72a0-7a68-11d1-88f9-0080c7d771bf),
+        dual,
+        oleautomation,
+        pointer_default(unique)
+    ]
+    interface IEventClass : IDispatch
+    {
+        [id(1), propget] HRESULT EventClassID([out, retval] BSTR *pbstrEventClassID);
+        [id(1), propput] HRESULT EventClassID([in] BSTR bstrEventClassID);
+        [id(2), propget] HRESULT EventClassName([out, retval] BSTR *pbstrEventClassName);
+        [id(2), propput] HRESULT EventClassName([in] BSTR bstrEventClassName);
+        [id(3), propget] HRESULT OwnerSID([out, retval] BSTR *pbstrOwnerSID);
+        [id(3), propput] HRESULT OwnerSID([in] BSTR bstrOwnerSID);
+        [id(4), propget] HRESULT FiringInterfaceID([out, retval] BSTR *pbstrFiringInterfaceID);
+        [id(4), propput] HRESULT FiringInterfaceID([in] BSTR bstrFiringInterfaceID);
+        [id(5), propget] HRESULT Description([out, retval] BSTR *pbstrDescription);
+        [id(5), propput] HRESULT Description([in] BSTR bstrDescription);
+        [id(6), propget] HRESULT CustomConfigCLSID([out, retval] BSTR *pbstrCustomConfigCLSID);
+        [id(6), propput] HRESULT CustomConfigCLSID([in] BSTR bstrCustomConfigCLSID);
+        [id(7), propget] HRESULT TypeLib([out, retval] BSTR *pbstrTypeLib);
+        [id(7), propput] HRESULT TypeLib([in] BSTR bstrTypeLib);
+    };
+
+    [
+        object,
         uuid(4e14fb9f-2e22-11d1-9964-00c04fbbb345),
         dual,
         oleautomation,
