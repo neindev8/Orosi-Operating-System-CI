@@ -35,6 +35,13 @@ struct Subscription
     DWORD Flags;
     DWORD ObjectSize;
     BYTE *Object;
+    PWSTR Name;
+    PWSTR Publisher;
+    PWSTR Method;
+    PWSTR SubscriberClsid;
+    PWSTR Description;
+    PWSTR Machine;
+    PWSTR InterfaceId;
 };
 
 static SvchostService g_Service;
@@ -112,24 +119,48 @@ static BOOL GetCaller(handle_t Binding, PWSTR Sid, DWORD SidChars, BOOL *IsSyste
     return Result;
 }
 
+static PWSTR DuplicateOptional(PCWSTR Text)
+{
+    PWSTR Copy;
+    SIZE_T Bytes;
+
+    if (Text == NULL)
+        return NULL;
+    Bytes = (lstrlenW(Text) + 1) * sizeof(WCHAR);
+    Copy = static_cast<PWSTR>(HeapAlloc(GetProcessHeap(), 0, Bytes));
+    if (Copy != NULL)
+        CopyMemory(Copy, Text, Bytes);
+    return Copy;
+}
+
 static VOID FreeSubscription(Subscription *Sub)
 {
+    HeapFree(GetProcessHeap(), 0, Sub->Name);
+    HeapFree(GetProcessHeap(), 0, Sub->Publisher);
+    HeapFree(GetProcessHeap(), 0, Sub->Method);
+    HeapFree(GetProcessHeap(), 0, Sub->SubscriberClsid);
+    HeapFree(GetProcessHeap(), 0, Sub->Description);
+    HeapFree(GetProcessHeap(), 0, Sub->Machine);
+    HeapFree(GetProcessHeap(), 0, Sub->InterfaceId);
     HeapFree(GetProcessHeap(), 0, Sub->Object);
     HeapFree(GetProcessHeap(), 0, Sub);
 }
 
-extern "C" DWORD __stdcall Server_EsrStoreSubscription(handle_t Binding, WCHAR *SubscriptionId, WCHAR *EventClassId,
-                                                WCHAR *Name, DWORD Flags, DWORD ObjectSize, BYTE *Object)
+extern "C" DWORD __stdcall Server_EsrStoreSubscription(handle_t Binding, ES_SUB_INFO *Info)
 {
+    PCWSTR SubscriptionId = Info != NULL ? Info->pszId : NULL;
+    PCWSTR EventClassId = Info != NULL ? Info->pszEventClass : NULL;
+    DWORD Flags = Info != NULL ? Info->dwFlags : 0;
+    DWORD ObjectSize = Info != NULL ? Info->cbObject : 0;
+    const BYTE *Object = Info != NULL ? Info->pObject : NULL;
     WCHAR Owner[ES_SID_CHARS];
     BOOL IsSystem;
     BOOL IsAdmin;
     Subscription *Sub;
     Subscription **Link;
 
-    UNREFERENCED_PARAMETER(Name);
-
-    if (!ShortText(SubscriptionId) || !ShortText(EventClassId) || ObjectSize == 0 || ObjectSize > ES_MAX_OBJECT)
+    if (Info == NULL || !ShortText(SubscriptionId) || !ShortText(EventClassId) || ObjectSize == 0 || ObjectSize > ES_MAX_OBJECT ||
+        Object == NULL)
         return ERROR_INVALID_PARAMETER;
 
     if (!GetCaller(Binding, Owner, ES_SID_CHARS, &IsSystem, &IsAdmin))
@@ -155,6 +186,13 @@ extern "C" DWORD __stdcall Server_EsrStoreSubscription(handle_t Binding, WCHAR *
     lstrcpynW(Sub->Id, SubscriptionId, ES_ID_CHARS);
     lstrcpynW(Sub->EventClass, EventClassId, ES_ID_CHARS);
     lstrcpynW(Sub->Owner, Owner, ES_SID_CHARS);
+    Sub->Name = DuplicateOptional(Info->pszName);
+    Sub->Publisher = DuplicateOptional(Info->pszPublisher);
+    Sub->Method = DuplicateOptional(Info->pszMethod);
+    Sub->SubscriberClsid = DuplicateOptional(Info->pszSubscriberClsid);
+    Sub->Description = DuplicateOptional(Info->pszDescription);
+    Sub->Machine = DuplicateOptional(Info->pszMachine);
+    Sub->InterfaceId = DuplicateOptional(Info->pszInterfaceId);
 
     EnterCriticalSection(&g_Lock);
     for (Link = &g_Subscriptions; *Link != NULL; Link = &(*Link)->Next)
@@ -544,6 +582,98 @@ extern "C" DWORD __stdcall Server_EsrFire(handle_t Binding, WCHAR *EventClassId,
     else if (Failed != 0)
         Result = EVENT_S_SOME_SUBSCRIBERS_FAILED;
     return static_cast<DWORD>(Result);
+}
+
+/* Copies a service string into RPC memory */
+static PWSTR RpcText(PCWSTR Text)
+{
+    PWSTR Copy;
+    SIZE_T Bytes;
+
+    if (Text == NULL)
+        return NULL;
+    Bytes = (lstrlenW(Text) + 1) * sizeof(WCHAR);
+    Copy = static_cast<PWSTR>(midl_user_allocate(Bytes));
+    if (Copy != NULL)
+        CopyMemory(Copy, Text, Bytes);
+    return Copy;
+}
+
+static VOID FreeRecord(ES_SUB_INFO *Info)
+{
+    midl_user_free(Info->pszId);
+    midl_user_free(Info->pszEventClass);
+    midl_user_free(Info->pszName);
+    midl_user_free(Info->pszPublisher);
+    midl_user_free(Info->pszMethod);
+    midl_user_free(Info->pszSubscriberClsid);
+    midl_user_free(Info->pszDescription);
+    midl_user_free(Info->pszMachine);
+    midl_user_free(Info->pszInterfaceId);
+    midl_user_free(Info->pszOwner);
+    midl_user_free(Info->pObject);
+}
+
+/* Anyone may list subscriptions; what a caller can then do with the subscriber is up to COM */
+extern "C" DWORD __stdcall Server_EsrQuerySubscriptions(handle_t Binding, DWORD *Count, ES_SUB_INFO **Records)
+{
+    ES_SUB_INFO *Out;
+    Subscription *Sub;
+    DWORD Filled = 0;
+    DWORD Result = ERROR_SUCCESS;
+
+    UNREFERENCED_PARAMETER(Binding);
+
+    *Count = 0;
+    *Records = NULL;
+
+    EnterCriticalSection(&g_Lock);
+    Out = static_cast<ES_SUB_INFO *>(midl_user_allocate((g_SubscriptionCount != 0 ? g_SubscriptionCount : 1) * sizeof(ES_SUB_INFO)));
+    if (Out == NULL)
+    {
+        LeaveCriticalSection(&g_Lock);
+        return ERROR_OUTOFMEMORY;
+    }
+
+    for (Sub = g_Subscriptions; Sub != NULL && Filled < g_SubscriptionCount; Sub = Sub->Next)
+    {
+        ES_SUB_INFO *Info = &Out[Filled];
+
+        ZeroMemory(Info, sizeof(*Info));
+        Info->pszId = RpcText(Sub->Id);
+        Info->pszEventClass = RpcText(Sub->EventClass);
+        Info->pszName = RpcText(Sub->Name);
+        Info->pszPublisher = RpcText(Sub->Publisher);
+        Info->pszMethod = RpcText(Sub->Method);
+        Info->pszSubscriberClsid = RpcText(Sub->SubscriberClsid);
+        Info->pszDescription = RpcText(Sub->Description);
+        Info->pszMachine = RpcText(Sub->Machine);
+        Info->pszInterfaceId = RpcText(Sub->InterfaceId);
+        Info->pszOwner = RpcText(Sub->Owner);
+        Info->dwFlags = Sub->Flags;
+        Info->cbObject = Sub->ObjectSize;
+        Info->pObject = static_cast<BYTE *>(midl_user_allocate(Sub->ObjectSize));
+        Filled++;
+        if (Info->pszId == NULL || Info->pObject == NULL)
+        {
+            Result = ERROR_OUTOFMEMORY;
+            break;
+        }
+        CopyMemory(Info->pObject, Sub->Object, Sub->ObjectSize);
+    }
+    LeaveCriticalSection(&g_Lock);
+
+    if (Result != ERROR_SUCCESS)
+    {
+        while (Filled != 0)
+            FreeRecord(&Out[--Filled]);
+        midl_user_free(Out);
+        return Result;
+    }
+
+    *Count = Filled;
+    *Records = Out;
+    return ERROR_SUCCESS;
 }
 
 static DWORD EsStart(VOID *)
