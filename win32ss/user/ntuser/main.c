@@ -868,7 +868,7 @@ InitThreadCallback(PETHREAD Thread)
     {
         ptiCurrent->TIF_flags |= TIF_ALLOWFOREGROUNDACTIVATE;
     }
-    if (bFirstThread)
+    if (FALSE) /* control build: no-fix - grant block disabled for the FOCUSDBG control */
     {
         HANDLE ParentId = PsGetProcessInheritedFromUniqueProcessId(Process);
         PEPROCESS ParentProcess;

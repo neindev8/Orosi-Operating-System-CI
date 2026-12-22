@@ -523,7 +523,7 @@ IntActivateWindow(PWND Wnd, PTHREADINFO pti, HANDLE tid, DWORD Type)
       else if (gpqForeground != pmq)
       {
            // Not the same message queue so clear flags for foreground switching.
-           DbgPrint("FOCUSDBG clear-on-fgswitch pti=%p ppi=%p oldflags=%lx\n", pti, pti->ppi, pti->ppi->W32PF_flags);
+           DbgPrint("FOCUSDBG clear-on-fgswitch pti=%p pid=%lu ppi=%p oldflags=%lx\n", pti, (unsigned long)PsGetProcessId(pti->ppi->peProcess), pti->ppi, pti->ppi->W32PF_flags);
            pti->TIF_flags &= ~TIF_ALLOWFOREGROUNDACTIVATE;
            pti->ppi->W32PF_flags &= ~W32PF_ALLOWFOREGROUNDACTIVATE;
       }
@@ -807,7 +807,7 @@ ToggleFGActivate(PTHREADINFO pti)
 
    if (Ret)
       ppi->W32PF_flags &= ~W32PF_ALLOWFOREGROUNDACTIVATE;
-   DbgPrint("FOCUSDBG ToggleFGActivate ppi=%p ret=%d flags=%lx\n", ppi, Ret, ppi->W32PF_flags);
+   DbgPrint("FOCUSDBG ToggleFGActivate ppi=%p pid=%lu ret=%d flags=%lx\n", ppi, (unsigned long)PsGetProcessId(ppi->peProcess), Ret, ppi->W32PF_flags);
    //ERR("ToggleFGActivate is %d\n",Ret);
    return Ret;
 }
@@ -1928,8 +1928,10 @@ IntNotifyProcessCreate(PEPROCESS Process, PEPROCESS Creator, BOOL ConsoleApplica
 
    Start->AllowForeground = IntCanStartForeground(Creator);
    Start->ConsoleForeground = ConsoleApplication && IntIsConsoleForeground(Creator);
-   DbgPrint("FOCUSDBG NotifyProcessCreate proc=%p creator=%p allow=%d consoleground=%d\n",
-            Process, Creator, Start->AllowForeground, Start->ConsoleForeground);
+   DbgPrint("FOCUSDBG NotifyProcessCreate proc=%p pid=%lu creator=%p cpid=%lu allow=%d consoleground=%d\n",
+            Process, (unsigned long)PsGetProcessId(Process), Creator,
+            Creator ? (unsigned long)PsGetProcessId(Creator) : 0,
+            Start->AllowForeground, Start->ConsoleForeground);
    return TRUE;
 }
 
@@ -1948,8 +1950,8 @@ IntApplyProcessStart(PPROCESSINFO ppi)
       ppi->W32PF_flags |= W32PF_ALLOWFOREGROUNDACTIVATE;
    if (Start->ConsoleForeground)
       ppi->W32PF_flags |= W32PF_CONSOLEFOREGROUND;
-   DbgPrint("FOCUSDBG ApplyProcessStart ppi=%p flags=%lx allow=%d cf=%d\n",
-            ppi, ppi->W32PF_flags, Start->AllowForeground, Start->ConsoleForeground);
+   DbgPrint("FOCUSDBG ApplyProcessStart ppi=%p pid=%lu flags=%lx allow=%d cf=%d\n",
+            ppi, (unsigned long)PsGetProcessId(ppi->peProcess), ppi->W32PF_flags, Start->AllowForeground, Start->ConsoleForeground);
    IntFreeProcessStart(Start);
 }
 
