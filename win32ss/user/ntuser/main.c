@@ -878,7 +878,7 @@ InitThreadCallback(PETHREAD Thread)
             PPROCESSINFO ppiParent = PsGetProcessWin32Process(ParentProcess);
 
             if (ppiParent && gptiForeground && gptiForeground->ppi == ppiParent)
-                ptiCurrent->ppi->W32PF_flags |= W32PF_SETFOREGROUNDALLOWED;
+                ptiCurrent->ppi->W32PF_flags |= W32PF_ALLOWFOREGROUNDACTIVATE;
             ObDereferenceObject(ParentProcess);
         }
     }

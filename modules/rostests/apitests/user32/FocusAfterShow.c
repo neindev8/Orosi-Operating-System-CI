@@ -59,6 +59,11 @@ START_TEST(FocusAfterShow)
     ok(GetActiveWindow() == hwnd, "GetActiveWindow() = %p, expected %p\n",
        GetActiveWindow(), hwnd);
     ok(GetFocus() == hwnd, "GetFocus() = %p, expected %p\n", GetFocus(), hwnd);
+    if (GetForegroundWindow() != GetShellWindow() && GetForegroundWindow() != NULL)
+        ok(GetForegroundWindow() == hwnd, "GetForegroundWindow() = %p, expected %p\n",
+           GetForegroundWindow(), hwnd);
+    else
+        skip("test process was not started by the foreground process\n");
     ok(s_nDeactivate == 0, "got %d spurious WM_ACTIVATE(WA_INACTIVE)\n", s_nDeactivate);
 
     DestroyWindow(hwnd);

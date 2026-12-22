@@ -873,7 +873,7 @@ CanActivateForeground(PTHREADINFO pti)
           (ptiLastInput && ptiLastInput->ppi == ppi) ||
           ppi == ppiScrnSaver ||
           (pti->TIF_flags & (TIF_SYSTEMTHREAD | TIF_CSRSSTHREAD | TIF_ALLOWFOREGROUNDACTIVATE)) ||
-          (ppi->W32PF_flags & (W32PF_ALLOWFOREGROUNDACTIVATE | W32PF_SETFOREGROUNDALLOWED));
+          (ppi->W32PF_flags & W32PF_ALLOWFOREGROUNDACTIVATE);
 }
 
 //
