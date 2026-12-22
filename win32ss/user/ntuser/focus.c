@@ -523,7 +523,6 @@ IntActivateWindow(PWND Wnd, PTHREADINFO pti, HANDLE tid, DWORD Type)
       else if (gpqForeground != pmq)
       {
            // Not the same message queue so clear flags for foreground switching.
-           DbgPrint("FOCUSDBG clear-on-fgswitch pti=%p pid=%lu ppi=%p oldflags=%lx\n", pti, HandleToUlong(PsGetProcessId(pti->ppi->peProcess)), pti->ppi, pti->ppi->W32PF_flags);
            pti->TIF_flags &= ~TIF_ALLOWFOREGROUNDACTIVATE;
            pti->ppi->W32PF_flags &= ~W32PF_ALLOWFOREGROUNDACTIVATE;
       }
@@ -560,6 +559,14 @@ co_IntSendActivateMessages(PWND WindowPrev, PWND Window, BOOL MouseActivate, BOO
    //ERR("SendActivateMessages\n");
 
    pti = PsGetCurrentThreadWin32Thread();
+
+   DbgPrint("FOCUSDBG SendActivate pid=%lu new=%p(pid=%lu) prev=%p(pid=%lu) mouse=%d async=%d\n",
+            HandleToUlong(PsGetProcessId(pti->ppi->peProcess)),
+            Window ? UserHMGetHandle(Window) : NULL,
+            Window ? HandleToUlong(PsGetProcessId(Window->head.pti->ppi->peProcess)) : 0,
+            WindowPrev ? UserHMGetHandle(WindowPrev) : NULL,
+            WindowPrev ? HandleToUlong(PsGetProcessId(WindowPrev->head.pti->ppi->peProcess)) : 0,
+            MouseActivate, Async);
 
    if (Window)
    {
@@ -710,6 +717,12 @@ IntSendFocusMessages( PTHREADINFO pti, PWND pWnd)
       ThreadQueue->QF_flags |= QF_FOCUSNULLSINCEACTIVE;
    }
 
+   DbgPrint("FOCUSDBG SendFocus pid=%lu prev=%p new=%p sameQ=%d\n",
+            HandleToUlong(PsGetProcessId(pti->ppi->peProcess)),
+            ThreadQueue->spwndFocus ? UserHMGetHandle(ThreadQueue->spwndFocus) : NULL,
+            pWnd ? UserHMGetHandle(pWnd) : NULL,
+            (!pWnd || ThreadQueue == pWnd->head.pti->MessageQueue));
+
    pWndPrev = ThreadQueue->spwndFocus;
    if (pWndPrev)
       UserRefObjectCo(pWndPrev, &Ref);
@@ -807,8 +820,6 @@ ToggleFGActivate(PTHREADINFO pti)
 
    if (Ret)
       ppi->W32PF_flags &= ~W32PF_ALLOWFOREGROUNDACTIVATE;
-   DbgPrint("FOCUSDBG ToggleFGActivate ppi=%p pid=%lu ret=%d flags=%lx\n", ppi, HandleToUlong(PsGetProcessId(ppi->peProcess)), Ret, ppi->W32PF_flags);
-   //ERR("ToggleFGActivate is %d\n",Ret);
    return Ret;
 }
 
@@ -912,6 +923,11 @@ co_IntSetForegroundMessageQueue(
       ptiChg = Wnd->head.pti;
       IntSetFocusMessageQueue(Wnd->head.rpdesk, Wnd->head.pti->MessageQueue);
       IntSetForegroundThread(Wnd->head.pti);
+      DbgPrint("FOCUSDBG FGSwitch pid=%lu toWnd=%p(pid=%lu) mouse=%d\n",
+               HandleToUlong(PsGetProcessId(pti->ppi->peProcess)),
+               UserHMGetHandle(Wnd),
+               HandleToUlong(PsGetProcessId(Wnd->head.pti->ppi->peProcess)),
+               MouseActivate);
       //ERR("Set Foreground pti 0x%p Q 0x%p hWnd 0x%p\n", Wnd->head.pti, Wnd->head.pti->MessageQueue, UserHMGetHandle(Wnd));
    }
    else
@@ -1928,10 +1944,6 @@ IntNotifyProcessCreate(PEPROCESS Process, PEPROCESS Creator, BOOL ConsoleApplica
 
    Start->AllowForeground = IntCanStartForeground(Creator);
    Start->ConsoleForeground = ConsoleApplication && IntIsConsoleForeground(Creator);
-   DbgPrint("FOCUSDBG NotifyProcessCreate proc=%p pid=%lu creator=%p cpid=%lu allow=%d consoleground=%d\n",
-            Process, HandleToUlong(PsGetProcessId(Process)), Creator,
-            Creator ? HandleToUlong(PsGetProcessId(Creator)) : 0,
-            Start->AllowForeground, Start->ConsoleForeground);
    return TRUE;
 }
 
@@ -1950,9 +1962,6 @@ IntApplyProcessStart(PPROCESSINFO ppi)
       ppi->W32PF_flags |= W32PF_ALLOWFOREGROUNDACTIVATE;
    if (Start->ConsoleForeground)
       ppi->W32PF_flags |= W32PF_CONSOLEFOREGROUND;
-   DbgPrint("FOCUSDBG ApplyProcessStart ppi=%p pid=%lu flags=%lx allow=%d cf=%d\n",
-            ppi, HandleToUlong(PsGetProcessId(ppi->peProcess)), ppi->W32PF_flags, Start->AllowForeground, Start->ConsoleForeground);
-   IntFreeProcessStart(Start);
 }
 
 NTSTATUS FASTCALL
