@@ -107,6 +107,8 @@ TestChildProcess(void)
     ok(GetLastError() == ERROR_CHILD_PROCESS_BLOCKED, "error %lu\n", GetLastError());
 }
 
+static void ExpectSetError(PROCESS_MITIGATION_POLICY Policy, DWORD Value, DWORD Error);
+
 static void
 TestPolicyChild(ULONG Index)
 {
@@ -129,6 +131,19 @@ TestPolicyChild(ULONG Index)
     ok(!SetPolicy(Policy, 0), "%s policy cleared\n", Policies[Index].Name);
     ok(GetLastError() == ERROR_ACCESS_DENIED, "%s clear error %lu\n", Policies[Index].Name, GetLastError());
     ok(GetPolicy(Policy) == Flags, "%s policy after a clear: 0x%lx\n", Policies[Index].Name, GetPolicy(Policy));
+
+    if (Policy == ProcessDynamicCodePolicy)
+    {
+        ExpectSetError(Policy, 2, ERROR_INVALID_PARAMETER);
+        ExpectSetError(Policy, 4, ERROR_INVALID_PARAMETER);
+    }
+    else if (Policy == ProcessChildProcessPolicy)
+        ExpectSetError(Policy, 2, ERROR_INVALID_PARAMETER);
+    else if (Policy == ProcessSystemCallDisablePolicy)
+    {
+        ok(SetPolicy(Policy, 0xd), "system call disable 0xd failed %lu\n", GetLastError());
+        ok(GetPolicy(Policy) == 0xd, "system call disable reads 0x%lx\n", GetPolicy(Policy));
+    }
 
     if (Policy == ProcessDynamicCodePolicy) TestDynamicCode();
     else if (Policy == ProcessStrictHandleCheckPolicy) TestStrictHandleCheck();
@@ -162,6 +177,13 @@ TestWin11Classes(void)
        "activation context trust policy reported\n");
     ok(GetLastError() == ERROR_INVALID_PARAMETER, "activation context trust error %lu\n", GetLastError());
 
+    ExpectSetError(ProcessASLRPolicy, 0, ERROR_ACCESS_DENIED);
+    ExpectSetError(ProcessASLRPolicy, 1, ERROR_ACCESS_DENIED);
+    ExpectSetError(ProcessSystemCallFilterPolicy, 0, ERROR_INVALID_PARAMETER);
+    ExpectSetError(ProcessPayloadRestrictionPolicy, 0, ERROR_INVALID_PARAMETER);
+    SetLastError(0xdeadbeef);
+    ok(!GetProcessMitigationPolicy(GetCurrentProcess(), ProcessDEPPolicy, &Value, 1), "DEP policy read with a wrong size\n");
+    ok(GetLastError() == ERROR_INVALID_PARAMETER, "DEP wrong size error %lu\n", GetLastError());
     ExpectSetError(ProcessControlFlowGuardPolicy, 0, ERROR_ACCESS_DENIED);
     ExpectSetError(ProcessControlFlowGuardPolicy, 1, ERROR_ACCESS_DENIED);
     ExpectSetError(ProcessControlFlowGuardPolicy, 8, ERROR_NOT_SUPPORTED);

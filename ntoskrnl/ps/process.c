@@ -2481,7 +2481,15 @@ PspSetExtendedMitigationPolicy(
     ULONG OldPolicy;
     NTSTATUS Status = STATUS_SUCCESS;
 
-    if (Policy >= PSP_EXTENDED_POLICY_COUNT || (Flags & ~ValidMask[Policy]))
+    if (Policy >= PSP_EXTENDED_POLICY_COUNT)
+        return STATUS_INVALID_PARAMETER;
+    if (Policy == PSP_ASLR_POLICY)
+        return STATUS_ACCESS_DENIED;
+    if (Policy == PSP_DEP_POLICY ||
+        Policy == PSP_SYSTEM_CALL_FILTER_POLICY ||
+        Policy == PSP_PAYLOAD_RESTRICTION_POLICY)
+        return STATUS_NOT_SUPPORTED;
+    if (Flags & ~ValidMask[Policy])
         return STATUS_INVALID_PARAMETER;
     if (Policy == PSP_CONTROL_FLOW_GUARD_POLICY)
         return (Flags & 0x18) ? STATUS_NOT_SUPPORTED : STATUS_ACCESS_DENIED;
@@ -2490,21 +2498,6 @@ PspSetExtendedMitigationPolicy(
     /* FIXME: accepted like Windows 11 but neither stored nor enforced: no redirection guard yet, and its Windows storage is unknown */
     if (Policy == PSP_REDIRECTION_TRUST_POLICY)
         return STATUS_SUCCESS;
-    /*
-     * These policies are creation-time/query-only on Windows.  In
-     * particular, ProcessSystemCallFilterPolicy and
-     * ProcessPayloadRestrictionPolicy must not become mutable merely because
-     * their state has a slot in EPROCESS: Chromium probes the runtime setter
-     * and expects STATUS_INVALID_PARAMETER.
-     */
-    if (Policy == PSP_DEP_POLICY ||
-        Policy == PSP_SYSTEM_CALL_FILTER_POLICY ||
-        Policy == PSP_PAYLOAD_RESTRICTION_POLICY)
-        return STATUS_INVALID_PARAMETER;
-
-    if (Policy == PSP_ASLR_POLICY)
-        Mutable &= ~(1 | 4);
-
     PspLockMitigationPolicy();
     OldPolicy = PsGetProcessMitigationPolicyFlags(Process, Policy);
     /* Mitigations can be strengthened, but established bits cannot clear. */

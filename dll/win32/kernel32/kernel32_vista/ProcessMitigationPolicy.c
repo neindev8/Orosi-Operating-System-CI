@@ -141,9 +141,14 @@ GetProcessMitigationPolicy(
         return TRUE;
     }
 
-    if (MitigationPolicy != ProcessDEPPolicy || dwLength != sizeof(*DepPolicy))
+    if (MitigationPolicy != ProcessDEPPolicy)
     {
         SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    if (dwLength != sizeof(*DepPolicy))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
 
@@ -196,6 +201,12 @@ SetProcessMitigationPolicy(
         NTSTATUS Status;
 
         if (!lpBuffer || dwLength != sizeof(DWORD))
+        {
+            SetLastError(ERROR_INVALID_PARAMETER);
+            return FALSE;
+        }
+        if (MitigationPolicy == ProcessSystemCallFilterPolicy ||
+            MitigationPolicy == ProcessPayloadRestrictionPolicy)
         {
             SetLastError(ERROR_INVALID_PARAMETER);
             return FALSE;
