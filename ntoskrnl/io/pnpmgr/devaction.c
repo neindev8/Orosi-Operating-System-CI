@@ -3054,6 +3054,20 @@ PipUnlinkRemovedChildren(
     KeLeaveCriticalRegion();
 }
 
+/* The boot volume is marked DO_SYSTEM_BOOT_PARTITION at boot (IopMarkBootPartition); Orosi sends no paging usage notification that would mark its path */
+static
+BOOLEAN
+PipIsBootPartitionStack(
+    _In_ PDEVICE_OBJECT DeviceObject)
+{
+    for (; DeviceObject != NULL; DeviceObject = DeviceObject->AttachedDevice)
+    {
+        if (DeviceObject->Flags & DO_SYSTEM_BOOT_PARTITION)
+            return TRUE;
+    }
+    return FALSE;
+}
+
 static
 NTSTATUS
 PipQueryAndRemoveDevice(
@@ -3160,7 +3174,7 @@ PipQueryAndRemoveDevice(
             else
                 Node->UserFlags &= ~DNUF_NOT_DISABLEABLE;
         }
-        if (Node->UserFlags & DNUF_NOT_DISABLEABLE)
+        if ((Node->UserFlags & DNUF_NOT_DISABLEABLE) || PipIsBootPartitionStack(Entry->DeviceObject))
         {
             Status = PipSetRemovalVeto(RemoveData, Node, PNP_VetoNonDisableable);
             goto Cleanup;
