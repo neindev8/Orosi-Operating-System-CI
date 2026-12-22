@@ -3044,7 +3044,10 @@ TestPairedCaller(void)
     ok(ExitCode != RPC_X_INVALID_BOUND,
        "The limited broker call faulted with RPC_X_INVALID_BOUND (1734): an appinfo request field "
        "has a different wire size across bitness\n");
-    if (!Refused)
+    if (Refused)
+        ok(ExitCode == ERROR_ACCESS_DENIED,
+           "Limited broker call, UAC off at boot (caller-built pair): expected ERROR_ACCESS_DENIED, got %lu\n", ExitCode);
+    else
         ok(ExitCode == ERROR_SUCCESS, "Limited broker call (no prompt): expected ERROR_SUCCESS, got %lu\n", ExitCode);
 
     /* A thread impersonating the other logon of the same user is refused */
