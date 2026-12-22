@@ -12,6 +12,24 @@ typedef struct _ES_FIRE_ARG
     [string, unique] WCHAR *pszText;
 } ES_FIRE_ARG, *PES_FIRE_ARG;
 
+/* Everything the service keeps about one subscription; text fields may be absent */
+typedef struct _ES_SUB_INFO
+{
+    [string, unique] WCHAR *pszId;
+    [string, unique] WCHAR *pszEventClass;
+    [string, unique] WCHAR *pszName;
+    [string, unique] WCHAR *pszPublisher;
+    [string, unique] WCHAR *pszMethod;
+    [string, unique] WCHAR *pszSubscriberClsid;
+    [string, unique] WCHAR *pszDescription;
+    [string, unique] WCHAR *pszMachine;
+    [string, unique] WCHAR *pszInterfaceId;
+    [string, unique] WCHAR *pszOwner;
+    DWORD dwFlags;
+    DWORD cbObject;
+    [size_is(cbObject), unique] BYTE *pObject;
+} ES_SUB_INFO, *PES_SUB_INFO;
+
 cpp_quote("#define ES_ARG_NUMBER 0")
 cpp_quote("#define ES_ARG_TEXT 1")
 
@@ -23,17 +41,12 @@ cpp_quote("#define ES_ARG_TEXT 1")
 ]
 interface IEventSystemSvc
 {
-    /* Function 0: keeps a transient subscription; pObject is the marshaled subscriber interface */
+    /* Function 0: keeps a subscription; the owner is always the caller and pObject is the marshaled subscriber interface */
     DWORD
     __stdcall
     EsrStoreSubscription(
         [in] handle_t hBinding,
-        [in, string] WCHAR *pszSubscriptionId,
-        [in, string] WCHAR *pszEventClassId,
-        [in, string, unique] WCHAR *pszName,
-        [in] DWORD dwFlags,
-        [in] DWORD cbObject,
-        [in, size_is(cbObject)] BYTE *pObject);
+        [in] ES_SUB_INFO *pInfo);
 
     /* Function 1 */
     DWORD
@@ -51,4 +64,12 @@ interface IEventSystemSvc
         [in, string] WCHAR *pszMethod,
         [in] DWORD cArgs,
         [in, size_is(cArgs)] ES_FIRE_ARG *pArgs);
+
+    /* Function 3: returns every stored subscription; the caller filters */
+    DWORD
+    __stdcall
+    EsrQuerySubscriptions(
+        [in] handle_t hBinding,
+        [out] DWORD *pcRecords,
+        [out, size_is(,*pcRecords)] ES_SUB_INFO **ppRecords);
 }

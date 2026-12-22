@@ -64,6 +64,16 @@ struct IEsEventSubscription : public IDispatch
     STDMETHOD(put_InterfaceID)(BSTR Value) PURE;
 };
 
+extern "C" void * __RPC_USER midl_user_allocate(SIZE_T Length)
+{
+    return HeapAlloc(GetProcessHeap(), 0, Length);
+}
+
+extern "C" void __RPC_USER midl_user_free(void *Pointer)
+{
+    HeapFree(GetProcessHeap(), 0, Pointer);
+}
+
 static LONG g_Objects = 0;
 static LONG g_Locks = 0;
 
@@ -292,10 +302,12 @@ public:
         BSTR Id = NULL;
         BSTR EventClass = NULL;
         BSTR Name = NULL;
+        BSTR Extra[6] = {NULL, NULL, NULL, NULL, NULL, NULL};
         IUnknown *Subscriber = NULL;
         BOOL Enabled = TRUE;
         BOOL PerUser = FALSE;
         HRESULT Result;
+        DWORD i;
 
         if (!IsSubscriptionProgId(ProgId) || Object == NULL)
             return E_NOTIMPL;
@@ -314,6 +326,12 @@ public:
             Sub->get_SubscriptionName(&Name);
             Sub->get_Enabled(&Enabled);
             Sub->get_PerUser(&PerUser);
+            Sub->get_PublisherID(&Extra[0]);
+            Sub->get_MethodName(&Extra[1]);
+            Sub->get_SubscriberCLSID(&Extra[2]);
+            Sub->get_Description(&Extra[3]);
+            Sub->get_MachineName(&Extra[4]);
+            Sub->get_InterfaceID(&Extra[5]);
 
             /* Only live subscriber objects are kept; persistent CLSID subscribers are not supported yet */
             if (Subscriber == NULL || EventClass == NULL || EventClass[0] == L'\0')
@@ -336,11 +354,13 @@ public:
                 Sub->put_SubscriptionID(Id);
         }
         if (SUCCEEDED(Result))
-            Result = SendSubscription(Id, EventClass, Name, Enabled, PerUser, Subscriber);
+            Result = SendSubscription(Id, EventClass, Name, Extra, Enabled, PerUser, Subscriber);
 
         SysFreeString(Id);
         SysFreeString(EventClass);
         SysFreeString(Name);
+        for (i = 0; i < 6; i++)
+            SysFreeString(Extra[i]);
         if (Subscriber != NULL)
             Subscriber->Release();
         Sub->Release();
@@ -386,7 +406,7 @@ public:
 private:
     enum { ES_ID_TEXT = 64, ES_FLAG_ENABLED = 1, ES_FLAG_PERUSER = 2 };
 
-    static HRESULT SendSubscription(BSTR Id, BSTR EventClass, BSTR Name, BOOL Enabled, BOOL PerUser, IUnknown *Subscriber)
+    static HRESULT SendSubscription(BSTR Id, BSTR EventClass, BSTR Name, BSTR *Extra, BOOL Enabled, BOOL PerUser, IUnknown *Subscriber)
     {
         IStream *Stream = NULL;
         HGLOBAL Memory = NULL;
@@ -396,6 +416,7 @@ private:
         handle_t Binding;
         DWORD Error;
         HRESULT Result;
+        ES_SUB_INFO Info;
 
         Result = CreateStreamOnHGlobal(NULL, TRUE, &Stream);
         if (FAILED(Result))
@@ -430,9 +451,20 @@ private:
 
         RpcTryExcept
         {
-            Error = Client_EsrStoreSubscription(Binding, Id, EventClass, Name,
-                                                (Enabled ? ES_FLAG_ENABLED : 0) | (PerUser ? ES_FLAG_PERUSER : 0),
-                                                static_cast<DWORD>(End.QuadPart), Bytes);
+            ZeroMemory(&Info, sizeof(Info));
+            Info.pszId = Id;
+            Info.pszEventClass = EventClass;
+            Info.pszName = Name;
+            Info.pszPublisher = Extra[0];
+            Info.pszMethod = Extra[1];
+            Info.pszSubscriberClsid = Extra[2];
+            Info.pszDescription = Extra[3];
+            Info.pszMachine = Extra[4];
+            Info.pszInterfaceId = Extra[5];
+            Info.dwFlags = (Enabled ? ES_FLAG_ENABLED : 0) | (PerUser ? ES_FLAG_PERUSER : 0);
+            Info.cbObject = static_cast<DWORD>(End.QuadPart);
+            Info.pObject = Bytes;
+            Error = Client_EsrStoreSubscription(Binding, &Info);
         }
         RpcExcept(EXCEPTION_EXECUTE_HANDLER)
         {
