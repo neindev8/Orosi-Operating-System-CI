@@ -868,6 +868,20 @@ InitThreadCallback(PETHREAD Thread)
     {
         ptiCurrent->TIF_flags |= TIF_ALLOWFOREGROUNDACTIVATE;
     }
+    if (bFirstThread)
+    {
+        HANDLE ParentId = PsGetProcessInheritedFromUniqueProcessId(Process);
+        PEPROCESS ParentProcess;
+
+        if (ParentId && NT_SUCCESS(PsLookupProcessByProcessId(ParentId, &ParentProcess)))
+        {
+            PPROCESSINFO ppiParent = PsGetProcessWin32Process(ParentProcess);
+
+            if (ppiParent && gptiForeground && gptiForeground->ppi == ppiParent)
+                ptiCurrent->ppi->W32PF_flags |= W32PF_SETFOREGROUNDALLOWED;
+            ObDereferenceObject(ParentProcess);
+        }
+    }
     ptiCurrent->pClientInfo->dwTIFlags = ptiCurrent->TIF_flags;
     UserSyncWow64ClientInfo(ptiCurrent);
 

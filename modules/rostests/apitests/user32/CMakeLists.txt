@@ -11,6 +11,7 @@ list(APPEND SOURCE
     CallbackException.c
     CharFuncs.c
     CloseWindow.c
+    FocusAfterShow.c
     ClipboardAccess.c
     ClipboardData.c
     FrameMetrics.c

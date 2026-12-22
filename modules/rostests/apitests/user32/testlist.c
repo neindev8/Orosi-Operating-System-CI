@@ -11,6 +11,7 @@ extern void func_CallbackNesting(void);
 extern void func_CallbackException(void);
 extern void func_CharFuncs(void);
 extern void func_CloseWindow(void);
+extern void func_FocusAfterShow(void);
 extern void func_ComboBox(void);
 extern void func_ControlColorOtherThread(void);
 extern void func_CopyImage(void);
@@ -178,6 +179,7 @@ const struct test winetest_testlist[] =
     { "CallbackException", func_CallbackException },
     { "CharFuncs", func_CharFuncs },
     { "CloseWindow", func_CloseWindow },
+    { "FocusAfterShow", func_FocusAfterShow },
     { "ComboBox", func_ComboBox },
     { "ControlColorOtherThread", func_ControlColorOtherThread },
     { "CopyImage", func_CopyImage },
