@@ -278,7 +278,13 @@ co_WinPosSetOtherForegroundWindow(PWND Wnd)
 {
     PTHREADINFO pti = gptiCurrent;
     ULONG AllowForeground = pti->TIF_flags & TIF_ALLOWFOREGROUNDACTIVATE;
-    BOOL Ret = co_IntSetForegroundWindow(Wnd);
+    BOOL Ret;
+    DbgPrint("FOCUSDBG AOWM-SET pid=%lu chosen=%p owner=%p
+",
+             HandleToUlong(PsGetCurrentProcessId()),
+             Wnd ? UserHMGetHandle(Wnd) : NULL,
+             (Wnd && Wnd->spwndOwner) ? UserHMGetHandle(Wnd->spwndOwner) : NULL);
+    Ret = co_IntSetForegroundWindow(Wnd);
 
     if (!Wnd || Wnd->head.pti != pti)
         pti->TIF_flags |= AllowForeground;
@@ -298,6 +304,16 @@ BOOL FASTCALL ActivateOtherWindowMin(PWND Wnd)
     //ERR("AOWM 1 %p\n", UserHMGetHandle(Wnd));
     ActivePrev = (pti->MessageQueue->spwndActivePrev != NULL);
     FindTopWnd = TRUE;
+
+    DbgPrint("FOCUSDBG AOWM pid=%lu hidden=%p atom=%04x style=%lx ex=%lx owner=%p activePrev=%p
+",
+             HandleToUlong(PsGetCurrentProcessId()),
+             Wnd ? UserHMGetHandle(Wnd) : NULL,
+             Wnd ? Wnd->pcls->atomClassName : 0,
+             Wnd ? Wnd->style : 0,
+             Wnd ? Wnd->ExStyle : 0,
+             (Wnd && Wnd->spwndOwner) ? UserHMGetHandle(Wnd->spwndOwner) : NULL,
+             pti->MessageQueue->spwndActivePrev ? UserHMGetHandle(pti->MessageQueue->spwndActivePrev) : NULL);
 
     if (Wnd->spwndOwner)
     {
