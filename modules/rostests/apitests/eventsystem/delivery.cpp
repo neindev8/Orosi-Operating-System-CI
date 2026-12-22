@@ -84,7 +84,7 @@ public:
                     m_Level = static_cast<LONG>(Level);
                 CloseHandle(Token);
             }
-            CoRevertToSecurity();
+            CoRevertToSelf();
         }
         if (Params->cArgs == 1 && Params->rgvarg[0].vt == VT_BSTR && Params->rgvarg[0].bstrVal != NULL)
             lstrcpynW(m_User, Params->rgvarg[0].bstrVal, ARRAYSIZE(m_User));
