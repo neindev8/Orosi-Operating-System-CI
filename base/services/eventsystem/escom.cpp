@@ -92,7 +92,7 @@ static handle_t ConnectService()
 
 /* ---- IEventSubscription ---------------------------------------------------------------- */
 
-class Subscription : public IEsEventSubscription, public HeapObject
+class Subscription final : public IEsEventSubscription, public HeapObject
 {
 public:
     Subscription() { InterlockedIncrement(&g_Objects); }
@@ -248,7 +248,7 @@ static BOOL ParseSubscriptionId(BSTR Criteria, WCHAR *Id, DWORD IdChars)
     return TRUE;
 }
 
-class EventSystemObject : public IEsEventSystem, public HeapObject
+class EventSystemObject final : public IEsEventSystem, public HeapObject
 {
 public:
     EventSystemObject() { InterlockedIncrement(&g_Objects); }
@@ -487,7 +487,7 @@ static const EventClassInfo EventClasses[] = {
 #define ES_MAX_FIRE_ARGS 16
 
 /* The publisher side of an event class: every method call is forwarded to the service */
-class EventClassObject : public IDispatch, public HeapObject
+class EventClassObject final : public IDispatch, public HeapObject
 {
 public:
     explicit EventClassObject(const EventClassInfo *Info) : m_Info(Info) { InterlockedIncrement(&g_Objects); }
@@ -603,7 +603,7 @@ private:
 
 /* ---- class factory --------------------------------------------------------------------- */
 
-class Factory : public IClassFactory, public HeapObject
+class Factory final : public IClassFactory, public HeapObject
 {
 public:
     /* Kind 0..3 is an event class by table index, 4 is the event system, 5 is a subscription */
