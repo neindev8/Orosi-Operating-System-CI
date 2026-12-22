@@ -64,16 +64,6 @@ struct IEsEventSubscription : public IDispatch
     STDMETHOD(put_InterfaceID)(BSTR Value) PURE;
 };
 
-extern "C" void * __RPC_USER midl_user_allocate(SIZE_T Length)
-{
-    return HeapAlloc(GetProcessHeap(), 0, Length);
-}
-
-extern "C" void __RPC_USER midl_user_free(void *Pointer)
-{
-    HeapFree(GetProcessHeap(), 0, Pointer);
-}
-
 #ifndef EVENT_E_QUERY_SYNTAX
 #define EVENT_E_QUERY_SYNTAX _HRESULT_TYPEDEF_(0x80040203L)
 #define EVENT_E_QUERY_FIELD _HRESULT_TYPEDEF_(0x80040204L)
