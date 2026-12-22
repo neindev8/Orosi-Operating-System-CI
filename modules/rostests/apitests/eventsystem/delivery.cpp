@@ -113,7 +113,7 @@ static HRESULT FireLogon(IDispatch *Class, PCWSTR Method, PCWSTR User)
 }
 
 /* Calls the automation Query of the event system by name and returns the number of matches */
-static HRESULT CountMatches(IDispatch *System, PCWSTR Criteria, long *Count, int *ErrorIndex)
+static HRESULT CountIn(IDispatch *System, PCWSTR ProgId, PCWSTR Criteria, long *Count, int *ErrorIndex)
 {
     DISPID Id;
     LPOLESTR Name = const_cast<LPOLESTR>(L"Query");
@@ -134,7 +134,7 @@ static HRESULT CountMatches(IDispatch *System, PCWSTR Criteria, long *Count, int
     /* Arguments go last to first: progID, criteria, errorIndex (by reference) */
     VariantInit(&Args[2]);
     Args[2].vt = VT_BSTR;
-    Args[2].bstrVal = SysAllocString(L"EventSystem.EventSubscriptionCollection");
+    Args[2].bstrVal = SysAllocString(ProgId);
     VariantInit(&Args[1]);
     Args[1].vt = VT_BSTR;
     Args[1].bstrVal = SysAllocString(Criteria);
@@ -178,6 +178,11 @@ static HRESULT CountMatches(IDispatch *System, PCWSTR Criteria, long *Count, int
 }
 
 /* Calls a method or property by name; Args are in natural order and Flags may be DISPATCH_PROPERTYPUT */
+static HRESULT CountMatches(IDispatch *System, PCWSTR Criteria, long *Count, int *ErrorIndex)
+{
+    return CountIn(System, L"EventSystem.EventSubscriptionCollection", Criteria, Count, ErrorIndex);
+}
+
 static HRESULT Call(IDispatch *Object, PCWSTR Name, WORD Flags, VARIANT *Args, UINT ArgCount, VARIANT *Result)
 {
     DISPID Id;
@@ -251,6 +256,14 @@ START_TEST(delivery)
     ok(Hr == EVENT_E_QUERY_SYNTAX_ES, "ALL combined with a term returned 0x%08lx\n", Hr);
     Hr = CountMatches(System, L"", &Count, &ErrorIndex);
     ok(Hr == E_INVALIDARG, "empty criteria returned 0x%08lx\n", Hr);
+
+    /* The catalog lists the four SENS classes, and a criteria on the name narrows it to one */
+    Hr = CountIn(System, L"EventSystem.EventClassCollection", L"ALL", &Count, &ErrorIndex);
+    ok(Hr == S_OK && Count >= 4, "event class query returned 0x%08lx with %ld classes\n", Hr, Count);
+    Hr = CountIn(System, L"EventSystem.EventClassCollection", L"EventClassID == {D5978630-5B9F-11D1-8DD2-00AA004ABD5E}", &Count, &ErrorIndex);
+    ok(Hr == S_OK && Count == 1, "event class by id returned 0x%08lx with %ld classes\n", Hr, Count);
+    Hr = CountIn(System, L"EventSystem.EventClassCollection", L"PerUser == TRUE", &Count, &ErrorIndex);
+    ok(Hr == EVENT_E_QUERY_FIELD_ES, "subscription field on classes returned 0x%08lx\n", Hr);
 
     /* Describe a transient per-user subscription to the SENS logon class and keep it */
     CoCreateGuid(&Guid);
