@@ -74,6 +74,11 @@ extern "C" void __RPC_USER midl_user_free(void *Pointer)
     HeapFree(GetProcessHeap(), 0, Pointer);
 }
 
+#ifndef EVENT_E_QUERY_SYNTAX
+#define EVENT_E_QUERY_SYNTAX _HRESULT_TYPEDEF_(0x80040203L)
+#define EVENT_E_QUERY_FIELD _HRESULT_TYPEDEF_(0x80040204L)
+#endif
+
 static LONG g_Objects = 0;
 static LONG g_Locks = 0;
 
@@ -973,14 +978,25 @@ public:
 
     STDMETHODIMP Query(BSTR ProgId, BSTR Criteria, int *ErrorIndex, IUnknown **Result) override
     {
+        int Index = 0;
+        HRESULT Hr = RunQuery(ProgId, Criteria, &Index, Result);
+
         if (ErrorIndex != NULL)
-            *ErrorIndex = 0;
-        return QueryS(ProgId, Criteria, Result);
+            *ErrorIndex = Index;
+        return Hr;
     }
 
     /* Lists the stored subscriptions that match the criteria: ALL, or Field == value terms joined by AND */
     STDMETHODIMP QueryS(BSTR ProgId, BSTR Criteria, IUnknown **Result) override
     {
+        int Index;
+
+        return RunQuery(ProgId, Criteria, &Index, Result);
+    }
+
+    HRESULT RunQuery(BSTR ProgId, BSTR Criteria, int *ErrorIndex, IUnknown **Result)
+    {
+        QueryTerms Parsed;
         ES_SUB_INFO *Records = NULL;
         DWORD Count = 0;
         DWORD Error;
@@ -995,8 +1011,9 @@ public:
         /* TODO: EventSystem.EventClassCollection needs IEventClass objects built from the catalog */
         if (ProgId == NULL || lstrcmpiW(ProgId, L"EventSystem.EventSubscriptionCollection") != 0)
             return E_NOTIMPL;
-        if (Criteria == NULL || Criteria[0] == L'\0')
-            return E_INVALIDARG;
+        Hr = ParseCriteria(Criteria != NULL ? Criteria : L"", &Parsed, ErrorIndex);
+        if (FAILED(Hr))
+            return Hr;
 
         Binding = ConnectService();
         if (Binding == NULL)
@@ -1024,7 +1041,7 @@ public:
             Sub = Subscription::FromRecord(&Records[i]);
             if (Sub == NULL)
                 continue;
-            if (Matches(Sub, Criteria))
+            if (Matches(Sub, &Parsed))
                 Hr = Collection->AddItem(Records[i].pszId, static_cast<IEsEventSubscription *>(Sub));
             Sub->Release();
         }
@@ -1039,8 +1056,11 @@ public:
         return S_OK;
     }
 
-    /* TODO: the change-notification class id is not measured on Win11 yet */
-    STDMETHODIMP get_EventObjectChangeEventClassID(BSTR *) override { return E_NOTIMPL; }
+    STDMETHODIMP get_EventObjectChangeEventClassID(BSTR *ClassId) override
+    {
+        *ClassId = SysAllocString(L"{D0565000-9DF4-11D1-A281-00C04FCA0AA7}");
+        return *ClassId != NULL ? S_OK : E_OUTOFMEMORY;
+    }
 
     STDMETHODIMP Store(BSTR ProgId, IUnknown *Object) override
     {
@@ -1227,71 +1247,194 @@ private:
 
     static BOOL IsSpace(WCHAR Ch) { return Ch == L' ' || Ch == L'\t'; }
 
-    /* ALL, or Field == value / Field != value terms joined by AND; values may be quoted */
-    static BOOL Matches(IEsEventSubscription *Sub, PCWSTR Criteria)
+    struct Term
     {
-        PCWSTR Cursor = Criteria;
+        WCHAR Field[64];
+        WCHAR Value[256];
+        BOOL Negate;
+        DWORD Group;
+    };
 
+    struct QueryTerms
+    {
+        BOOL All;
+        DWORD Count;
+        Term Terms[8];
+    };
+
+    static BOOL IsBooleanField(PCWSTR Field)
+    {
+        return lstrcmpiW(Field, L"PerUser") == 0 || lstrcmpiW(Field, L"Enabled") == 0;
+    }
+
+    static BOOL IsKnownField(IEsEventSubscription *Probe, PCWSTR Field)
+    {
+        WCHAR Scratch[4];
+
+        return ReadField(Probe, Field, Scratch, 4);
+    }
+
+    /* Field == value / Field != value terms joined by AND or OR; ALL stands alone. Failures carry the Win11 codes and text index */
+    static HRESULT ParseCriteria(PCWSTR Text, QueryTerms *Out, int *ErrorIndex)
+    {
+        PCWSTR Cursor = Text;
+        DWORD Group = 0;
+        Subscription *Probe;
+
+        ZeroMemory(Out, sizeof(*Out));
+        *ErrorIndex = 0;
         while (IsSpace(*Cursor))
             Cursor++;
-        if (lstrcmpiW(Criteria, L"ALL") == 0)
-            return TRUE;
+        if (*Cursor == L'\0')
+            return E_INVALIDARG;
+
+        if ((Cursor[0] == L'A' || Cursor[0] == L'a') && (Cursor[1] == L'L' || Cursor[1] == L'l') &&
+            (Cursor[2] == L'L' || Cursor[2] == L'l') && (Cursor[3] == L'\0' || IsSpace(Cursor[3])))
+        {
+            PCWSTR Rest = Cursor + 3;
+
+            while (IsSpace(*Rest))
+                Rest++;
+            if (*Rest != L'\0')
+            {
+                *ErrorIndex = static_cast<int>(Rest - Text);
+                return EVENT_E_QUERY_SYNTAX;
+            }
+            Out->All = TRUE;
+            return S_OK;
+        }
+
+        Probe = new Subscription();
+        if (Probe == NULL)
+            return E_OUTOFMEMORY;
 
         for (;;)
         {
-            WCHAR Field[64];
-            WCHAR Want[256];
-            WCHAR Have[256];
+            Term *T;
+            PCWSTR Start = Cursor;
             DWORD Length = 0;
-            BOOL Negate;
-            BOOL Equal;
 
-            while (IsSpace(*Cursor))
-                Cursor++;
+            if (Out->Count == 8)
+            {
+                Probe->Release();
+                *ErrorIndex = static_cast<int>(Cursor - Text);
+                return EVENT_E_QUERY_SYNTAX;
+            }
+            T = &Out->Terms[Out->Count];
+            T->Group = Group;
+
             while (*Cursor != L'\0' && !IsSpace(*Cursor) && *Cursor != L'=' && *Cursor != L'!' && Length < 63)
-                Field[Length++] = *Cursor++;
-            Field[Length] = L'\0';
+                T->Field[Length++] = *Cursor++;
+            T->Field[Length] = L'\0';
             while (IsSpace(*Cursor))
                 Cursor++;
             if (Length == 0 || (*Cursor != L'=' && *Cursor != L'!') || Cursor[1] != L'=')
-                return FALSE;
-            Negate = *Cursor == L'!';
+            {
+                Probe->Release();
+                *ErrorIndex = static_cast<int>(Start - Text);
+                return EVENT_E_QUERY_SYNTAX;
+            }
+            if (!IsKnownField(Probe, T->Field))
+            {
+                Probe->Release();
+                *ErrorIndex = static_cast<int>(Start - Text);
+                return EVENT_E_QUERY_FIELD;
+            }
+            T->Negate = *Cursor == L'!';
             Cursor += 2;
             while (IsSpace(*Cursor))
                 Cursor++;
 
+            Start = Cursor;
             Length = 0;
             if (*Cursor == L'"' || *Cursor == L'\'')
             {
                 WCHAR Quote = *Cursor++;
 
                 while (*Cursor != L'\0' && *Cursor != Quote && Length < 255)
-                    Want[Length++] = *Cursor++;
-                if (*Cursor == Quote)
-                    Cursor++;
+                    T->Value[Length++] = *Cursor++;
+                if (*Cursor != Quote)
+                {
+                    Probe->Release();
+                    *ErrorIndex = static_cast<int>(Start - Text);
+                    return EVENT_E_QUERY_SYNTAX;
+                }
+                Cursor++;
             }
             else
             {
                 while (*Cursor != L'\0' && !IsSpace(*Cursor) && Length < 255)
-                    Want[Length++] = *Cursor++;
+                    T->Value[Length++] = *Cursor++;
             }
-            Want[Length] = L'\0';
-
-            if (!ReadField(Sub, Field, Have, 256))
-                return FALSE;
-            Equal = lstrcmpiW(Have, Want) == 0;
-            if (Equal == Negate)
-                return FALSE;
+            T->Value[Length] = L'\0';
+            if (Length == 0 && *Start != L'"' && *Start != L'\'')
+            {
+                Probe->Release();
+                *ErrorIndex = static_cast<int>(Start - Text);
+                return EVENT_E_QUERY_SYNTAX;
+            }
+            if (IsBooleanField(T->Field) && lstrcmpiW(T->Value, L"TRUE") != 0 && lstrcmpiW(T->Value, L"FALSE") != 0)
+            {
+                Probe->Release();
+                *ErrorIndex = static_cast<int>(Start - Text);
+                return EVENT_E_QUERY_SYNTAX;
+            }
+            Out->Count++;
 
             while (IsSpace(*Cursor))
                 Cursor++;
             if (*Cursor == L'\0')
-                return TRUE;
-            if ((Cursor[0] != L'A' && Cursor[0] != L'a') || (Cursor[1] != L'N' && Cursor[1] != L'n') ||
-                (Cursor[2] != L'D' && Cursor[2] != L'd') || !IsSpace(Cursor[3]))
-                return FALSE;
-            Cursor += 3;
+                break;
+            if ((Cursor[0] == L'A' || Cursor[0] == L'a') && (Cursor[1] == L'N' || Cursor[1] == L'n') &&
+                (Cursor[2] == L'D' || Cursor[2] == L'd') && IsSpace(Cursor[3]))
+                Cursor += 3;
+            else if ((Cursor[0] == L'O' || Cursor[0] == L'o') && (Cursor[1] == L'R' || Cursor[1] == L'r') && IsSpace(Cursor[2]))
+            {
+                Cursor += 2;
+                Group++;
+            }
+            else
+            {
+                Probe->Release();
+                *ErrorIndex = static_cast<int>(Cursor - Text);
+                return EVENT_E_QUERY_SYNTAX;
+            }
+            while (IsSpace(*Cursor))
+                Cursor++;
         }
+        Probe->Release();
+        return S_OK;
+    }
+
+    /* The terms of one OR group must all hold; the subscription matches when any group does */
+    static BOOL Matches(IEsEventSubscription *Sub, const QueryTerms *Query)
+    {
+        DWORD Group;
+        DWORD i;
+
+        if (Query->All)
+            return TRUE;
+        for (Group = 0; Group <= Query->Terms[Query->Count - 1].Group; Group++)
+        {
+            BOOL GroupOk = TRUE;
+
+            for (i = 0; i < Query->Count; i++)
+            {
+                const Term *T = &Query->Terms[i];
+                WCHAR Have[256];
+
+                if (T->Group != Group)
+                    continue;
+                if (!ReadField(Sub, T->Field, Have, 256) || (lstrcmpiW(Have, T->Value) == 0) == (T->Negate != FALSE))
+                {
+                    GroupOk = FALSE;
+                    break;
+                }
+            }
+            if (GroupOk)
+                return TRUE;
+        }
+        return FALSE;
     }
 
     static HRESULT SendSubscription(BSTR Id, BSTR EventClass, BSTR Name, BSTR *Extra, BOOL Enabled, BOOL PerUser, IUnknown *Subscriber)
