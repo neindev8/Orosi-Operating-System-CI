@@ -11,5 +11,6 @@ add_library(sens MODULE
 
 set_module_type(sens win32dll UNICODE)
 set_entrypoint(sens DllMain 12)
-add_importlibs(sens rpcrt4 advapi32 msvcrt kernel32 ntdll)
+target_link_libraries(sens uuid)
+add_importlibs(sens ole32 oleaut32 rpcrt4 advapi32 msvcrt kernel32 ntdll)
 add_cd_file(TARGET sens DESTINATION reactos/system32 FOR all)
