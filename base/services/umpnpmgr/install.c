@@ -436,11 +436,8 @@ SetupInstalledDevice(
 {
     CONFIGRET Result;
 
-    Result = PNP_DeviceInstanceAction(NULL,
-                                      PNP_DEVINST_SETUP,
-                                      CM_SETUP_DEVNODE_READY,
-                                      (PWSTR)DeviceInstance,
-                                      NULL);
+    Result = PnpSetupDeviceInstanceInternal((PWSTR)DeviceInstance,
+                                            CM_SETUP_DEVNODE_READY);
     if (Result != CR_SUCCESS)
     {
         DPRINT1("Failed to set up installed device %S (error %lu)\n",

@@ -3968,6 +3968,16 @@ ReenumerateDeviceInstance(
 }
 
 
+/* Setup action for the service's own install thread: no RPC client to check */
+CONFIGRET
+PnpSetupDeviceInstanceInternal(
+    _In_ PWSTR pszDeviceInstance,
+    _In_ DWORD ulMinorAction)
+{
+    return SetupDeviceInstance(pszDeviceInstance, ulMinorAction);
+}
+
+
 /* Function 29 */
 DWORD
 WINAPI

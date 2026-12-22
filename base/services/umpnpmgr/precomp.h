@@ -232,6 +232,11 @@ BOOL
 IsRootDeviceInstanceID(
     _In_ PWSTR pszDeviceInstanceID);
 
+CONFIGRET
+PnpSetupDeviceInstanceInternal(
+    _In_ PWSTR pszDeviceInstance,
+    _In_ DWORD ulMinorAction);
+
 
 /* umpnpmgr.c */
 
