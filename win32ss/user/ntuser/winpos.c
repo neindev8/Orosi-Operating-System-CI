@@ -2638,8 +2638,7 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
       {
          Window->head.pti->TIF_flags |= TIF_ALLOWFOREGROUNDACTIVATE;
       }
-      DbgPrint("FOCUSDBG HS op=H wnd=%p atom=%04x style=%lx owner=%p fg=%p pid=%lu
-",
+      DbgPrint("FOCUSDBG HS op=H wnd=%p atom=%04x style=%lx owner=%p fg=%p pid=%lu\n",
                UserHMGetHandle(Window), Window->pcls->atomClassName, Window->style,
                Window->spwndOwner ? UserHMGetHandle(Window->spwndOwner) : NULL,
                (gpqForeground && gpqForeground->spwndActive) ? UserHMGetHandle(gpqForeground->spwndActive) : NULL,
@@ -2673,8 +2672,7 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
       }
 
       IntUpdatePaintCountVisibility(Window, TRUE);
-      DbgPrint("FOCUSDBG HS op=S wnd=%p atom=%04x style=%lx owner=%p fg=%p pid=%lu
-",
+      DbgPrint("FOCUSDBG HS op=S wnd=%p atom=%04x style=%lx owner=%p fg=%p pid=%lu\n",
                UserHMGetHandle(Window), Window->pcls->atomClassName, Window->style,
                Window->spwndOwner ? UserHMGetHandle(Window->spwndOwner) : NULL,
                (gpqForeground && gpqForeground->spwndActive) ? UserHMGetHandle(gpqForeground->spwndActive) : NULL,
