@@ -304,8 +304,7 @@ BOOL FASTCALL ActivateOtherWindowMin(PWND Wnd)
         PWND OwnerRoot = UserGetAncestor(Wnd->spwndOwner, GA_ROOTOWNER);
         if (OwnerRoot && OwnerRoot != Wnd && VerifyWnd(OwnerRoot) &&
             !(OwnerRoot->ExStyle & WS_EX_NOACTIVATE) &&
-            (OwnerRoot->style & (WS_VISIBLE | WS_DISABLED)) == WS_VISIBLE &&
-            !(OwnerRoot->style & WS_ICONIC))
+            !(OwnerRoot->style & (WS_DISABLED | WS_ICONIC)))
         {
             UserRefObjectCo(OwnerRoot, &Ref);
             co_WinPosSetOtherForegroundWindow(OwnerRoot);
