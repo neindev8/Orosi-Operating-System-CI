@@ -2890,6 +2890,75 @@ static void test_large_utf16_document_chunks(void)
     free(text);
 }
 
+/* A UTF-16 document with one stray trailing byte ends in MX_E_ENCODINGSIGNATURE, never in S_FALSE */
+static void test_utf16_odd_trailing_byte(void)
+{
+    static const struct
+    {
+        const WCHAR *text;
+        BOOL odd;
+        XmlNodeType nodes[4];
+        unsigned int count, min_count;
+    }
+    tests[] =
+    {
+        { L"\xfeff<a/>", FALSE, { XmlNodeType_Element }, 1, 1 },
+        /* Windows fails before returning <a/>; Orosi returns it first */
+        { L"\xfeff<a/>", TRUE, { XmlNodeType_Element }, 1, 0 },
+        { L"\xfeff<?xml version=\"1.0\" encoding=\"UTF-16\"?><a/>", TRUE,
+          { XmlNodeType_XmlDeclaration, XmlNodeType_Element }, 2, 2 },
+        { L"\xfeff<a>t</a>", TRUE, { XmlNodeType_Element, XmlNodeType_Text, XmlNodeType_EndElement }, 3, 3 },
+    };
+    struct chunk_stream stream;
+    IXmlReader *reader;
+    XmlNodeType type;
+    BYTE data[256];
+    unsigned int i, n;
+    ULONG size;
+    HRESULT hr;
+
+    for (i = 0; i < ARRAY_SIZE(tests); i++)
+    {
+        size = wcslen(tests[i].text) * sizeof(WCHAR);
+        memcpy(data, tests[i].text, size);
+        if (tests[i].odd)
+            data[size++] = 0;
+
+        stream.ISequentialStream_iface.lpVtbl = &chunkstreamvtbl;
+        stream.data = data;
+        stream.size = size;
+        stream.pos = 0;
+        stream.chunk = 65536;
+
+        hr = CreateXmlReader(&IID_IXmlReader, (void **)&reader, NULL);
+        ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+        hr = IXmlReader_SetInput(reader, (IUnknown *)&stream.ISequentialStream_iface);
+        ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+
+        n = 0;
+        while ((hr = IXmlReader_Read(reader, &type)) == S_OK)
+        {
+            if (n < tests[i].count)
+                ok(type == tests[i].nodes[n], "%u: node %u is type %d, expected %d.\n", i, n, type, tests[i].nodes[n]);
+            n++;
+        }
+        if (tests[i].odd)
+        {
+            ok(hr == MX_E_ENCODINGSIGNATURE, "%u: unexpected hr %#lx after %u nodes.\n", i, hr, n);
+            ok(n >= tests[i].min_count && n <= tests[i].count, "%u: %u nodes, expected %u to %u.\n", i, n,
+               tests[i].min_count, tests[i].count);
+            hr = IXmlReader_Read(reader, &type);
+            ok(hr == MX_E_ENCODINGSIGNATURE, "%u: Read after the error returned %#lx.\n", i, hr);
+        }
+        else
+        {
+            ok(hr == S_FALSE, "%u: unexpected hr %#lx.\n", i, hr);
+            ok(n == tests[i].count, "%u: %u nodes, expected %u.\n", i, n, tests[i].count);
+        }
+        IXmlReader_Release(reader);
+    }
+}
+
 START_TEST(reader)
 {
     test_reader_create();
@@ -2920,4 +2989,5 @@ START_TEST(reader)
     test_attribute_by_name();
     test_large_utf16_stream();
     test_large_utf16_document_chunks();
+    test_utf16_odd_trailing_byte();
 }
