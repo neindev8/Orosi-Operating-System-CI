@@ -150,6 +150,7 @@ static BOOL g_bPowerIconShown = FALSE;
 
 static BOOL Power_HasBattery(void)
 {
+    return TRUE;
     SYSTEM_POWER_STATUS PowerStatus;
 
     if (!GetSystemPowerStatus(&PowerStatus))
