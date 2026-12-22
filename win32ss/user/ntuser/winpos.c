@@ -3981,7 +3981,13 @@ co_WinPosShowWindow(PWND Wnd, INT Cmd)
 
           if (UserIsDesktopWindow(Wnd->spwndParent) && !can_activate_window(Owner))
           {
-              if (!(Cmd == SW_HIDE && co_WinPosActivatePreviousForeground(Wnd, FALSE)) &&
+              if (Owner)
+              {
+                  /* Owned popup hiding while its owner cannot activate: the owner
+                     is being restyled. Keep the foreground on the departing window;
+                     do not promote the previous foreground or walk the z-order. */
+              }
+              else if (!(Cmd == SW_HIDE && co_WinPosActivatePreviousForeground(Wnd, FALSE)) &&
                   !ActivateOtherWindowMin(Wnd))
               {
                 co_WinPosActivateOtherWindow(Wnd);
