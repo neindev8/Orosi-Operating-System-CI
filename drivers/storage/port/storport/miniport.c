@@ -442,12 +442,15 @@ MiniportAdapterControl(
                                                 Parameters);
 }
 
+/* Miniports built for Windows 10 size their copy of the list for types up to ScsiUnitRichDescription */
+#define UNIT_CONTROL_QUERY_MAX (ScsiUnitRichDescription + 1)
+
 VOID
 MiniportQuerySupportedUnitControlTypes(
     _In_ PMINIPORT Miniport)
 {
     ULONG Buffer[(FIELD_OFFSET(SCSI_SUPPORTED_CONTROL_TYPE_LIST, SupportedTypeList) +
-                  ScsiUnitControlMax * sizeof(BOOLEAN) + sizeof(ULONG) - 1) / sizeof(ULONG)];
+                  UNIT_CONTROL_QUERY_MAX * sizeof(BOOLEAN) + sizeof(ULONG) - 1) / sizeof(ULONG)];
     PSCSI_SUPPORTED_CONTROL_TYPE_LIST List = (PSCSI_SUPPORTED_CONTROL_TYPE_LIST)Buffer;
     ULONG Type;
 
@@ -456,13 +459,13 @@ MiniportQuerySupportedUnitControlTypes(
         return;
 
     RtlZeroMemory(Buffer, sizeof(Buffer));
-    List->MaxControlType = ScsiUnitControlMax;
+    List->MaxControlType = UNIT_CONTROL_QUERY_MAX;
     if (Miniport->InitData->HwUnitControl(&Miniport->MiniportExtension->HwDeviceExtension,
                                           ScsiQuerySupportedUnitControlTypes,
                                           List) != ScsiUnitControlSuccess)
         return;
 
-    for (Type = 0; Type < ScsiUnitControlMax; Type++)
+    for (Type = 0; Type < UNIT_CONTROL_QUERY_MAX; Type++)
     {
         if (List->SupportedTypeList[Type])
             Miniport->SupportedUnitControlTypes |= 1UL << Type;
