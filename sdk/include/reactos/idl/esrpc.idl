@@ -1,0 +1,54 @@
+/*
+ * COM+ Event System service interface definition
+ */
+
+#include <ms-dtyp.idl>
+
+/* One argument of a fired method; strings travel as text, everything else as a number */
+typedef struct _ES_FIRE_ARG
+{
+    DWORD dwKind;
+    DWORD dwNumber;
+    [string, unique] WCHAR *pszText;
+} ES_FIRE_ARG, *PES_FIRE_ARG;
+
+cpp_quote("#define ES_ARG_NUMBER 0")
+cpp_quote("#define ES_ARG_TEXT 1")
+
+[
+    uuid(5a7d2c41-3e0b-4c6a-9a52-6f1b0c8e47d3),
+    version(1.0),
+    pointer_default(unique),
+    endpoint("ncalrpc:[eventsystem]")
+]
+interface IEventSystemSvc
+{
+    /* Function 0: keeps a transient subscription; pObject is the marshaled subscriber interface */
+    DWORD
+    __stdcall
+    EsrStoreSubscription(
+        [in] handle_t hBinding,
+        [in, string] WCHAR *pszSubscriptionId,
+        [in, string] WCHAR *pszEventClassId,
+        [in, string, unique] WCHAR *pszName,
+        [in] DWORD dwFlags,
+        [in] DWORD cbObject,
+        [in, size_is(cbObject)] BYTE *pObject);
+
+    /* Function 1 */
+    DWORD
+    __stdcall
+    EsrRemoveSubscription(
+        [in] handle_t hBinding,
+        [in, string] WCHAR *pszSubscriptionId);
+
+    /* Function 2: calls pszMethod on every enabled subscriber of the event class */
+    DWORD
+    __stdcall
+    EsrFire(
+        [in] handle_t hBinding,
+        [in, string] WCHAR *pszEventClassId,
+        [in, string] WCHAR *pszMethod,
+        [in] DWORD cArgs,
+        [in, size_is(cArgs)] ES_FIRE_ARG *pArgs);
+}
