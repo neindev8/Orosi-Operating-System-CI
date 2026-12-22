@@ -676,6 +676,20 @@ HKCR,"CLSID\{d5978650-5b9f-11d1-8dd2-00aa004abd5e}","",0x00000000,"SENS Logon2 E
 HKCR,"CLSID\{d5978650-5b9f-11d1-8dd2-00aa004abd5e}\InprocServer32","",0x00020000,"%SystemRoot%\system32\es.dll"
 HKCR,"CLSID\{d5978650-5b9f-11d1-8dd2-00aa004abd5e}\InprocServer32","ThreadingModel",0x00000000,"Both"
 
+; For es.dll (event system and subscription)
+HKCR,"CLSID\{4E14FBA2-2E22-11D1-9964-00C04FBBB345}","",0x00000000,"COM+ Event System"
+HKCR,"CLSID\{4E14FBA2-2E22-11D1-9964-00C04FBBB345}\InprocServer32","",0x00020000,"%SystemRoot%\system32\es.dll"
+HKCR,"CLSID\{4E14FBA2-2E22-11D1-9964-00C04FBBB345}\InprocServer32","ThreadingModel",0x00000000,"Both"
+HKCR,"CLSID\{4E14FBA2-2E22-11D1-9964-00C04FBBB345}\ProgID","",0x00000000,"EventSystem.EventSystem"
+HKCR,"EventSystem.EventSystem","",0x00000000,"COM+ Event System"
+HKCR,"EventSystem.EventSystem\CLSID","",0x00000000,"{4E14FBA2-2E22-11D1-9964-00C04FBBB345}"
+HKCR,"CLSID\{7542E960-79C7-11D1-88F9-0080C7D771BF}","",0x00000000,"COM+ Event Subscription"
+HKCR,"CLSID\{7542E960-79C7-11D1-88F9-0080C7D771BF}\InprocServer32","",0x00020000,"%SystemRoot%\system32\es.dll"
+HKCR,"CLSID\{7542E960-79C7-11D1-88F9-0080C7D771BF}\InprocServer32","ThreadingModel",0x00000000,"Both"
+HKCR,"CLSID\{7542E960-79C7-11D1-88F9-0080C7D771BF}\ProgID","",0x00000000,"EventSystem.EventSubscription"
+HKCR,"EventSystem.EventSubscription","",0x00000000,"COM+ Event Subscription"
+HKCR,"EventSystem.EventSubscription\CLSID","",0x00000000,"{7542E960-79C7-11D1-88F9-0080C7D771BF}"
+
 ; For Shell32.dll
 HKCR,"CLSID\{1F4DE370-D627-11D1-BA4F-00A0C91EEDBA}","",0x00000000,"Computer Search Results Folder"
 HKCR,"CLSID\{1F4DE370-D627-11D1-BA4F-00A0C91EEDBA}","LocalizedString",0x00020000,"@%SystemRoot%\system32\shell32.dll,-30521"
