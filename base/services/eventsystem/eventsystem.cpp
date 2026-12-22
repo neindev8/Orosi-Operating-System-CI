@@ -418,6 +418,29 @@ static DeliverJob *NewJob(const Subscription *Sub, HANDLE Token, PCWSTR Method, 
     return Job;
 }
 
+/* Removes a subscription by id after its subscriber proved unreachable */
+static VOID DropSubscription(PCWSTR Id)
+{
+    Subscription **Link;
+    Subscription *Found = NULL;
+
+    EnterCriticalSection(&g_Lock);
+    for (Link = &g_Subscriptions; *Link != NULL; Link = &(*Link)->Next)
+    {
+        if (lstrcmpiW((*Link)->Id, Id) == 0)
+        {
+            Found = *Link;
+            *Link = Found->Next;
+            g_SubscriptionCount--;
+            break;
+        }
+    }
+    LeaveCriticalSection(&g_Lock);
+
+    if (Found != NULL)
+        FreeSubscription(Found);
+}
+
 /* Time given to a subscriber before it counts as failed; TODO: take SerialFiringTimeout from the event class catalog */
 #define ES_DELIVER_TIMEOUT 30000
 
@@ -427,13 +450,9 @@ extern "C" DWORD __stdcall Server_EsrFire(handle_t Binding, WCHAR *EventClassId,
     Subscription *Sub;
     Subscription *First = NULL;
     Subscription **Tail = &First;
-    DeliverJob *Jobs[MAXIMUM_WAIT_OBJECTS];
-    HANDLE Waits[MAXIMUM_WAIT_OBJECTS];
     HANDLE Token = NULL;
     DWORD Delivered = 0;
     DWORD Failed = 0;
-    DWORD Count;
-    DWORD i;
     HRESULT Result = S_OK;
 
     if (!ShortText(EventClassId) || Method == NULL || Method[0] == L'\0' || ArgCount > ES_MAX_ARGS)
@@ -469,62 +488,51 @@ extern "C" DWORD __stdcall Server_EsrFire(handle_t Binding, WCHAR *EventClassId,
         }
         CopyMemory(Item->Object, Sub->Object, Sub->ObjectSize);
         Item->ObjectSize = Sub->ObjectSize;
+        lstrcpynW(Item->Id, Sub->Id, ES_ID_CHARS);
         *Tail = Item;
         Tail = &Item->Next;
     }
     LeaveCriticalSection(&g_Lock);
 
+    /* Win11 fires serially in subscription order, so a slow subscriber delays the ones after it until the timeout */
     while (First != NULL)
     {
-        Count = 0;
-        while (First != NULL && Count < MAXIMUM_WAIT_OBJECTS)
-        {
-            Subscription *Item = First;
-            DeliverJob *Job;
+        Subscription *Item = First;
+        DeliverJob *Job;
+        BOOL Done;
 
-            First = Item->Next;
-            Job = NewJob(Item, Token, Method, ArgCount, Args);
+        First = Item->Next;
+        Job = NewJob(Item, Token, Method, ArgCount, Args);
+        if (Job == NULL)
+        {
             FreeSubscription(Item);
-            if (Job == NULL)
-            {
-                Failed++;
-                continue;
-            }
-            if (!QueueUserWorkItem(DeliverThread, Job, WT_EXECUTELONGFUNCTION))
-            {
-                ReleaseJob(Job);
-                ReleaseJob(Job);
-                Failed++;
-                continue;
-            }
-            Jobs[Count] = Job;
-            Waits[Count] = Job->Done;
-            Count++;
+            Failed++;
+            continue;
         }
-
-        /* Done handles live until the job is released, which the worker does after SetEvent; hold our reference */
-        if (Count != 0)
+        if (!QueueUserWorkItem(DeliverThread, Job, WT_EXECUTELONGFUNCTION))
         {
-            DWORD Deadline = GetTickCount() + ES_DELIVER_TIMEOUT;
-
-            for (i = 0; i < Count; i++)
-            {
-                DWORD Left = Deadline - GetTickCount();
-
-                if (static_cast<LONG>(Left) < 0)
-                    Left = 0;
-                if (WaitForSingleObject(Waits[i], Left) != WAIT_OBJECT_0)
-                    Failed++;
-                else if (Jobs[i]->Absent)
-                    continue;
-                else if (FAILED(Jobs[i]->Result))
-                    Failed++;
-                else
-                    Delivered++;
-            }
-            for (i = 0; i < Count; i++)
-                ReleaseJob(Jobs[i]);
+            ReleaseJob(Job);
+            ReleaseJob(Job);
+            FreeSubscription(Item);
+            Failed++;
+            continue;
         }
+
+        Done = WaitForSingleObject(Job->Done, ES_DELIVER_TIMEOUT) == WAIT_OBJECT_0;
+        if (!Done)
+            Failed++;
+        else if (!Job->Absent && FAILED(Job->Result))
+            Failed++;
+        else if (!Job->Absent)
+            Delivered++;
+
+        /* A subscriber whose process is gone is dropped, as Win11 does, so later fires do not pay for it */
+        if (Done && (Job->Absent || Job->Result == HRESULT_FROM_WIN32(RPC_S_SERVER_UNAVAILABLE) ||
+                     Job->Result == HRESULT_FROM_WIN32(RPC_S_CALL_FAILED_DNE) || Job->Result == RPC_E_DISCONNECTED))
+            DropSubscription(Item->Id);
+
+        ReleaseJob(Job);
+        FreeSubscription(Item);
     }
 
     CloseHandle(Token);
