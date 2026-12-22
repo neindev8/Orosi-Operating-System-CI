@@ -110,7 +110,7 @@ void CSysTray::ConfigurePollTimer()
 
     DWORD fNeedsTimer = VOLUME_SERVICE_FLAG | POWER_SERVICE_FLAG;
     if (this->dwServicesEnabled & fNeedsTimer)
-        SetTimer(POLL_TIMER_ID, 2000, NULL);
+        SetTimer(POLL_TIMER_ID, 20, NULL);
     else
         KillTimer(POLL_TIMER_ID);
 }
