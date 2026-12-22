@@ -868,19 +868,7 @@ InitThreadCallback(PETHREAD Thread)
     {
         ptiCurrent->TIF_flags |= TIF_ALLOWFOREGROUNDACTIVATE;
     }
-    if (FALSE) /* control build: no-fix - grant block disabled for the FOCUSDBG control */
-    {
-        HANDLE ParentId = PsGetProcessInheritedFromUniqueProcessId(Process);
-        PEPROCESS ParentProcess;
 
-        if (ParentId && NT_SUCCESS(PsLookupProcessByProcessId(ParentId, &ParentProcess)))
-        {
-            PPROCESSINFO ppiParent = PsGetProcessWin32Process(ParentProcess);
-
-            if (ppiParent && gptiForeground && gptiForeground->ppi == ppiParent)
-                ptiCurrent->ppi->W32PF_flags |= W32PF_ALLOWFOREGROUNDACTIVATE;
-            ObDereferenceObject(ParentProcess);
-        }
     }
     ptiCurrent->pClientInfo->dwTIFlags = ptiCurrent->TIF_flags;
     UserSyncWow64ClientInfo(ptiCurrent);
