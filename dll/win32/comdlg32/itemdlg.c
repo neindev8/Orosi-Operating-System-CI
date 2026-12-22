@@ -2455,9 +2455,36 @@ static INT_PTR CALLBACK itemdlg_dlgproc(HWND hwnd, UINT umessage, WPARAM wparam,
 
     switch(umessage)
     {
+/* TRUE when the current focus is the dialog's default: nothing, or the
+   explorer browser subtree (the file list the dialog manager picks when no
+   one sets focus). An application-chosen control is never the default. */
+static BOOL fn_focus_is_default(FileDialogImpl *This)
+{
+    HWND focus, box = NULL;
+
+    if (!This)
+        return FALSE;
+    focus = GetFocus();
+    if (!focus)
+        return TRUE;
+    if (This->peb)
+    {
+        IOleWindow *window;
+        if (SUCCEEDED(IUnknown_QueryInterface(This->peb, &IID_IOleWindow, (void **)&window)))
+        {
+            IOleWindow_GetWindow(window, &box);
+            IOleWindow_Release(window);
+        }
+    }
+    if (!box)
+        return TRUE;
+    return focus == box || IsChild(box, focus);
+}
+
     case WM_INITDIALOG:       return on_wm_initdialog(hwnd, lparam);
     case WM_ACTIVATE:
-        if (LOWORD(wparam) != WA_INACTIVE && This && !This->fn_focus_done)
+        if (LOWORD(wparam) != WA_INACTIVE && This && !This->fn_focus_done &&
+            fn_focus_is_default(This))
         {
             HWND hitem = GetDlgItem(hwnd, IDC_FILENAME);
             This->fn_focus_done = TRUE;
@@ -2466,7 +2493,7 @@ static INT_PTR CALLBACK itemdlg_dlgproc(HWND hwnd, UINT umessage, WPARAM wparam,
         }
         return FALSE;
     case WM_APP:
-        if (This && !This->fn_focus_done)
+        if (This && !This->fn_focus_done && fn_focus_is_default(This))
         {
             HWND hitem = GetDlgItem(hwnd, IDC_FILENAME);
             This->fn_focus_done = TRUE;
