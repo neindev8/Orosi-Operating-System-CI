@@ -2,6 +2,28 @@
 #include <tlhelp32.h>
 #include <stdio.h>
 
+typedef struct { PVOID Head; PVOID Owner; BYTE Type; BYTE Flags; WORD Uniq; } HEENTRY;
+typedef struct { PVOID Info; HEENTRY *List; ULONG Count; } SHAREDINFO_;
+
+static void CountIcons(ULONG *Total, ULONG *Unowned)
+{
+    SHAREDINFO_ *Shared = (SHAREDINFO_ *)GetProcAddress(GetModuleHandleW(L"user32.dll"), "gSharedInfo");
+    ULONG i;
+
+    *Total = *Unowned = 0;
+    if (Shared == NULL || Shared->List == NULL)
+        return;
+    for (i = 0; i < Shared->Count; i++)
+    {
+        if (Shared->List[i].Type == 3 && Shared->List[i].Head != NULL)
+        {
+            (*Total)++;
+            if (Shared->List[i].Owner == NULL)
+                (*Unowned)++;
+        }
+    }
+}
+
 static DWORD FindExplorer(void)
 {
     PROCESSENTRY32W Entry;
@@ -31,7 +53,10 @@ int main(int argc, char **argv)
     printf("explorer pid %lu handle %p\n", Pid, Process);
     for (i = 0; i < Samples && Process != NULL; i++)
     {
-        printf("t=%d user=%lu gdi=%lu\n", i * Seconds, GetGuiResources(Process, GR_USEROBJECTS), GetGuiResources(Process, GR_GDIOBJECTS));
+        ULONG Icons, Unowned;
+
+        CountIcons(&Icons, &Unowned);
+        printf("t=%d user=%lu gdi=%lu icons_system=%lu icons_without_owner=%lu\n", i * Seconds, GetGuiResources(Process, GR_USEROBJECTS), GetGuiResources(Process, GR_GDIOBJECTS), Icons, Unowned);
         fflush(stdout);
         Sleep(Seconds * 1000);
     }
