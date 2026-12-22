@@ -1142,6 +1142,21 @@ public:
         return RunQuery(ProgId, Criteria, &Index, Result);
     }
 
+    struct Term
+    {
+        WCHAR Field[64];
+        WCHAR Value[256];
+        BOOL Negate;
+        DWORD Group;
+    };
+
+    struct QueryTerms
+    {
+        BOOL All;
+        DWORD Count;
+        Term Terms[8];
+    };
+
     /* Walks the catalog's EventClasses key; every subkey is one class */
     static HRESULT QueryClasses(const QueryTerms *Query, IUnknown **Result)
     {
@@ -1456,21 +1471,6 @@ private:
     }
 
     static BOOL IsSpace(WCHAR Ch) { return Ch == L' ' || Ch == L'\t'; }
-
-    struct Term
-    {
-        WCHAR Field[64];
-        WCHAR Value[256];
-        BOOL Negate;
-        DWORD Group;
-    };
-
-    struct QueryTerms
-    {
-        BOOL All;
-        DWORD Count;
-        Term Terms[8];
-    };
 
     static BOOL IsBooleanField(PCWSTR Field)
     {
