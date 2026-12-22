@@ -1868,24 +1868,74 @@ public:
             return HRESULT_FROM_WIN32(ERROR_SERVICE_NOT_ACTIVE);
 
         RpcFailed = FALSE;
-        RpcTryExcept
-        {
-            Error = Client_EsrFire(Binding, const_cast<PWSTR>(m_Info->ClsidText),
-                                   const_cast<PWSTR>(m_Info->Methods[Id - 1]), Params->cArgs, Args);
-        }
-        RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-        {
-            Error = ERROR_SERVICE_NOT_ACTIVE;
-            RpcFailed = TRUE;
-        }
-        RpcEndExcept;
-
+        Error = FireOnWorker(Binding, m_Info->ClsidText, m_Info->Methods[Id - 1], Params->cArgs, Args, &RpcFailed);
         RpcBindingFree(&Binding);
         /* The service answers with the aggregate event HRESULT, so success and informational codes pass through */
         return RpcFailed ? HRESULT_FROM_WIN32(Error) : static_cast<HRESULT>(Error);
     }
 
 private:
+    struct FireCall
+    {
+        handle_t Binding;
+        PCWSTR ClassId;
+        PCWSTR Method;
+        DWORD ArgCount;
+        ES_FIRE_ARG *Args;
+        HANDLE Token;
+        DWORD Error;
+        BOOL RpcFailed;
+    };
+
+    static DWORD WINAPI FireThread(LPVOID Context)
+    {
+        FireCall *Call = static_cast<FireCall *>(Context);
+        BOOL Impersonating = Call->Token != NULL && SetThreadToken(NULL, Call->Token);
+
+        RpcTryExcept
+        {
+            Call->Error = Client_EsrFire(Call->Binding, const_cast<PWSTR>(Call->ClassId), const_cast<PWSTR>(Call->Method),
+                                         Call->ArgCount, Call->Args);
+        }
+        RpcExcept(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Call->Error = ERROR_SERVICE_NOT_ACTIVE;
+            Call->RpcFailed = TRUE;
+        }
+        RpcEndExcept;
+        if (Impersonating)
+            SetThreadToken(NULL, NULL);
+        return 0;
+    }
+
+    /* The call runs on a worker while the caller waits in a COM wait, so a publisher on an STA thread still receives callbacks for its own subscribers */
+    static DWORD FireOnWorker(handle_t Binding, PCWSTR ClassId, PCWSTR Method, DWORD ArgCount, ES_FIRE_ARG *Args, BOOL *RpcFailed)
+    {
+        FireCall Call = {Binding, ClassId, Method, ArgCount, Args, NULL, ERROR_SERVICE_NOT_ACTIVE, TRUE};
+        HANDLE Thread;
+        DWORD Index;
+
+        /* A publisher that impersonates keeps its identity on the worker */
+        if (!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY | TOKEN_IMPERSONATE | TOKEN_DUPLICATE, TRUE, &Call.Token))
+            Call.Token = NULL;
+        Call.RpcFailed = FALSE;
+        Thread = CreateThread(NULL, 0, FireThread, &Call, 0, NULL);
+        if (Thread == NULL)
+        {
+            if (Call.Token != NULL)
+                CloseHandle(Call.Token);
+            *RpcFailed = TRUE;
+            return GetLastError();
+        }
+        if (FAILED(CoWaitForMultipleHandles(COWAIT_DISPATCH_CALLS, INFINITE, 1, &Thread, &Index)))
+            WaitForSingleObject(Thread, INFINITE);
+        CloseHandle(Thread);
+        if (Call.Token != NULL)
+            CloseHandle(Call.Token);
+        *RpcFailed = Call.RpcFailed;
+        return Call.Error;
+    }
+
     const EventClassInfo *m_Info;
     LONG m_Refs = 1;
 };
