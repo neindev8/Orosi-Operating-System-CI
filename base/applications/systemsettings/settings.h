@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 #include "resource.h"
+#include "wififail.h"
 
 #ifndef min
 #define min(a, b) (((a) < (b)) ? (a) : (b))
@@ -306,6 +307,9 @@ public:
     virtual void StartJob(Settings::Job *job) = 0;
     virtual void SetTimerRefresh(UINT milliseconds) = 0;
     virtual int Scale(int value) const { return value; }
+    virtual bool WifiFailure(const std::wstring &ssid, unsigned long *reason) const { return false; }
+    virtual void SetWifiFailure(const std::wstring &ssid, unsigned long reason) {}
+    virtual void ClearWifiFailure(const std::wstring &ssid) {}
 
     template <class WorkFunction, class DoneFunction>
     void RunJob(WorkFunction work, DoneFunction done)

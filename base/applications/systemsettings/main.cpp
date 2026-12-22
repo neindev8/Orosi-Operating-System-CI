@@ -117,7 +117,20 @@ WlanChanged(PWLAN_NOTIFICATION_DATA data, PVOID context)
             name->push_back((WCHAR)connection->dot11Ssid.ucSSID[i]);
         if (name->empty())
             *name = connection->strProfileName;
-        if (!PostMessageW((HWND)context, WM_SETTINGS_WIFI_FAILED, 0, (LPARAM)name))
+        if (!PostMessageW((HWND)context, WM_SETTINGS_WIFI_FAILED, (WPARAM)connection->wlanReasonCode, (LPARAM)name))
+            delete name;
+    }
+    if (data->NotificationCode == wlan_notification_acm_connection_complete &&
+        data->dwDataSize >= sizeof(WLAN_CONNECTION_NOTIFICATION_DATA) && data->pData)
+    {
+        const WLAN_CONNECTION_NOTIFICATION_DATA *connection = (const WLAN_CONNECTION_NOTIFICATION_DATA *)data->pData;
+        std::wstring *name = new std::wstring();
+
+        for (ULONG i = 0; i < connection->dot11Ssid.uSSIDLength && i < DOT11_SSID_MAX_LENGTH; i++)
+            name->push_back((WCHAR)connection->dot11Ssid.ucSSID[i]);
+        if (name->empty())
+            *name = connection->strProfileName;
+        if (!PostMessageW((HWND)context, WM_SETTINGS_WIFI_FAILED, (WPARAM)-1, (LPARAM)name))
             delete name;
     }
     switch (data->NotificationCode)
@@ -226,6 +239,28 @@ public:
     void SetTimerRefresh(UINT milliseconds) override
     {
         SetTimer(m_hwnd, TIMER_REFRESH, milliseconds, NULL);
+    }
+
+    bool WifiFailure(const std::wstring &ssid, unsigned long *reason) const override
+    {
+        return m_WifiFailures.Find(ssid, reason);
+    }
+
+    void SetWifiFailure(const std::wstring &ssid, unsigned long reason) override
+    {
+        WCHAR line[200];
+
+        StringCchPrintfW(line, _countof(line), L"Settings: Wi-Fi attempt failed ssid=%.64s reason=0x%08lX\n",
+                         ssid.c_str(), reason);
+        OutputDebugStringW(line);
+        if (m_WifiFailures.Record(ssid, reason))
+            SetTimer(m_hwnd, TIMER_SETTING, 150, NULL);
+    }
+
+    void ClearWifiFailure(const std::wstring &ssid) override
+    {
+        if (m_WifiFailures.Clear(ssid))
+            SetTimer(m_hwnd, TIMER_SETTING, 150, NULL);
     }
 
 protected:
@@ -627,17 +662,11 @@ protected:
             case WM_SETTINGS_WIFI_FAILED:
             {
                 std::wstring *name = (std::wstring *)lParam;
-                TASKDIALOGCONFIG config = { sizeof(config) };
-                std::wstring title = Str(IDS_APP_TITLE), heading = Str(IDS_WIFI_CANT_CONNECT);
 
-                config.hwndParent = m_hwnd;
-                config.dwFlags = TDF_POSITION_RELATIVE_TO_WINDOW;
-                config.dwCommonButtons = TDCBF_OK_BUTTON;
-                config.pszWindowTitle = title.c_str();
-                config.pszMainIcon = TD_ERROR_ICON;
-                config.pszMainInstruction = heading.c_str();
-                config.pszContent = name->c_str();
-                TaskDialogIndirect(&config, NULL, NULL, NULL);
+                if (wParam == (WPARAM)-1)
+                    ClearWifiFailure(*name);
+                else if (m_Page == PageId::WiFi)
+                    SetWifiFailure(*name, (unsigned long)wParam);
                 delete name;
                 return 0;
             }
@@ -815,6 +844,9 @@ private:
         PageBuilder page(this, m_Param, false);
         int focusPlace = -1, focusAction = -1, focus = ControlIndex(GetFocus());
 
+        if (m_Page != PageId::WiFi)
+            m_WifiFailures.ClearAll();
+
         if (focus >= 0)
         {
             focusPlace = m_Controls[focus].Place;
@@ -866,6 +898,8 @@ private:
             m_Page = page;
             SetWindowTextW(m_Search, L"");
         }
+        if (m_Page == PageId::WiFi && page != PageId::WiFi)
+            m_WifiFailures.ClearAll();
         m_Page = page;
         m_Param = param;
         KillTimer(m_hwnd, TIMER_REFRESH);
@@ -2636,6 +2670,7 @@ private:
     }
 
     PageId m_Page;
+    WifiFailureTracker m_WifiFailures;
     std::wstring m_Param;
     std::wstring m_Title;
     std::vector<std::pair<PageId, std::wstring>> m_Back;
