@@ -1202,7 +1202,7 @@ typedef struct _NTFS_LOCK_SITE_STATS
     volatile LONG HoldBuckets[NTFS_LOCK_STATS_BUCKETS];
 } NTFS_LOCK_SITE_STATS;
 
-ULONG NtfsLockStatsIntervalSeconds = 10;
+ULONG NtfsLockStatsIntervalSeconds = 86400;
 static NTFS_LOCK_SITE_STATS NtfsLockSites[NTFS_LOCK_STATS_SITES];
 static volatile LONG NtfsLockSiteCount;
 static volatile LONG64 NtfsLockStatsFrequency;

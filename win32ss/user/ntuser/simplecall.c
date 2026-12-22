@@ -1089,6 +1089,8 @@ NtUserCallHwndLock(
                 break;
             }
             Ret = co_IntSetForegroundWindow(Window);
+            DbgPrint("FOCUSDBG SFW pid=%lu hwnd=%p ret=%d\n",
+                     HandleToUlong(PsGetCurrentProcessId()), (PVOID)hWnd, Ret);
             if (Ret && IntGetFocusMessageQueue() != ForegroundBefore && IntGetFocusMessageQueue() != NULL)
                 IntGetSysCursorInfo()->bClipped = FALSE;
             TRACE("co_IntSetForegroundWindow 2 0x%p\n", hWnd);

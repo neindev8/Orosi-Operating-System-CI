@@ -2330,6 +2330,8 @@ co_WinPosActivateEntry(PWND Window)
          {
             ULONG AllowForeground = pti->TIF_flags & TIF_ALLOWFOREGROUNDACTIVATE;
 
+            DbgPrint("FOCUSDBG SWP pid=%lu hwnd=%p\n",
+                     HandleToUlong(PsGetProcessId(pti->ppi->peProcess)), UserHMGetHandle(Window));
             co_IntSetForegroundWindow(Window); // Fixes SW_HIDE issues. Wine win test_SetActiveWindow & test_SetForegroundWindow.
             if (!(Window->style & WS_VISIBLE))
                pti->TIF_flags |= AllowForeground;

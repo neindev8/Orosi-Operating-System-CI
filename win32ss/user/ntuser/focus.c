@@ -2025,6 +2025,7 @@ NtUserSetActiveWindow(HWND hWnd)
    PWND Window, pwndPrev;
    HWND Ret = NULL;
 
+   DbgPrint("FOCUSDBG SAW pid=%lu hwnd=%p\n", HandleToUlong(PsGetCurrentProcessId()), (PVOID)hWnd);
    TRACE("Enter NtUserSetActiveWindow(%p)\n", hWnd);
    UserEnterExclusive();
 
