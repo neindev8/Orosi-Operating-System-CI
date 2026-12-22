@@ -374,6 +374,15 @@ BOOL FASTCALL ActivateOtherWindowMin(PWND Wnd)
         }
     }
 
+    /* An owned window is leaving and every candidate above is ineligible: the
+       owner chain exists but is not activatable right now (the owner is being
+       restyled). Do not hand the foreground to an unrelated window from the
+       z-walk; report the case as handled so the caller keeps the foreground
+       on the departing window. The owner becomes visible again when the
+       restyle completes. */
+    if (Wnd->spwndOwner)
+        return TRUE;
+
     if ((pWndTopMost = IntGetLastTopMostWindow()))
        pWndChild = pWndTopMost->spwndNext;
     else
