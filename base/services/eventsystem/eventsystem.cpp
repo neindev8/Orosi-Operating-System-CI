@@ -554,7 +554,7 @@ static DWORD EsStart(VOID *)
     if (Status != RPC_S_OK && Status != RPC_S_DUPLICATE_ENDPOINT)
         return Status;
 
-    Status = RpcServerRegisterIfEx(IEventSystemSvc_v1_0_s_ifspec, NULL, NULL, RPC_IF_ALLOW_LOCAL_ONLY,
+    Status = RpcServerRegisterIfEx(Server_IEventSystemSvc_v1_0_s_ifspec, NULL, NULL, RPC_IF_ALLOW_LOCAL_ONLY,
                                    RPC_C_LISTEN_MAX_CALLS_DEFAULT, NULL);
     if (Status != RPC_S_OK)
         return Status;
@@ -571,7 +571,7 @@ static VOID EsStop(VOID *)
 {
     Subscription *Sub;
 
-    RpcServerUnregisterIf(IEventSystemSvc_v1_0_s_ifspec, NULL, TRUE);
+    RpcServerUnregisterIf(Server_IEventSystemSvc_v1_0_s_ifspec, NULL, TRUE);
 
     EnterCriticalSection(&g_Lock);
     while (g_Subscriptions != NULL)
