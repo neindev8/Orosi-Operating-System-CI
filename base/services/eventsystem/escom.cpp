@@ -543,6 +543,7 @@ public:
         ES_FIRE_ARG Args[ES_MAX_FIRE_ARGS];
         handle_t Binding;
         DWORD Error;
+        BOOL RpcFailed;
         DWORD i;
 
         if (Id < 1 || static_cast<DWORD>(Id) > m_Info->MethodCount)
@@ -577,6 +578,7 @@ public:
         if (Binding == NULL)
             return HRESULT_FROM_WIN32(ERROR_SERVICE_NOT_ACTIVE);
 
+        RpcFailed = FALSE;
         RpcTryExcept
         {
             Error = Client_EsrFire(Binding, const_cast<PWSTR>(m_Info->ClsidText),
@@ -585,11 +587,13 @@ public:
         RpcExcept(EXCEPTION_EXECUTE_HANDLER)
         {
             Error = ERROR_SERVICE_NOT_ACTIVE;
+            RpcFailed = TRUE;
         }
         RpcEndExcept;
 
         RpcBindingFree(&Binding);
-        return HRESULT_FROM_WIN32(Error);
+        /* The service answers with the aggregate event HRESULT, so success and informational codes pass through */
+        return RpcFailed ? HRESULT_FROM_WIN32(Error) : static_cast<HRESULT>(Error);
     }
 
 private:
