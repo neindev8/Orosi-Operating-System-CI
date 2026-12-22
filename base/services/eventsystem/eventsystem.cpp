@@ -97,7 +97,7 @@ static VOID FreeSubscription(Subscription *Sub)
     HeapFree(GetProcessHeap(), 0, Sub);
 }
 
-extern "C" DWORD __stdcall EsrStoreSubscription(handle_t Binding, WCHAR *SubscriptionId, WCHAR *EventClassId,
+extern "C" DWORD __stdcall Server_EsrStoreSubscription(handle_t Binding, WCHAR *SubscriptionId, WCHAR *EventClassId,
                                                 WCHAR *Name, DWORD Flags, DWORD ObjectSize, BYTE *Object)
 {
     WCHAR Owner[ES_SID_CHARS];
@@ -152,7 +152,7 @@ extern "C" DWORD __stdcall EsrStoreSubscription(handle_t Binding, WCHAR *Subscri
     return ERROR_SUCCESS;
 }
 
-extern "C" DWORD __stdcall EsrRemoveSubscription(handle_t Binding, WCHAR *SubscriptionId)
+extern "C" DWORD __stdcall Server_EsrRemoveSubscription(handle_t Binding, WCHAR *SubscriptionId)
 {
     WCHAR Owner[ES_SID_CHARS];
     BOOL IsSystem;
@@ -266,7 +266,7 @@ static VOID DeliverOne(const BYTE *Object, DWORD ObjectSize, PCWSTR Method, DWOR
     Stream->Release();
 }
 
-extern "C" DWORD __stdcall EsrFire(handle_t Binding, WCHAR *EventClassId, WCHAR *Method, DWORD ArgCount, ES_FIRE_ARG *Args)
+extern "C" DWORD __stdcall Server_EsrFire(handle_t Binding, WCHAR *EventClassId, WCHAR *Method, DWORD ArgCount, ES_FIRE_ARG *Args)
 {
     WCHAR Owner[ES_SID_CHARS];
     BOOL IsSystem;
