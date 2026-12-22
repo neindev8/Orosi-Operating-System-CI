@@ -2319,7 +2319,7 @@ co_WinPosActivateEntry(PWND Window)
    PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
 
    DbgPrint("FOCUSDBG ActivateEntry wnd=%p pti=%p pid=%lu canFG=%d qFG=%d activeIsWnd=%d\n",
-            Window, pti, (unsigned long)PsGetProcessId(pti->ppi->peProcess), CanActivateForeground(pti), pti->MessageQueue == gpqForeground,
+            Window, pti, HandleToUlong(PsGetProcessId(pti->ppi->peProcess)), CanActivateForeground(pti), pti->MessageQueue == gpqForeground,
             pti->MessageQueue->spwndActive == Window);
    if ( pti->MessageQueue->spwndActive != Window ||
         pti->MessageQueue != gpqForeground )
