@@ -50,10 +50,16 @@ START_TEST(FocusAfterShow)
     UpdateWindow(hwnd);
 
     t0 = GetTickCount();
-    while (GetTickCount() - t0 < 2000 && GetMessageA(&msg, NULL, 0, 0))
+    for (;;)
     {
-        TranslateMessage(&msg);
-        DispatchMessageA(&msg);
+        while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE))
+        {
+            TranslateMessage(&msg);
+            DispatchMessageA(&msg);
+        }
+        if (GetTickCount() - t0 >= 2000)
+            break;
+        Sleep(50);
     }
 
     ok(GetActiveWindow() == hwnd, "GetActiveWindow() = %p, expected %p\n",
