@@ -333,6 +333,51 @@ TestDesktopGrant(VOID)
     EndChild(dwChild);
 }
 
+/* A wrong password reaches LogonUser only if the request survived a cross-bitness unmarshal */
+static
+VOID
+TestWow64Wire(VOID)
+{
+    SECL_REQUEST Request;
+    SECL_RESPONSE Response;
+    handle_t hBinding;
+    DWORD dwError;
+
+    hBinding = BindSeclogon();
+    if (hBinding == NULL)
+    {
+        skip("The secondary logon service is not reachable\n");
+        return;
+    }
+
+    ZeroMemory(&Request, sizeof(Request));
+    ZeroMemory(&Response, sizeof(Response));
+    Request.Username = TEST_USER;
+    Request.Domain = L".";
+    Request.Password = L"wrong-password-wire-check";
+    Request.CommandLine = ChildCommandLine;
+    Request.dwCreationFlags = CREATE_SUSPENDED;
+    Request.dwProcessId = GetCurrentProcessId();
+
+    RpcTryExcept
+    {
+        SeclCreateProcessWithLogonW(hBinding, &Request, &Response);
+        dwError = Response.dwError;
+    }
+    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
+    {
+        dwError = RpcExceptionCode();
+    }
+    RpcEndExcept;
+    RpcBindingFree(&hBinding);
+
+    ok(dwError == ERROR_LOGON_FAILURE,
+       "seclogon wrong-password request: expected ERROR_LOGON_FAILURE (1326), got %lu; a cross-bitness "
+       "unmarshal desync shows here as 1734/1783/other, not 1326\n", dwError);
+    if (dwError == ERROR_SUCCESS && Response.dwProcessId != 0)
+        EndChild(Response.dwProcessId);
+}
+
 START_TEST(SeclogonCaller)
 {
     USER_INFO_1 User = {0};
@@ -362,6 +407,7 @@ START_TEST(SeclogonCaller)
         return;
 
     StartSeclogon();
+    TestWow64Wire();
     TestForeignProcess();
     TestOtherSession();
     TestDesktopGrant();

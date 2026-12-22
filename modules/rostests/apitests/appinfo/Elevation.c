@@ -3038,6 +3038,15 @@ TestPairedCaller(void)
            "8 not elevated, 10 token not readable, 20 no exit, 40 caller environment visible, 80 subst image accepted, "
            "100 control run blind to the variable, 10000000+err broker error)\n", ExitCode);
 
+    /* A 32-bit caller on a 64-bit image faults here with 1734 if a request field changes wire size */
+    Ret = StartChild(Lua2, "call", NULL, &ExitCode);
+    ok(Ret, "Starting the limited broker-call child failed: %lu\n", GetLastError());
+    ok(ExitCode != RPC_X_INVALID_BOUND,
+       "The limited broker call faulted with RPC_X_INVALID_BOUND (1734): an appinfo request field "
+       "has a different wire size across bitness\n");
+    if (!Refused)
+        ok(ExitCode == ERROR_SUCCESS, "Limited broker call (no prompt): expected ERROR_SUCCESS, got %lu\n", ExitCode);
+
     /* A thread impersonating the other logon of the same user is refused */
     if (DuplicateTokenEx(T1, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenImpersonation, &Imp))
     {
