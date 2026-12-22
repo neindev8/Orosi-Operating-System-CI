@@ -6,3 +6,5 @@
 #define REACTOS_STR_INTERNAL_NAME     "es"
 #define REACTOS_STR_ORIGINAL_FILENAME "es.dll"
 #include <reactos/version.rc>
+
+1 TYPELIB eventsystem_tlb.tlb
