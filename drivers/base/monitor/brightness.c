@@ -256,12 +256,13 @@ MonitorQueryBrightnessInterface(
     _Out_ PDXGK_BRIGHTNESS_INTERFACE Interface)
 {
     DXGK_BRIGHTNESS_INTERFACE_2 Interface2;
-    NTSTATUS Status;
+    NTSTATUS Status, Status2;
 
     PAGED_CODE();
 
     Status = MonitorQueryInterface(DeviceExtension, &MonitorGuidBrightness2, DXGK_BRIGHTNESS_INTERFACE_VERSION_2,
                                    (PINTERFACE)&Interface2, sizeof(Interface2));
+    Status2 = Status;
     if (NT_SUCCESS(Status))
         RtlCopyMemory(Interface, &Interface2, sizeof(*Interface));
     else
@@ -274,6 +275,8 @@ MonitorQueryBrightnessInterface(
             Interface->InterfaceDereference(Interface->Context);
         Status = STATUS_NOT_SUPPORTED;
     }
+    if (!NT_SUCCESS(Status))
+        DPRINT1("Display miniport has no brightness interface: version 2 0x%08lx, last 0x%08lx\n", Status2, Status);
     return Status;
 }
 
@@ -283,7 +286,8 @@ MonitorBrightnessFromMiniport(
     _In_ PMONITOR_DEVICE_EXTENSION DeviceExtension,
     _Inout_ PMONITOR_BRIGHTNESS Brightness)
 {
-    UCHAR Levels[MONITOR_BRIGHTNESS_LEVELS];
+    /* The list is _BCL as is: the AC and DC defaults come before the levels. */
+    UCHAR Levels[MAXUCHAR];
     UCHAR Count = 0, Current = 0;
     ULONG Index;
     NTSTATUS Status;
@@ -299,6 +303,7 @@ MonitorBrightnessFromMiniport(
     }
     if (!NT_SUCCESS(Status) || Brightness->LevelCount == 0)
     {
+        DPRINT1("Display miniport lists no brightness levels: 0x%08lx, %u entries\n", Status, Count);
         if (Brightness->Interface.InterfaceDereference)
             Brightness->Interface.InterfaceDereference(Brightness->Interface.Context);
         RtlZeroMemory(&Brightness->Interface, sizeof(Brightness->Interface));
