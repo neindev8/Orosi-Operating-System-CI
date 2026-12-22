@@ -13,6 +13,7 @@
 /* Interface layouts follow the public Windows SDK (EventSys.Idl) */
 static const IID IID_EsEventSystem = {0x4E14FB9F, 0x2E22, 0x11D1, {0x99, 0x64, 0x00, 0xC0, 0x4F, 0xBB, 0xB3, 0x45}};
 static const IID IID_EsEventSubscription = {0x4A6B0E15, 0x2E38, 0x11D1, {0x99, 0x65, 0x00, 0xC0, 0x4F, 0xBB, 0xB3, 0x45}};
+static const IID IID_EsLoadedMarker = {0x7B3A9C10, 0x5E21, 0x4C8D, {0x9A, 0x6F, 0x1D, 0x42, 0x0B, 0x77, 0xE3, 0x58}};
 static const IID IID_EsEventClass = {0xFB2B72A0, 0x7A68, 0x11D1, {0x88, 0xF9, 0x00, 0x80, 0xC7, 0xD7, 0x71, 0xBF}};
 static const CLSID CLSID_EsEventSystem = {0x4E14FBA2, 0x2E22, 0x11D1, {0x99, 0x64, 0x00, 0xC0, 0x4F, 0xBB, 0xB3, 0x45}};
 static const CLSID CLSID_EsEventSubscription = {0x7542E960, 0x79C7, 0x11D1, {0x88, 0xF9, 0x00, 0x80, 0xC7, 0xD7, 0x71, 0xBF}};
@@ -610,7 +611,7 @@ public:
 
         for (i = 0; i < m_Count; i++)
         {
-            if (lstrcmpiW(m_Keys[i], Key) == 0)
+            if (Same(m_Keys[i], Key))
             {
                 SysFreeString(m_Keys[i]);
                 m_Items[i]->Release();
@@ -623,6 +624,11 @@ public:
         return E_INVALIDARG;
     }
 
+    /* Property names are case sensitive on Win11, subscription and class ids are not */
+    BOOL m_CaseSensitive = FALSE;
+
+    BOOL Same(PCWSTR A, PCWSTR B) const { return (m_CaseSensitive ? lstrcmpW(A, B) : lstrcmpiW(A, B)) == 0; }
+
     /* Returns the member with a reference, or NULL */
     IUnknown *Find(PCWSTR Key)
     {
@@ -632,7 +638,7 @@ public:
             return NULL;
         for (i = 0; i < m_Count; i++)
         {
-            if (lstrcmpiW(m_Keys[i], Key) == 0)
+            if (Same(m_Keys[i], Key))
             {
                 m_Items[i]->AddRef();
                 return m_Items[i];
@@ -680,6 +686,12 @@ public:
 
     STDMETHODIMP QueryInterface(REFIID Iid, void **Out) override
     {
+        if (m_Loaded && IsEqualIID(Iid, IID_EsLoadedMarker))
+        {
+            *Out = static_cast<IEsEventSubscription *>(this);
+            AddRef();
+            return S_OK;
+        }
         if (IsEqualIID(Iid, IID_IUnknown) || IsEqualIID(Iid, IID_IDispatch) || IsEqualIID(Iid, IID_EsEventSubscription))
         {
             *Out = static_cast<IEsEventSubscription *>(this);
@@ -811,6 +823,7 @@ public:
         Sub->SetText(&Sub->m_Owner, Info->pszOwner);
         Sub->m_Enabled = (Info->dwFlags & 1) != 0;
         Sub->m_PerUser = (Info->dwFlags & 2) != 0;
+        Sub->m_Loaded = TRUE;
         return Sub;
     }
 
@@ -823,7 +836,7 @@ private:
 
         VariantInit(Value);
         if (Found == NULL)
-            return E_INVALIDARG;
+            return S_OK;
         Result = Found->QueryInterface(IID_EsEventProperty, reinterpret_cast<void **>(&Prop));
         Found->Release();
         if (FAILED(Result))
@@ -845,6 +858,7 @@ private:
             *Bag = new ObjectCollection();
             if (*Bag == NULL)
                 return E_OUTOFMEMORY;
+            (*Bag)->m_CaseSensitive = TRUE;
         }
         Found = (*Bag)->Find(Name);
         if (Found != NULL)
@@ -874,7 +888,9 @@ private:
     }
     static HRESULT RemoveProperty(ObjectCollection *Bag, BSTR Name)
     {
-        return Bag != NULL ? Bag->RemoveItem(Name) : E_INVALIDARG;
+        if (Bag != NULL)
+            Bag->RemoveItem(Name);
+        return S_OK;
     }
     static HRESULT PropertyCollection(ObjectCollection **Bag, IUnknown **Collection)
     {
@@ -883,6 +899,7 @@ private:
             *Bag = new ObjectCollection();
             if (*Bag == NULL)
                 return E_OUTOFMEMORY;
+            (*Bag)->m_CaseSensitive = TRUE;
         }
         *Collection = static_cast<IEsEventObjectCollection *>(*Bag);
         (*Collection)->AddRef();
@@ -909,6 +926,7 @@ private:
     }
 
     LONG m_Refs = 1;
+    BOOL m_Loaded = FALSE;
     BSTR m_Id = NULL;
     BSTR m_Name = NULL;
     BSTR m_Publisher = NULL;
@@ -1249,6 +1267,7 @@ public:
     STDMETHODIMP Store(BSTR ProgId, IUnknown *Object) override
     {
         IEsEventSubscription *Sub = NULL;
+        IUnknown *Marker = NULL;
         BSTR Id = NULL;
         BSTR EventClass = NULL;
         BSTR Name = NULL;
@@ -1261,6 +1280,13 @@ public:
 
         if (!IsSubscriptionProgId(ProgId) || Object == NULL)
             return E_NOTIMPL;
+
+        /* A subscription found by a query cannot be stored again through the same object */
+        if (SUCCEEDED(Object->QueryInterface(IID_EsLoadedMarker, reinterpret_cast<void **>(&Marker))))
+        {
+            Marker->Release();
+            return E_UNEXPECTED;
+        }
 
         Result = Object->QueryInterface(IID_EsEventSubscription, reinterpret_cast<void **>(&Sub));
         if (FAILED(Result))
@@ -1563,7 +1589,8 @@ private:
             {
                 Probe->Release();
                 *ErrorIndex = static_cast<int>(Start - Text);
-                return EVENT_E_QUERY_SYNTAX;
+                /* Win11 rejects a number as a type mismatch and any other word as a syntax error */
+                return (T->Value[0] >= L'0' && T->Value[0] <= L'9') ? TYPE_E_TYPEMISMATCH : EVENT_E_QUERY_SYNTAX;
             }
             Out->Count++;
 

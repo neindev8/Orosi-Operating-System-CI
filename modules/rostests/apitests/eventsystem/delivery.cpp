@@ -348,6 +348,20 @@ START_TEST(delivery)
     VariantClear(&Value);
     SysFreeString(Args[0].bstrVal);
 
+    /* Names are case sensitive and a missing name reads as empty without an error */
+    Args[0].bstrVal = SysAllocString(L"ANSWER");
+    VariantInit(&Value);
+    Hr = Call(Subscription, L"GetPublisherProperty", DISPATCH_METHOD, Args, 1, &Value);
+    ok(Hr == S_OK && Value.vt == VT_EMPTY, "GetPublisherProperty with another case: 0x%08lx, vt %d\n", Hr, Value.vt);
+    VariantClear(&Value);
+    Hr = Call(Subscription, L"RemovePublisherProperty", DISPATCH_METHOD, Args, 1, NULL);
+    ok(Hr == S_OK, "RemovePublisherProperty of a missing name returned 0x%08lx\n", Hr);
+    SysFreeString(Args[0].bstrVal);
+
+    /* A number is not a boolean in the criteria */
+    Hr = CountMatches(System, L"PerUser == 1", &Count, &ErrorIndex);
+    ok(Hr == TYPE_E_TYPEMISMATCH, "numeric boolean returned 0x%08lx\n", Hr);
+
 Done:
     if (SensClass != NULL)
         SensClass->Release();
