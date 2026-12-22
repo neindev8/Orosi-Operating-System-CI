@@ -20,6 +20,12 @@
 #define ES_FLAG_ENABLED 1
 #define ES_FLAG_PERUSER 2
 
+#ifndef EVENT_S_NOSUBSCRIBERS
+#define EVENT_S_SOME_SUBSCRIBERS_FAILED _HRESULT_TYPEDEF_(0x00040200L)
+#define EVENT_S_NOSUBSCRIBERS _HRESULT_TYPEDEF_(0x00040202L)
+#define EVENT_E_ALL_SUBSCRIBERS_FAILED _HRESULT_TYPEDEF_(0x80040201L)
+#endif
+
 struct Subscription
 {
     Subscription *Next;
@@ -52,8 +58,20 @@ static BOOL ShortText(PCWSTR Text)
     return Text != NULL && Text[0] != L'\0' && lstrlenW(Text) < ES_ID_CHARS;
 }
 
+/* Enabled Administrators membership of the impersonated caller; a filtered Medium token does not count */
+static PSID AdminSid()
+{
+    static BYTE Sid[SECURITY_MAX_SID_SIZE];
+    static BOOL Ready = FALSE;
+    DWORD Size = sizeof(Sid);
+
+    if (!Ready && CreateWellKnownSid(WinBuiltinAdministratorsSid, NULL, Sid, &Size))
+        Ready = TRUE;
+    return Ready ? Sid : NULL;
+}
+
 /* Identifies the RPC caller; a failure to impersonate counts as no caller at all */
-static BOOL GetCaller(handle_t Binding, PWSTR Sid, DWORD SidChars, BOOL *IsSystem)
+static BOOL GetCaller(handle_t Binding, PWSTR Sid, DWORD SidChars, BOOL *IsSystem, BOOL *IsAdmin)
 {
     BYTE User[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
     BYTE System[SECURITY_MAX_SID_SIZE];
@@ -64,6 +82,7 @@ static BOOL GetCaller(handle_t Binding, PWSTR Sid, DWORD SidChars, BOOL *IsSyste
     BOOL Result = FALSE;
 
     *IsSystem = FALSE;
+    *IsAdmin = FALSE;
     if (RpcImpersonateClient(Binding) != RPC_S_OK)
         return FALSE;
 
@@ -80,6 +99,8 @@ static BOOL GetCaller(handle_t Binding, PWSTR Sid, DWORD SidChars, BOOL *IsSyste
                 lstrcpynW(Sid, Text, SidChars);
                 if (CreateWellKnownSid(WinLocalSystemSid, NULL, System, &Size))
                     *IsSystem = EqualSid(TokenSid, System);
+                if (!CheckTokenMembership(NULL, AdminSid(), IsAdmin))
+                    *IsAdmin = FALSE;
                 Result = TRUE;
             }
             LocalFree(Text);
@@ -102,6 +123,7 @@ extern "C" DWORD __stdcall Server_EsrStoreSubscription(handle_t Binding, WCHAR *
 {
     WCHAR Owner[ES_SID_CHARS];
     BOOL IsSystem;
+    BOOL IsAdmin;
     Subscription *Sub;
     Subscription **Link;
 
@@ -110,7 +132,11 @@ extern "C" DWORD __stdcall Server_EsrStoreSubscription(handle_t Binding, WCHAR *
     if (!ShortText(SubscriptionId) || !ShortText(EventClassId) || ObjectSize == 0 || ObjectSize > ES_MAX_OBJECT)
         return ERROR_INVALID_PARAMETER;
 
-    if (!GetCaller(Binding, Owner, ES_SID_CHARS, &IsSystem))
+    if (!GetCaller(Binding, Owner, ES_SID_CHARS, &IsSystem, &IsAdmin))
+        return ERROR_ACCESS_DENIED;
+
+    /* Only the system and elevated administrators may keep a subscription that is not per user */
+    if ((Flags & ES_FLAG_PERUSER) == 0 && !IsSystem && !IsAdmin)
         return ERROR_ACCESS_DENIED;
 
     Sub = static_cast<Subscription *>(HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(Subscription)));
@@ -156,6 +182,7 @@ extern "C" DWORD __stdcall Server_EsrRemoveSubscription(handle_t Binding, WCHAR 
 {
     WCHAR Owner[ES_SID_CHARS];
     BOOL IsSystem;
+    BOOL IsAdmin;
     Subscription **Link;
     Subscription *Found = NULL;
     DWORD Result = ERROR_NOT_FOUND;
@@ -163,7 +190,7 @@ extern "C" DWORD __stdcall Server_EsrRemoveSubscription(handle_t Binding, WCHAR 
     if (!ShortText(SubscriptionId))
         return ERROR_INVALID_PARAMETER;
 
-    if (!GetCaller(Binding, Owner, ES_SID_CHARS, &IsSystem))
+    if (!GetCaller(Binding, Owner, ES_SID_CHARS, &IsSystem, &IsAdmin))
         return ERROR_ACCESS_DENIED;
 
     EnterCriticalSection(&g_Lock);
@@ -172,7 +199,7 @@ extern "C" DWORD __stdcall Server_EsrRemoveSubscription(handle_t Binding, WCHAR 
         if (lstrcmpiW((*Link)->Id, SubscriptionId) != 0)
             continue;
 
-        if (IsSystem || lstrcmpiW((*Link)->Owner, Owner) == 0)
+        if (IsSystem || IsAdmin || lstrcmpiW((*Link)->Owner, Owner) == 0)
         {
             Found = *Link;
             *Link = Found->Next;
@@ -192,8 +219,52 @@ extern "C" DWORD __stdcall Server_EsrRemoveSubscription(handle_t Binding, WCHAR 
     return Result;
 }
 
-/* Calls one subscriber; any failure there only loses that delivery */
-static VOID DeliverOne(const BYTE *Object, DWORD ObjectSize, PCWSTR Method, DWORD ArgCount, const ES_FIRE_ARG *Args)
+/* A delivery runs on its own thread under a copy of the publisher's token so one dead subscriber cannot hold up the rest */
+struct DeliverJob
+{
+    LONG Refs;
+    HANDLE Token;
+    HANDLE Done;
+    HRESULT Result;
+    BOOL Absent;
+    BYTE *Object;
+    DWORD ObjectSize;
+    PWSTR Method;
+    DWORD ArgCount;
+    ES_FIRE_ARG Args[ES_MAX_ARGS];
+};
+
+static VOID ReleaseJob(DeliverJob *Job)
+{
+    DWORD i;
+
+    if (InterlockedDecrement(&Job->Refs) != 0)
+        return;
+
+    for (i = 0; i < Job->ArgCount; i++)
+        HeapFree(GetProcessHeap(), 0, Job->Args[i].pszText);
+    HeapFree(GetProcessHeap(), 0, Job->Method);
+    HeapFree(GetProcessHeap(), 0, Job->Object);
+    if (Job->Token != NULL)
+        CloseHandle(Job->Token);
+    if (Job->Done != NULL)
+        CloseHandle(Job->Done);
+    HeapFree(GetProcessHeap(), 0, Job);
+}
+
+static PWSTR DuplicateText(PCWSTR Text)
+{
+    PWSTR Copy;
+    SIZE_T Bytes = (lstrlenW(Text) + 1) * sizeof(WCHAR);
+
+    Copy = static_cast<PWSTR>(HeapAlloc(GetProcessHeap(), 0, Bytes));
+    if (Copy != NULL)
+        CopyMemory(Copy, Text, Bytes);
+    return Copy;
+}
+
+/* Calls one subscriber as the publisher; Absent is set when its interface cannot be marshaled for that identity */
+static HRESULT DeliverOne(DeliverJob *Job)
 {
     HGLOBAL Memory;
     IStream *Stream = NULL;
@@ -205,81 +276,178 @@ static VOID DeliverOne(const BYTE *Object, DWORD ObjectSize, PCWSTR Method, DWOR
     PWSTR Names[1];
     DWORD i;
     PVOID Locked;
+    HRESULT Result;
 
-    Memory = GlobalAlloc(GMEM_MOVEABLE, ObjectSize);
+    Job->Absent = TRUE;
+    Memory = GlobalAlloc(GMEM_MOVEABLE, Job->ObjectSize);
     if (Memory == NULL)
-        return;
+        return E_OUTOFMEMORY;
     Locked = GlobalLock(Memory);
     if (Locked == NULL)
     {
         GlobalFree(Memory);
-        return;
+        return E_OUTOFMEMORY;
     }
-    CopyMemory(Locked, Object, ObjectSize);
+    CopyMemory(Locked, Job->Object, Job->ObjectSize);
     GlobalUnlock(Memory);
 
     if (FAILED(CreateStreamOnHGlobal(Memory, TRUE, &Stream)))
     {
         GlobalFree(Memory);
-        return;
+        return E_OUTOFMEMORY;
     }
 
-    if (SUCCEEDED(CoUnmarshalInterface(Stream, IID_IUnknown, reinterpret_cast<void **>(&Unknown))) &&
-        SUCCEEDED(Unknown->QueryInterface(IID_IDispatch, reinterpret_cast<void **>(&Dispatch))))
+    Result = CoUnmarshalInterface(Stream, IID_IUnknown, reinterpret_cast<void **>(&Unknown));
+    if (FAILED(Result))
     {
-        Names[0] = const_cast<PWSTR>(Method);
-        if (SUCCEEDED(Dispatch->GetIDsOfNames(IID_NULL, Names, 1, LOCALE_USER_DEFAULT, &DispId)))
+        Stream->Release();
+        return Result;
+    }
+
+    Job->Absent = FALSE;
+    Result = Unknown->QueryInterface(IID_IDispatch, reinterpret_cast<void **>(&Dispatch));
+    if (SUCCEEDED(Result))
+    {
+        /* Dynamic cloaking makes the call carry the impersonated publisher, never the service account */
+        Result = CoSetProxyBlanket(Dispatch, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, NULL, RPC_C_AUTHN_LEVEL_PKT_PRIVACY,
+                                   RPC_C_IMP_LEVEL_IMPERSONATE, NULL, EOAC_DYNAMIC_CLOAKING);
+    }
+    if (SUCCEEDED(Result))
+    {
+        Names[0] = Job->Method;
+        Result = Dispatch->GetIDsOfNames(IID_NULL, Names, 1, LOCALE_USER_DEFAULT, &DispId);
+    }
+    if (SUCCEEDED(Result))
+    {
+        /* Invoke takes the arguments last to first */
+        for (i = 0; i < Job->ArgCount; i++)
         {
-            /* Invoke takes the arguments last to first */
-            for (i = 0; i < ArgCount; i++)
+            const ES_FIRE_ARG *Arg = &Job->Args[Job->ArgCount - 1 - i];
+
+            VariantInit(&Values[i]);
+            if (Arg->dwKind == ES_ARG_TEXT)
             {
-                const ES_FIRE_ARG *Arg = &Args[ArgCount - 1 - i];
-
-                VariantInit(&Values[i]);
-                if (Arg->dwKind == ES_ARG_TEXT)
-                {
-                    Values[i].vt = VT_BSTR;
-                    Values[i].bstrVal = SysAllocString(Arg->pszText != NULL ? Arg->pszText : L"");
-                }
-                else
-                {
-                    Values[i].vt = VT_UI4;
-                    Values[i].ulVal = Arg->dwNumber;
-                }
+                Values[i].vt = VT_BSTR;
+                Values[i].bstrVal = SysAllocString(Arg->pszText != NULL ? Arg->pszText : L"");
             }
-
-            Params.rgvarg = ArgCount != 0 ? Values : NULL;
-            Params.rgdispidNamedArgs = NULL;
-            Params.cArgs = ArgCount;
-            Params.cNamedArgs = 0;
-            Dispatch->Invoke(DispId, IID_NULL, LOCALE_USER_DEFAULT, DISPATCH_METHOD, &Params, NULL, NULL, NULL);
-
-            for (i = 0; i < ArgCount; i++)
-                VariantClear(&Values[i]);
+            else
+            {
+                Values[i].vt = VT_UI4;
+                Values[i].ulVal = Arg->dwNumber;
+            }
         }
+
+        Params.rgvarg = Job->ArgCount != 0 ? Values : NULL;
+        Params.rgdispidNamedArgs = NULL;
+        Params.cArgs = Job->ArgCount;
+        Params.cNamedArgs = 0;
+        Result = Dispatch->Invoke(DispId, IID_NULL, LOCALE_USER_DEFAULT, DISPATCH_METHOD, &Params, NULL, NULL, NULL);
+
+        for (i = 0; i < Job->ArgCount; i++)
+            VariantClear(&Values[i]);
     }
 
     if (Dispatch != NULL)
         Dispatch->Release();
-    if (Unknown != NULL)
-        Unknown->Release();
+    Unknown->Release();
     Stream->Release();
+    return Result;
 }
 
+static DWORD WINAPI DeliverThread(PVOID Context)
+{
+    DeliverJob *Job = static_cast<DeliverJob *>(Context);
+    HRESULT Init = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+
+    Job->Result = E_FAIL;
+    if (SUCCEEDED(Init))
+    {
+        if (SetThreadToken(NULL, Job->Token))
+        {
+            Job->Result = DeliverOne(Job);
+            RevertToSelf();
+        }
+        CoUninitialize();
+    }
+    SetEvent(Job->Done);
+    ReleaseJob(Job);
+    return 0;
+}
+
+static DeliverJob *NewJob(const Subscription *Sub, HANDLE Token, PCWSTR Method, DWORD ArgCount, const ES_FIRE_ARG *Args)
+{
+    DeliverJob *Job;
+    DWORD i;
+
+    Job = static_cast<DeliverJob *>(HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(DeliverJob)));
+    if (Job == NULL)
+        return NULL;
+
+    Job->Refs = 2;
+    Job->ArgCount = 0;
+    Job->Done = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Job->Method = DuplicateText(Method);
+    Job->Object = static_cast<BYTE *>(HeapAlloc(GetProcessHeap(), 0, Sub->ObjectSize));
+    if (Job->Done == NULL || Job->Method == NULL || Job->Object == NULL ||
+        !DuplicateHandle(GetCurrentProcess(), Token, GetCurrentProcess(), &Job->Token, 0, FALSE, DUPLICATE_SAME_ACCESS))
+    {
+        Job->Refs = 1;
+        ReleaseJob(Job);
+        return NULL;
+    }
+    CopyMemory(Job->Object, Sub->Object, Sub->ObjectSize);
+    Job->ObjectSize = Sub->ObjectSize;
+
+    for (i = 0; i < ArgCount; i++)
+    {
+        Job->Args[i] = Args[i];
+        Job->Args[i].pszText = NULL;
+        if (Args[i].dwKind == ES_ARG_TEXT && Args[i].pszText != NULL)
+        {
+            Job->Args[i].pszText = DuplicateText(Args[i].pszText);
+            if (Job->Args[i].pszText == NULL)
+            {
+                Job->ArgCount = i;
+                Job->Refs = 1;
+                ReleaseJob(Job);
+                return NULL;
+            }
+        }
+        Job->ArgCount = i + 1;
+    }
+    return Job;
+}
+
+/* Time given to a subscriber before it counts as failed; TODO: take SerialFiringTimeout from the event class catalog */
+#define ES_DELIVER_TIMEOUT 30000
+
+/* Returns the aggregate result of the fire as an HRESULT, the way the Win11 event classes report it */
 extern "C" DWORD __stdcall Server_EsrFire(handle_t Binding, WCHAR *EventClassId, WCHAR *Method, DWORD ArgCount, ES_FIRE_ARG *Args)
 {
-    WCHAR Owner[ES_SID_CHARS];
-    BOOL IsSystem;
     Subscription *Sub;
-    Subscription *Copy = NULL;
-    Subscription **Tail = &Copy;
+    Subscription *First = NULL;
+    Subscription **Tail = &First;
+    DeliverJob *Jobs[MAXIMUM_WAIT_OBJECTS];
+    HANDLE Waits[MAXIMUM_WAIT_OBJECTS];
+    HANDLE Token = NULL;
+    DWORD Delivered = 0;
+    DWORD Failed = 0;
+    DWORD Count;
+    DWORD i;
+    HRESULT Result = S_OK;
 
     if (!ShortText(EventClassId) || Method == NULL || Method[0] == L'\0' || ArgCount > ES_MAX_ARGS)
-        return ERROR_INVALID_PARAMETER;
+        return HRESULT_FROM_WIN32(ERROR_INVALID_PARAMETER);
 
-    /* Only system publishers (SENS) fire for now */
-    if (!GetCaller(Binding, Owner, ES_SID_CHARS, &IsSystem) || !IsSystem)
-        return ERROR_ACCESS_DENIED;
+    /* Anyone may publish; the receiving process decides what the publisher's identity may reach */
+    if (RpcImpersonateClient(Binding) != RPC_S_OK)
+        return HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED);
+    if (!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY | TOKEN_IMPERSONATE | TOKEN_DUPLICATE, TRUE, &Token))
+    {
+        RpcRevertToSelf();
+        return HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED);
+    }
+    RpcRevertToSelf();
 
     /* Subscribers are called outside the lock, from private copies */
     EnterCriticalSection(&g_Lock);
@@ -306,15 +474,68 @@ extern "C" DWORD __stdcall Server_EsrFire(handle_t Binding, WCHAR *EventClassId,
     }
     LeaveCriticalSection(&g_Lock);
 
-    while (Copy != NULL)
+    while (First != NULL)
     {
-        Subscription *Item = Copy;
+        Count = 0;
+        while (First != NULL && Count < MAXIMUM_WAIT_OBJECTS)
+        {
+            Subscription *Item = First;
+            DeliverJob *Job;
 
-        Copy = Item->Next;
-        DeliverOne(Item->Object, Item->ObjectSize, Method, ArgCount, Args);
-        FreeSubscription(Item);
+            First = Item->Next;
+            Job = NewJob(Item, Token, Method, ArgCount, Args);
+            FreeSubscription(Item);
+            if (Job == NULL)
+            {
+                Failed++;
+                continue;
+            }
+            if (!QueueUserWorkItem(DeliverThread, Job, WT_EXECUTELONGFUNCTION))
+            {
+                ReleaseJob(Job);
+                ReleaseJob(Job);
+                Failed++;
+                continue;
+            }
+            Jobs[Count] = Job;
+            Waits[Count] = Job->Done;
+            Count++;
+        }
+
+        /* Done handles live until the job is released, which the worker does after SetEvent; hold our reference */
+        if (Count != 0)
+        {
+            DWORD Deadline = GetTickCount() + ES_DELIVER_TIMEOUT;
+
+            for (i = 0; i < Count; i++)
+            {
+                DWORD Left = Deadline - GetTickCount();
+
+                if (static_cast<LONG>(Left) < 0)
+                    Left = 0;
+                if (WaitForSingleObject(Waits[i], Left) != WAIT_OBJECT_0)
+                    Failed++;
+                else if (Jobs[i]->Absent)
+                    continue;
+                else if (FAILED(Jobs[i]->Result))
+                    Failed++;
+                else
+                    Delivered++;
+            }
+            for (i = 0; i < Count; i++)
+                ReleaseJob(Jobs[i]);
+        }
     }
-    return ERROR_SUCCESS;
+
+    CloseHandle(Token);
+
+    if (Delivered == 0 && Failed == 0)
+        Result = EVENT_S_NOSUBSCRIBERS;
+    else if (Delivered == 0)
+        Result = EVENT_E_ALL_SUBSCRIBERS_FAILED;
+    else if (Failed != 0)
+        Result = EVENT_S_SOME_SUBSCRIBERS_FAILED;
+    return static_cast<DWORD>(Result);
 }
 
 static DWORD EsStart(VOID *)

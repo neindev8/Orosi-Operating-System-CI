@@ -42,7 +42,7 @@ interface IEventSystemSvc
         [in] handle_t hBinding,
         [in, string] WCHAR *pszSubscriptionId);
 
-    /* Function 2: calls pszMethod on every enabled subscriber of the event class */
+    /* Function 2: calls pszMethod on every enabled subscriber as the caller; returns the aggregate event HRESULT */
     DWORD
     __stdcall
     EsrFire(
