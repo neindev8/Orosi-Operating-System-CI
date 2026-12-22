@@ -169,16 +169,31 @@ static HRESULT Power_SyncIcon(_In_ CSysTray * pSysTray)
         if (!g_bPowerIconShown)
             return S_OK;
         g_bPowerIconShown = FALSE;
-        return pSysTray->NotifyIcon(NIM_DELETE, ID_ICON_POWER, NULL, NULL);
+        HRESULT hrDel = pSysTray->NotifyIcon(NIM_DELETE, ID_ICON_POWER, NULL, NULL);
+        if (g_hIconBattery != NULL)
+        {
+            DestroyIcon(g_hIconBattery);
+            g_hIconBattery = NULL;
+        }
+        return hrDel;
     }
+
+    HICON hOld = g_hIconBattery;
+    HRESULT hr;
 
     g_hIconBattery = DynamicLoadIcon(g_hInstance);
     if (!g_bPowerIconShown)
     {
         g_bPowerIconShown = TRUE;
-        return pSysTray->NotifyIcon(NIM_ADD, ID_ICON_POWER, g_hIconBattery, g_strTooltip);
+        hr = pSysTray->NotifyIcon(NIM_ADD, ID_ICON_POWER, g_hIconBattery, g_strTooltip);
     }
-    return pSysTray->NotifyIcon(NIM_MODIFY, ID_ICON_POWER, g_hIconBattery, g_strTooltip);
+    else
+    {
+        hr = pSysTray->NotifyIcon(NIM_MODIFY, ID_ICON_POWER, g_hIconBattery, g_strTooltip);
+    }
+    if (hOld != NULL)
+        DestroyIcon(hOld);
+    return hr;
 }
 
 HRESULT STDMETHODCALLTYPE Power_Init(_In_ CSysTray * pSysTray)
@@ -200,7 +215,13 @@ HRESULT STDMETHODCALLTYPE Power_Shutdown(_In_ CSysTray * pSysTray)
     if (!g_bPowerIconShown)
         return S_OK;
     g_bPowerIconShown = FALSE;
-    return pSysTray->NotifyIcon(NIM_DELETE, ID_ICON_POWER, NULL, NULL);
+    HRESULT hrDel = pSysTray->NotifyIcon(NIM_DELETE, ID_ICON_POWER, NULL, NULL);
+    if (g_hIconBattery != NULL)
+    {
+        DestroyIcon(g_hIconBattery);
+        g_hIconBattery = NULL;
+    }
+    return hrDel;
 }
 
 static void _RunPower()
