@@ -169,21 +169,23 @@ NwifiSupplicantRefillWorker(
     _In_opt_ PVOID WorkItemContext,
     _In_     NDIS_HANDLE NdisIoWorkItemHandle)
 {
-    PNWIFI_INSTALL_KEYS_CONTEXT Context = WorkItemContext;
-    PNWIFI_MSM Msm;
+    PNWIFI_MSM Msm = WorkItemContext;
     NWIFI_SUPPLICANT *Sup;
+    ULONG Generation = 0;
 
-    if (Context == NULL || Context->Msm == NULL)
+    if (Msm == NULL)
         return;
-    Msm = Context->Msm;
 
+    /* The bytes belong to no session, so a session that ended meanwhile still gets them. */
     NdisAcquireSpinLock(&Msm->Lock);
     Sup = Msm->Supplicant;
+    if (Sup != NULL)
+        Generation = Sup->Generation;
     NdisReleaseSpinLock(&Msm->Lock);
-    NwifiSupplicantRefillRandom(Msm, Sup, Context->Generation);
+    if (Sup != NULL)
+        NwifiSupplicantRefillRandom(Msm, Sup, Generation);
     NwifiLogApRsnIe(Msm);
 
-    NwifiFree(Context);
     NwifiMsmCompleteWorkItem(Msm, NdisIoWorkItemHandle);
 }
 
@@ -1162,11 +1164,9 @@ NwifiSupplicantSetAssociation(
     _In_ ULONG RequestIeLength)
 {
     PNWIFI_SUPPLICANT Sup;
-    PNWIFI_INSTALL_KEYS_CONTEXT Context;
     ULONG Offset = 0;
     ULONG Length;
     BOOLEAN Found = FALSE;
-    ULONG Generation = 0;
     BOOLEAN Refill = FALSE;
     UCHAR SentIe[64];
     ULONG SentLength = 0;
@@ -1194,7 +1194,6 @@ NwifiSupplicantSetAssociation(
                 RsnaSetRsnxe(&Sup->Ctx, RequestIes + Offset, Length + 2);
             Offset += 2 + Length;
         }
-        Generation = Sup->Generation;
         Refill = Sup->RandomAvailable < sizeof(Sup->RandomPool);
         SentLength = (ULONG)Sup->Ctx.staRsnIeLen;
         RtlCopyMemory(SentIe, Sup->Ctx.staRsnIe, SentLength);
@@ -1205,15 +1204,8 @@ NwifiSupplicantSetAssociation(
     NwifiLogRsnIe("sent in msg2", SentIe, SentLength);
 
     /* Passive-level work: refill nonce bytes used by failed handshakes, log the AP's RSN IE. */
-    if (!Refill && SentLength == 0)
-        return;
-    Context = (PNWIFI_INSTALL_KEYS_CONTEXT)NwifiAllocate(sizeof(*Context));
-    if (Context == NULL)
-        return;
-    Context->Msm = Msm;
-    Context->Generation = Generation;
-    if (!NwifiMsmQueueWorkItem(Msm, NwifiSupplicantRefillWorker, Context))
-        NwifiFree(Context);
+    if (Refill || SentLength != 0)
+        (VOID)NwifiMsmQueueWorkItem(Msm, NwifiSupplicantRefillWorker, Msm);
 }
 
 /*
