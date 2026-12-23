@@ -1071,11 +1071,13 @@ co_IntSetForegroundAndFocusWindow(
    PrevForegroundQueue = IntGetFocusMessageQueue(); // Use this active desktop.
    pti = PsGetCurrentThreadWin32Thread();
 
-   DbgPrint("FOCUSDBG SFFW new=%p atom=%04x pid=%lu fgq=%d mouse=%d focus=%d prevq=%p\n",
+   PVOID Frames[2] = {0};
+   RtlWalkFrameChain(Frames, 2, 0);
+   DbgPrint("FOCUSDBG SFFW new=%p atom=%04x pid=%lu fgq=%d mouse=%d focus=%d prevq=%p caller=%p\n",
             hWnd, Wnd ? Wnd->pcls->atomClassName : 0,
             HandleToUlong(PsGetCurrentProcessId()),
             (Wnd && PrevForegroundQueue) ? (Wnd->head.pti->MessageQueue == PrevForegroundQueue) : -1,
-            MouseActivate, bFocus, PrevForegroundQueue);
+            MouseActivate, bFocus, PrevForegroundQueue, Frames[1]);
 
    if (Wnd && PrevForegroundQueue)
    {  // Same Window Q as foreground just do active.
