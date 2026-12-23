@@ -5,6 +5,11 @@
  * COPYRIGHT:   Copyright 2026 Leeway Open Software
  */
 
+#define NOMINMAX
+#ifndef UNICODE
+#define UNICODE
+#define _UNICODE
+#endif
 #include <orosi/software.h>
 
 #include <commctrl.h>
@@ -208,7 +213,7 @@ HICON load_program_icon(const sw::InstalledProgram& p, bool large)
 
 void add_icons(Page& page, Row& row)
 {
-    HICON fallback = LoadIconW(nullptr, IDI_APPLICATION);
+    HICON fallback = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
     HICON little = load_program_icon(row.program, false);
     HICON big = load_program_icon(row.program, true);
     row.icon = ImageList_AddIcon(page.small_icons, little ? little : fallback);
@@ -941,7 +946,7 @@ void run_page(HINSTANCE instance)
     cls.lpfnWndProc = window_proc;
     cls.hInstance = instance;
     cls.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_CPLSYSTEM));
-    cls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    cls.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
     cls.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
     cls.lpszClassName = window_class;
     if (!RegisterClassExW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
