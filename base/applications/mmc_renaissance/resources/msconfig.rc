@@ -10,9 +10,9 @@ FONT 8,"MS Shell Dlg"
 BEGIN
  GROUPBOX "Startup selection",-1,9,11,351,144
  AUTORADIOBUTTON "&Normal startup",2001,17,23,300,10,WS_GROUP|WS_TABSTOP
- LTEXT "Load all device drivers and services",-1,29,34,280,9,NOT WS_GROUP
+ LTEXT "Load all device drivers and services",-1,29,34,280,9
  AUTORADIOBUTTON "&Diagnostic startup",2002,17,49,300,10
- LTEXT "Load basic devices and services only",-1,29,60,280,9,NOT WS_GROUP
+ LTEXT "Load basic devices and services only",-1,29,60,280,9
  AUTORADIOBUTTON "S&elective startup",2003,17,75,300,10
  AUTOCHECKBOX "Load s&ystem services",2004,37,89,280,10,WS_GROUP|WS_TABSTOP
  AUTOCHECKBOX "Load st&artup items",2005,37,102,280,10
@@ -138,7 +138,7 @@ BEGIN
  LTEXT "Options of Orosi that System Properties of Windows 11 does not have.",-1,9,8,351,18
  GROUPBOX "System type that applications see",-1,9,29,351,68
  AUTORADIOBUTTON "&Desktop",2701,17,41,320,10,WS_GROUP|WS_TABSTOP
- LTEXT "Applications detect a desktop edition. Recommended.",-1,29,52,320,9,NOT WS_GROUP
+ LTEXT "Applications detect a desktop edition. Recommended.",-1,29,52,320,9
  AUTORADIOBUTTON "&Server",2702,17,67,320,10
  LTEXT "Applications detect a server edition.",-1,29,78,320,9
  LTEXT "Changes apply to programs that you open afterwards.",-1,9,106,351,18
@@ -225,9 +225,9 @@ FONT 8,"MS Shell Dlg"
 BEGIN
  GROUPBOX "Selección de inicio",-1,9,11,351,144
  AUTORADIOBUTTON "Inicio &normal",2001,17,23,300,10,WS_GROUP|WS_TABSTOP
- LTEXT "Cargar todos los controladores de dispositivos y servicios",-1,29,34,280,9,NOT WS_GROUP
+ LTEXT "Cargar todos los controladores de dispositivos y servicios",-1,29,34,280,9
  AUTORADIOBUTTON "Inicio con &diagnóstico",2002,17,49,300,10
- LTEXT "Cargar solo los dispositivos y servicios básicos",-1,29,60,280,9,NOT WS_GROUP
+ LTEXT "Cargar solo los dispositivos y servicios básicos",-1,29,60,280,9
  AUTORADIOBUTTON "Inicio s&electivo",2003,17,75,300,10
  AUTOCHECKBOX "Cargar servicios del s&istema",2004,37,89,280,10,WS_GROUP|WS_TABSTOP
  AUTOCHECKBOX "C&argar elementos de inicio",2005,37,102,280,10
@@ -243,19 +243,19 @@ BEGIN
  PUSHBUTTON "E&stablecer como predet.",2102,97,71,92,11
  PUSHBUTTON "&Eliminar",2114,193,71,66,11
  GROUPBOX "Opciones de arranque",-1,9,91,251,67
- AUTOCHECKBOX "Arranque a prueba de e&rrores",2104,20,103,118,10,WS_GROUP|WS_TABSTOP
- AUTORADIOBUTTON "&Mínimo",2105,33,114,105,10,WS_GROUP|WS_TABSTOP
- AUTORADIOBUTTON "S&hell alterno",2106,33,125,105,10
- AUTORADIOBUTTON "Re&parar Active Directory",2115,33,136,105,10
- AUTORADIOBUTTON "R&ed",2107,33,147,105,10
- AUTOCHECKBOX "Sin arranque de G&UI",2108,140,103,119,10,WS_GROUP|WS_TABSTOP
- AUTOCHECKBOX "Registro de arran&que",2109,140,114,119,10
- AUTOCHECKBOX "V&ídeo base",2110,140,125,119,10
- AUTOCHECKBOX "In&formación de arranque del SO",2111,140,136,119,10
+ AUTOCHECKBOX "Arranque a prueba de e&rrores",2104,20,103,122,10,WS_GROUP|WS_TABSTOP
+ AUTORADIOBUTTON "&Mínimo",2105,33,114,90,10,WS_GROUP|WS_TABSTOP
+ AUTORADIOBUTTON "S&hell alterno",2106,33,125,90,10
+ AUTORADIOBUTTON "Re&parar Active Directory",2115,33,136,90,10
+ AUTORADIOBUTTON "R&ed",2107,33,147,90,10
+ AUTOCHECKBOX "Sin arranque de G&UI",2108,147,103,100,10,WS_GROUP|WS_TABSTOP
+ AUTOCHECKBOX "Registro de arran&que",2109,147,114,100,10
+ AUTOCHECKBOX "V&ídeo base",2110,147,125,100,10
+ AUTOCHECKBOX "In&formación de arranque del SO",2111,147,136,100,10
  LTEXT "&Tiempo de espera:",-1,263,86,95,9
  EDITTEXT 2103,263,96,45,11,ES_NUMBER|ES_AUTOHSCROLL
  LTEXT "segundos",-1,312,98,40,9
- AUTOCHECKBOX "Convertir en permanente toda la confi&guración de arranque",2116,264,125,100,30,BS_MULTILINE|BS_TOP
+ AUTOCHECKBOX "Convertir en permanente toda la confi&guración de arranque",2116,264,135,100,20,BS_MULTILINE|BS_TOP
  LTEXT "",2112,9,160,351,1
 END
 22 DIALOGEX 0,0,369,162
@@ -353,7 +353,7 @@ BEGIN
  LTEXT "Opciones propias de Orosi que Windows 11 no tiene en Propiedades del sistema.",-1,9,8,351,18
  GROUPBOX "Tipo de sistema que ven las aplicaciones",-1,9,29,351,68
  AUTORADIOBUTTON "E&quipo de escritorio",2701,17,41,320,10,WS_GROUP|WS_TABSTOP
- LTEXT "Las aplicaciones detectan una edición de escritorio. Recomendado.",-1,29,52,320,9,NOT WS_GROUP
+ LTEXT "Las aplicaciones detectan una edición de escritorio. Recomendado.",-1,29,52,320,9
  AUTORADIOBUTTON "&Servidor",2702,17,67,320,10
  LTEXT "Las aplicaciones detectan una edición de servidor.",-1,29,78,320,9
  LTEXT "Los cambios se aplican a los programas que abra después.",-1,9,106,351,18
