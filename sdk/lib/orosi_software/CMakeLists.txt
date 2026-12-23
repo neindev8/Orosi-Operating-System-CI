@@ -15,3 +15,8 @@ target_compile_definitions(orosi_software PUBLIC UNICODE _UNICODE NOMINMAX)
 target_include_directories(orosi_software PUBLIC include)
 target_link_libraries(orosi_software cppstl17 cpprt)
 add_dependencies(orosi_software psdk)
+
+# The MSVC runtime implements std::stop_token waits with WaitOnAddress
+if(MSVC)
+    target_link_libraries(orosi_software libkernelbase)
+endif()
