@@ -1947,6 +1947,23 @@ IntApplyProcessStart(PPROCESSINFO ppi)
    IntFreeProcessStart(Start);
 }
 
+/* The user pressed a key or a button in ppiInput: starts from before that no longer bring their windows to the front */
+VOID FASTCALL
+IntEndStartForeground(PPROCESSINFO ppiInput)
+{
+   PLIST_ENTRY Entry;
+   PPROCESSINFO ppi;
+
+   for (ppi = gppiList; ppi; ppi = ppi->ppiNext)
+   {
+      if (ppi != ppiInput)
+         ppi->W32PF_flags &= ~W32PF_ALLOWFOREGROUNDACTIVATE;
+   }
+
+   for (Entry = gProcessStartList.Flink; Entry != &gProcessStartList; Entry = Entry->Flink)
+      CONTAINING_RECORD(Entry, USER_PROCESS_START, ListEntry)->AllowForeground = FALSE;
+}
+
 NTSTATUS FASTCALL
 IntSetConsoleForeground(PEPROCESS Process, BOOL Foreground)
 {

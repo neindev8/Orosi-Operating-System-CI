@@ -1408,6 +1408,9 @@ ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD d
         }
         if (Wnd) pti = Wnd->head.pti;
 
+        if (bIsDown && !bWasSimpleDown)
+            IntEndStartForeground(pti->ppi);
+
         /* Init message */
         Msg.hwnd = Wnd ? UserHMGetHandle(Wnd) : NULL;
         if (bPacket)

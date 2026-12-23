@@ -314,7 +314,7 @@ Directory::LoadDirectNode(_In_ ULONG Depth,
 
         IndexRecordSize = BytesPerIndexRecord(DiskVolume);
         AllocationUnit = IndexRecordSize < BytesPerCluster(DiskVolume)
-            ? DiskVolume->BytesPerSector
+            ? 512
             : BytesPerCluster(DiskVolume);
         if (IndexRecordSize == 0 ||
             AllocationUnit == 0 ||

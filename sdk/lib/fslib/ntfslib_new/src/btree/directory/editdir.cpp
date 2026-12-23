@@ -3124,17 +3124,14 @@ Directory::PushDownResidentRoot(
             ATTRDEF_COLLATION_FILENAME ||
         IndexRoot->BytesPerIndexRec !=
             IndexRecordSize ||
-        IndexRoot->ClusPerIndexRec !=
-            (UCHAR)
-                DiskVolume->
-                    ClustersPerIndexRecord)
+        !IsValidBlocksPerIndexRecord(DiskVolume, IndexRoot->ClusPerIndexRec))
     {
         return STATUS_FILE_CORRUPT_ERROR;
     }
     AllocationUnit =
         IndexRecordSize <
             BytesPerCluster(DiskVolume)
-            ? DiskVolume->BytesPerSector
+            ? 512
             : BytesPerCluster(DiskVolume);
     if (AllocationUnit == 0 ||
         IndexRecordSize % AllocationUnit != 0 ||
@@ -3276,10 +3273,7 @@ Directory::AddIndexEntryInner(
             Key->CollationRule ||
         IndexRoot->BytesPerIndexRec !=
             IndexRecordSize ||
-        IndexRoot->ClusPerIndexRec !=
-            (UCHAR)
-                DiskVolume->
-                    ClustersPerIndexRecord)
+        !IsValidBlocksPerIndexRecord(DiskVolume, IndexRoot->ClusPerIndexRec))
     {
         Status = STATUS_FILE_CORRUPT_ERROR;
         goto Done;
@@ -3287,7 +3281,7 @@ Directory::AddIndexEntryInner(
     AllocationUnit =
         IndexRecordSize <
             BytesPerCluster(DiskVolume)
-            ? DiskVolume->BytesPerSector
+            ? 512
             : BytesPerCluster(DiskVolume);
     if (AllocationUnit == 0 ||
         IndexRecordSize % AllocationUnit != 0)
@@ -3690,7 +3684,7 @@ Directory::RedirectFileName(
     if (!RootOwner || IndexRecordSize != BytesPerIndexRecord(DiskVolume))
         return STATUS_FILE_CORRUPT_ERROR;
     AllocationUnit = IndexRecordSize < BytesPerCluster(DiskVolume)
-        ? DiskVolume->BytesPerSector : BytesPerCluster(DiskVolume);
+        ? 512 : BytesPerCluster(DiskVolume);
 
     Name = NtfsMakeCountedUnicodeString(NewValue->Name, NewValue->NameLength * sizeof(WCHAR));
     Key.CollationRule = ATTRDEF_COLLATION_FILENAME;
@@ -4732,7 +4726,7 @@ Directory::RemoveIndexEntryInner(
     AllocationUnit =
         IndexRecordSize <
             BytesPerCluster(DiskVolume)
-            ? DiskVolume->BytesPerSector
+            ? 512
             : BytesPerCluster(DiskVolume);
     if (AllocationUnit == 0 ||
         IndexRecordSize % AllocationUnit != 0)

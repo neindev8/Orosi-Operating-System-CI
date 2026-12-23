@@ -601,28 +601,33 @@ done:
    if (WndTo) UserDerefObjectCo(WndTo);
 }
 
+/* The size decides, not the position: a moved window still counts as filling the work area */
+static BOOL
+IntMaximizedFillsWorkArea(PWND Wnd)
+{
+   PMONITOR pmonitor;
+
+   if ((Wnd->style & (WS_MAXIMIZE | WS_MINIMIZE)) != WS_MAXIMIZE)
+      return FALSE;
+   if (Wnd->spwndParent && !UserIsDesktopWindow(Wnd->spwndParent))
+      return FALSE;
+
+   pmonitor = UserMonitorFromRect(&Wnd->rcWindow, MONITOR_DEFAULTTOPRIMARY);
+   return pmonitor &&
+          Wnd->rcWindow.right - Wnd->rcWindow.left >= pmonitor->rcWork.right - pmonitor->rcWork.left &&
+          Wnd->rcWindow.bottom - Wnd->rcWindow.top >= pmonitor->rcWork.bottom - pmonitor->rcWork.top;
+}
+
 static VOID
 IntUpdateMaximizedPos(PWND Wnd)
 {
-   RECTL WorkArea = {0};
-
    if (Wnd->spwndParent && !UserIsDesktopWindow(Wnd->spwndParent))
       return;
 
    if (Wnd->style & WS_MAXIMIZE)
    {
-      if (!(Wnd->style & WS_MINIMIZE))
-      {
-         PMONITOR pmonitor = UserMonitorFromRect(&Wnd->rcWindow, MONITOR_DEFAULTTOPRIMARY);
-         if (pmonitor)
-            WorkArea = pmonitor->rcWork;
-      }
-
-      if (Wnd->rcWindow.left <= WorkArea.left && Wnd->rcWindow.top <= WorkArea.top &&
-          Wnd->rcWindow.right >= WorkArea.right && Wnd->rcWindow.bottom >= WorkArea.bottom)
-      {
+      if (IntMaximizedFillsWorkArea(Wnd))
          Wnd->InternalPos.MaxPos.x = Wnd->InternalPos.MaxPos.y = -1;
-      }
    }
    else
    {
@@ -781,10 +786,16 @@ IntSetWindowPlacement(PWND Wnd, WINDOWPLACEMENT *wpl, UINT Flags)
    UINT SWP_Flags;
 
    if ( Flags & PLACE_MIN) make_point_onscreen( &wpl->ptMinPosition );
-   if ( Flags & PLACE_MAX) make_point_onscreen( &wpl->ptMaxPosition );
    if ( Flags & PLACE_RECT) make_rect_onscreen( &wpl->rcNormalPosition );
 
    if (!Wnd || Wnd == Wnd->head.rpdesk->pDeskInfo->spwnd) return FALSE;
+
+   /* (-1,-1) means that no position is set; the position of a child is relative to its parent */
+   if ((Flags & PLACE_MAX) && !EMPTYPOINT(wpl->ptMaxPosition) &&
+       (!Wnd->spwndParent || UserIsDesktopWindow(Wnd->spwndParent)))
+   {
+      make_point_onscreen(&wpl->ptMaxPosition);
+   }
 
    if (!Wnd->InternalPosInitialized)
       WinPosInitInternalPos(Wnd, &Wnd->rcWindow);
@@ -811,7 +822,7 @@ IntSetWindowPlacement(PWND Wnd, WINDOWPLACEMENT *wpl, UINT Flags)
    }
    else if (Wnd->style & WS_MAXIMIZE )
    {
-      if (Flags & PLACE_MAX)
+      if ((Flags & PLACE_MAX) && !EMPTYPOINT(wpl->ptMaxPosition) && !IntMaximizedFillsWorkArea(Wnd))
       {
          co_WinPosSetWindowPos(Wnd, HWND_TOP,
                                wpl->ptMaxPosition.x, wpl->ptMaxPosition.y, 0, 0,
@@ -4627,7 +4638,8 @@ NtUserGetWindowPlacement(HWND hWnd,
    if (UserDpiIsVirtualCaller())
    {
       UserDpiPointToLogical(&Safepl.ptMinPosition);
-      UserDpiPointToLogical(&Safepl.ptMaxPosition);
+      if (!EMPTYPOINT(Safepl.ptMaxPosition))
+         UserDpiPointToLogical(&Safepl.ptMaxPosition);
       UserDpiRectToLogical(&Safepl.rcNormalPosition);
    }
 
@@ -5081,7 +5093,8 @@ NtUserSetWindowPlacement(HWND hWnd,
     if (UserDpiIsVirtualCaller())
     {
         UserDpiPointToPhysical(&Safepl.ptMinPosition);
-        UserDpiPointToPhysical(&Safepl.ptMaxPosition);
+        if (!EMPTYPOINT(Safepl.ptMaxPosition))
+            UserDpiPointToPhysical(&Safepl.ptMaxPosition);
         UserDpiRectToPhysical(&Safepl.rcNormalPosition);
     }
 

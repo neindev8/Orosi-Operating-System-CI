@@ -879,8 +879,7 @@ FindSecurityDescriptorLocation(
         IndexRecordSize != BytesPerIndexRecord(DiskVolume) ||
         IndexRecordSize < sizeof(IndexBuffer) ||
         IndexRecordSize % DiskVolume->BytesPerSector != 0 ||
-        IndexRoot->ClusPerIndexRec !=
-            (UCHAR)DiskVolume->ClustersPerIndexRecord)
+        !IsValidBlocksPerIndexRecord(DiskVolume, IndexRoot->ClusPerIndexRec))
     {
         return STATUS_FILE_CORRUPT_ERROR;
     }
@@ -946,7 +945,7 @@ FindSecurityDescriptorLocation(
 
         AllocationUnit =
             IndexRecordSize < BytesPerCluster(DiskVolume)
-                ? DiskVolume->BytesPerSector
+                ? 512
                 : BytesPerCluster(DiskVolume);
         if (AllocationUnit == 0 ||
             ChildVCN > MaximumValue / AllocationUnit)
@@ -1546,15 +1545,14 @@ LoadSecureIndex(
         Index->RecordSize != BytesPerIndexRecord(DiskVolume) ||
         Index->RecordSize < sizeof(IndexBuffer) ||
         Index->RecordSize % DiskVolume->BytesPerSector != 0 ||
-        Root->ClusPerIndexRec !=
-            (UCHAR)DiskVolume->ClustersPerIndexRecord)
+        !IsValidBlocksPerIndexRecord(DiskVolume, Root->ClusPerIndexRec))
     {
         return STATUS_FILE_CORRUPT_ERROR;
     }
 
     Index->AllocationUnit =
         Index->RecordSize < BytesPerCluster(DiskVolume)
-            ? DiskVolume->BytesPerSector
+            ? 512
             : BytesPerCluster(DiskVolume);
     Index->Allocation = SecureFile->GetAttribute(
         TypeIndexAllocation,
@@ -1970,6 +1968,42 @@ WriteSdsRange(
     return Status;
 }
 
+/* The stream size includes the duplicate mirror tail, so a new record lands below the old end: put overwritten bytes back, then shrink. */
+static NTSTATUS
+RollbackSdsAppend(
+    _In_ PFileRecord SecureFile,
+    _In_ ULONGLONG OriginalSize,
+    _In_ ULONGLONG OverwriteOffset,
+    _In_opt_ const UCHAR* Saved,
+    _In_ ULONG SavedLength)
+{
+    LARGE_INTEGER WriteOffset;
+    ULONG WriteLength;
+    NTSTATUS RestoreStatus;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    if (Saved && SavedLength)
+    {
+        WriteLength = SavedLength;
+        WriteOffset.QuadPart = (LONGLONG)OverwriteOffset;
+        RestoreStatus = SecureFile->WriteFileData(
+            TypeData,
+            const_cast<PWSTR>(NtfsSdsName),
+            const_cast<PUCHAR>(Saved),
+            &WriteLength,
+            &WriteOffset);
+        if (!NT_SUCCESS(RestoreStatus))
+            Status = RestoreStatus;
+    }
+    RestoreStatus = SecureFile->SetFileDataSize(
+        TypeData,
+        const_cast<PWSTR>(NtfsSdsName),
+        OriginalSize);
+    if (!NT_SUCCESS(RestoreStatus) && NT_SUCCESS(Status))
+        Status = RestoreStatus;
+    return Status;
+}
+
 static void
 WriteSecurityLocation(
     _Out_writes_bytes_(NTFS_SECURITY_DESCRIPTOR_HEADER_SIZE) PUCHAR Data,
@@ -2004,6 +2038,7 @@ Volume::AssignSecurityId(
     PIndexEntry SdhEntry = NULL;
     PUCHAR Scratch = NULL;
     PUCHAR Record = NULL;
+    PUCHAR Saved = NULL;
     IndexSearchKey Key;
     UCHAR KeyValue[2 * sizeof(ULONG)];
     ULONGLONG SdsSize;
@@ -2011,9 +2046,11 @@ Volume::AssignSecurityId(
     ULONG SdhRootBytes;
     ULONG SiiRootBytes;
     ULONG RecordLength;
+    ULONG SavedLength = 0;
     ULONG Hash;
     BOOLEAN HaveLast;
     NTSTATUS Status;
+    NTSTATUS RollbackStatus;
 
     if (!Descriptor || !SecurityId)
         return STATUS_INVALID_PARAMETER;
@@ -2122,6 +2159,37 @@ Volume::AssignSecurityId(
                   Descriptor,
                   DescriptorLength);
 
+    if (Location.Offset < SdsSize)
+    {
+        ULONG Needed = (ULONG)min((ULONGLONG)RecordLength,
+                                  SdsSize - Location.Offset);
+        /* CopyData counts Length down to the bytes still requested. */
+        ULONG Remaining = Needed;
+
+        ASSERT(Location.Offset + NTFS_SDS_DUPLICATE_OFFSET >= SdsSize);
+
+        Saved = new(PagedPool, TAG_NTFS) UCHAR[Needed];
+        if (!Saved)
+        {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            goto Done;
+        }
+        Status = SecureFile->CopyData(
+            TypeData,
+            const_cast<PWSTR>(NtfsSdsName),
+            Saved,
+            &Remaining,
+            Location.Offset);
+        if (!NT_SUCCESS(Status))
+            goto Done;
+        if (Remaining != 0)
+        {
+            Status = STATUS_FILE_CORRUPT_ERROR;
+            goto Done;
+        }
+        SavedLength = Needed;
+    }
+
     Status = WriteSdsRange(SecureFile, Location.Offset, Record, RecordLength);
     if (NT_SUCCESS(Status))
     {
@@ -2131,7 +2199,7 @@ Volume::AssignSecurityId(
                                RecordLength);
     }
     if (!NT_SUCCESS(Status))
-        goto Done;
+        goto RollbackAppend;
 
     RtlZeroMemory(SiiEntry, SiiEntryLength);
     SiiEntry->Data.ViewIndex.DataOffset =
@@ -2181,14 +2249,42 @@ Volume::AssignSecurityId(
             Key.ValueLength = 2 * sizeof(ULONG);
             Status = SecureIndex.AddIndexEntry(SecureFile, NtfsSdhName, 0,
                                                &Key, SdhEntry, SdhEntryLength);
+            if (!NT_SUCCESS(Status))
+            {
+                RtlCopyMemory(KeyValue, &Location.SecurityId, sizeof(ULONG));
+                Key.CollationRule = ATTRDEF_COLLATION_ULONG;
+                Key.ValueLength = sizeof(ULONG);
+                RollbackStatus = SecureIndex.RemoveIndexEntry(
+                    SecureFile, NtfsSiiName, 0, &Key, 0);
+                if (!NT_SUCCESS(RollbackStatus))
+                {
+                    DPRINT1(
+                        "AssignSecurityId: $SII undo failed 0x%lx\n",
+                        RollbackStatus);
+                }
+            }
         }
     }
-    if (NT_SUCCESS(Status))
-        *SecurityId = Location.SecurityId;
+    if (!NT_SUCCESS(Status))
+        goto RollbackAppend;
+    *SecurityId = Location.SecurityId;
+    goto Done;
+
+RollbackAppend:
+    RollbackStatus = RollbackSdsAppend(SecureFile, SdsSize, Location.Offset,
+                                       Saved, SavedLength);
+    if (!NT_SUCCESS(RollbackStatus))
+    {
+        DPRINT1(
+            "AssignSecurityId: $SDS undo failed 0x%lx after 0x%lx\n",
+            RollbackStatus,
+            Status);
+    }
 
 Done:
     if (NT_SUCCESS(Status) && *SecurityId != 0)
         CacheSecurityDescriptor(*SecurityId, Descriptor, DescriptorLength, Hash);
+    delete[] Saved;
     delete[] reinterpret_cast<PUCHAR>(SdhEntry);
     delete[] reinterpret_cast<PUCHAR>(SiiEntry);
     delete[] Record;

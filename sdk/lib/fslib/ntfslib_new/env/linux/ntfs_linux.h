@@ -28,6 +28,16 @@ NtfsDiskInitializeLinuxWritable(
 void
 NtfsDiskCloseLinux(void);
 
+/*
+ * Test-only fault injection: the next volume write that intersects
+ * [Offset, Offset + Length) fails with STATUS_DISK_FULL, then the hook
+ * disarms itself. Pass Length 0 to disarm.
+ */
+void
+NtfsDiskTestFailWrites(
+    _In_ ULONGLONG Offset,
+    _In_ ULONGLONG Length);
+
 #ifdef __cplusplus
 }
 #endif

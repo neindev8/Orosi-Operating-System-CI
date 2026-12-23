@@ -34,5 +34,11 @@ InstallSystemBootFiles(
     _In_ ULONG_PTR Options,
     _Out_opt_ PBOOLEAN FallbackKept);
 
+BOOLEAN
+NTAPI
+BcdStoreNamesPartition(
+    _In_ PCWSTR SystemPath,
+    _In_ PCWSTR OsPath);
+
 
 /* EOF */

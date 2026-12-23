@@ -16,6 +16,7 @@
 #include "inicache.h"
 
 #include "setuplib.h"
+#include "bootsup.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -647,7 +648,7 @@ LoadSetupInf(
     return ERROR_SUCCESS;
 }
 
-/* Whether Setup can look into the partition and finds a FreeLoader store at its root */
+/* Whether Setup can look into the partition and finds a boot store: freeldr.ini, or the BCD store of a UEFI installation */
 static BOOLEAN
 HoldsBootLoaderStore(
     _In_ PPARTENTRY PartEntry)
@@ -657,14 +658,16 @@ HoldsBootLoaderStore(
     {
         return FALSE;
     }
-    return DoesFileExist_2(PartEntry->DeviceName, L"freeldr.ini");
+    return DoesFileExist_2(PartEntry->DeviceName, L"freeldr.ini") ||
+           DoesFileExist_2(PartEntry->DeviceName, L"EFI\\Orosi\\Boot\\BCD");
 }
 
 /**
  * @brief
  * Find the system partition an installed copy already boots from:
- * the active partition of its disk when that one holds its freeldr.ini,
- * otherwise the install partition itself when it does.
+ * the active partition of its disk when that one holds a boot store,
+ * otherwise the install partition itself when it does,
+ * otherwise the EFI partition of another fixed disk whose store starts this copy.
  *
  * @return
  * The partition, or NULL when the installed copy has no boot store
@@ -676,20 +679,50 @@ FindInstalledSystemPartition(
     _In_ PPARTENTRY InstallPartition)
 {
     PDISKENTRY DiskEntry = InstallPartition->DiskEntry;
-    PLIST_ENTRY Entry;
+    PPARTLIST List = DiskEntry->PartList;
+    PLIST_ENTRY Disk, Entry;
     PPARTENTRY PartEntry;
+    BOOLEAN HasSystemPartition = FALSE;
 
     for (Entry = DiskEntry->PrimaryPartListHead.Flink;
          Entry != &DiskEntry->PrimaryPartListHead;
          Entry = Entry->Flink)
     {
         PartEntry = CONTAINING_RECORD(Entry, PARTENTRY, ListEntry);
-        if (IsPartitionActive(PartEntry) && HoldsBootLoaderStore(PartEntry))
+        if (!IsPartitionActive(PartEntry))
+            continue;
+        if (HoldsBootLoaderStore(PartEntry))
             return PartEntry;
+        HasSystemPartition = TRUE;
     }
 
     if (HoldsBootLoaderStore(InstallPartition))
         return InstallPartition;
+
+    if (!IsUefiFirmware())
+        return NULL;
+
+    for (Disk = List->DiskListHead.Flink; Disk != &List->DiskListHead; Disk = Disk->Flink)
+    {
+        DiskEntry = CONTAINING_RECORD(Disk, DISKENTRY, ListEntry);
+        if (DiskEntry == InstallPartition->DiskEntry || DiskEntry->BootMedium ||
+            DiskEntry->MediaType != FixedMedia || (DiskEntry->UsbDisk && HasSystemPartition))
+        {
+            continue;
+        }
+
+        for (Entry = DiskEntry->PrimaryPartListHead.Flink;
+             Entry != &DiskEntry->PrimaryPartListHead;
+             Entry = Entry->Flink)
+        {
+            PartEntry = CONTAINING_RECORD(Entry, PARTENTRY, ListEntry);
+            if (IsPartitionActive(PartEntry) && HoldsBootLoaderStore(PartEntry) &&
+                BcdStoreNamesPartition(PartEntry->DeviceName, InstallPartition->DeviceName))
+            {
+                return PartEntry;
+            }
+        }
+    }
 
     return NULL;
 }
@@ -721,6 +754,13 @@ InitSystemPartition(
                                                        FALSE,
                                                        InstallPartition->DiskEntry,
                                                        InstallPartition);
+        /* An EFI partition on the disk we install to needs no question, whichever disk the list started from */
+        if (SystemPartition && SystemPartition->DiskEntry == InstallPartition->DiskEntry &&
+            SystemPartition->DiskEntry->DiskStyle == PARTITION_STYLE_GPT && IsUefiFirmware())
+        {
+            PartitionList->SystemPartition = SystemPartition;
+        }
+
         /* Use the original system partition as the old active partition hint */
         OldActivePart = PartitionList->SystemPartition;
 

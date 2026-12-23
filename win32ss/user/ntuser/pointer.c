@@ -754,6 +754,7 @@ PointerDefWindowProc(
         Route->PromotionState = PointerPromotionPending;
         Route->DownPoint = Pt;
         Route->DownTime = Info->pointerInfo.dwTime;
+        IntEndStartForeground(pti->ppi);
         return;
     }
 

@@ -871,6 +871,12 @@ co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook
               IntCoalesceMouseMove(pti);
            }
 
+           if (Msg->message == WM_LBUTTONDOWN || Msg->message == WM_RBUTTONDOWN ||
+               Msg->message == WM_MBUTTONDOWN || Msg->message == WM_XBUTTONDOWN)
+           {
+               IntEndStartForeground(pti->ppi);
+           }
+
            TRACE("Posting mouse message to hwnd=%p!\n", UserHMGetHandle(pwnd));
            MsqPostMessageEx(pti, Msg, TRUE, QS_MOUSEBUTTON, 0, dwExtraInfo, &gMouseInputSource);
        }

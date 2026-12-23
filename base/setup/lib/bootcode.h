@@ -18,6 +18,10 @@ typedef struct _BOOTCODE
     ULONG Length;
 } BOOTCODE, *PBOOTCODE;
 
+ULONG
+GetBootCodeSectorSize(
+    IN HANDLE FileHandle);
+
 NTSTATUS
 ReadBootCodeByHandle(
     IN OUT PBOOTCODE BootCodeInfo,

@@ -109,6 +109,7 @@ typedef struct _DISKENTRY
 
     MEDIA_TYPE MediaType;   /* FixedMedia or RemovableMedia */
     BOOLEAN BootMedium;
+    BOOLEAN UsbDisk;        /* on the USB bus, also when it reports itself as fixed */
 
     /* Disk geometry */
 
