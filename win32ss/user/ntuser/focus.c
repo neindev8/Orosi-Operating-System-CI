@@ -1155,6 +1155,7 @@ co_IntSetActiveWindow(
    PTHREADINFO pti;
    PUSER_MESSAGE_QUEUE ThreadQueue;
    PWND pWndChg, WndPrev; // State changes.
+   PWND FocusBefore;
    HWND hWndPrev;
    HWND hWnd = 0;
    BOOL InAAPM;
@@ -1283,14 +1284,26 @@ co_IntSetActiveWindow(
 
    WndPrev = VerifyWnd(ThreadQueue->spwndActivePrev); // Now should be set but verify it again.
 
+   /* The application may move the focus while handling WM_ACTIVATE; capture
+      the focus now so the forced focus move below can tell a redirect apart
+      from the unchanged state. */
+   FocusBefore = ThreadQueue->spwndFocus;
+
    InAAPM = co_IntSendActivateMessages(WndPrev, Wnd, bMouse, Async);
 
    /* now change focus if necessary */
    //// Fixes CORE-6452 allows setting focus on window.
    if (bFocus && !(ThreadQueue->QF_flags & QF_FOCUSNULLSINCEACTIVE))
    {
+      if (ThreadQueue->spwndFocus && ThreadQueue->spwndFocus != FocusBefore)
+      {
+         /* Focus already moved while handling WM_ACTIVATE (the application
+            redirected it, e.g. Gecko returning focus to its document when the
+            fullscreen transition window activates). Respect the redirect and
+            do not force the focus to the newly active window. */
+      }
       /* Do not change focus if the window is no longer active */
-      if (pti->MessageQueue->spwndActive != IntGetNonChildAncestor(pti->MessageQueue->spwndFocus))
+      else if (pti->MessageQueue->spwndActive != IntGetNonChildAncestor(pti->MessageQueue->spwndFocus))
       {
          PWND pWndSend = pti->MessageQueue->spwndActive;
          // Clear focus if the active window is minimized.
