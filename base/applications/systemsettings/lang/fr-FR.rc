@@ -815,3 +815,10 @@ BEGIN
     IDS_OU_EXPORT_DESC "Save the update log to a file"
     IDS_OU_ADMIN_NOTE "Changing updates asks for administrator permission."
 END
+
+STRINGTABLE
+BEGIN
+    IDS_REPAIR "Réparer"
+    IDS_APP_ACTION_FAILED "Impossible de terminer l'opération. Ouvrez Programmes et fonctionnalités dans le Panneau de configuration pour plus de détails."
+    IDS_APPS_PARTIAL "Certaines applications n'ont pas pu être lues ; la liste est peut-être incomplète."
+END

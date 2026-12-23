@@ -847,3 +847,10 @@ BEGIN
     IDS_OU_EXPORT_DESC "Save the update log to a file"
     IDS_OU_ADMIN_NOTE "Changing updates asks for administrator permission."
 END
+
+STRINGTABLE
+BEGIN
+    IDS_REPAIR "修复"
+    IDS_APP_ACTION_FAILED "无法完成该操作。请在控制面板中打开“程序和功能”查看详细信息。"
+    IDS_APPS_PARTIAL "无法读取某些应用，此列表可能不完整。"
+END

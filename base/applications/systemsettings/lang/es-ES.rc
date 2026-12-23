@@ -887,3 +887,10 @@ BEGIN
     IDS_OU_EXPORT_DESC "Guarda el registro de actualizaciones en un archivo"
     IDS_OU_ADMIN_NOTE "Cambiar las actualizaciones pide permiso de administrador."
 END
+
+STRINGTABLE
+BEGIN
+    IDS_REPAIR "Reparar"
+    IDS_APP_ACTION_FAILED "No se pudo completar la operación. Abre Programas y características en el Panel de control para ver los detalles."
+    IDS_APPS_PARTIAL "No se pudieron leer algunas aplicaciones; puede que la lista esté incompleta."
+END

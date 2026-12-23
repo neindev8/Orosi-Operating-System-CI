@@ -5,6 +5,7 @@
  * COPYRIGHT:   Copyright 2026 Leeway Open Software
  */
 
+#define NOMINMAX
 #include <orosi/software.h>
 
 #include <commctrl.h>
