@@ -8,6 +8,7 @@
 #include <winioctl.h>
 #include <ntddvdeo.h>
 #include <reactos/rddm/rxgkmonitor.h>
+#include <powersetting.h>
 
 static VOID TrayNotifCenter_Open(HWND hwndCalendar);
 static VOID TrayNotifCenter_Close(VOID);
@@ -5222,20 +5223,64 @@ TfyBrightnessSinkProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
     return DefWindowProcW(hwnd, uMsg, wParam, lParam);
 }
 
+/* Keeps the level in the active power plan, so that it is back after a restart */
+static VOID
+TfyBrightnessSave(int nPercent, BOOL bOnBattery)
+{
+    static const GUID VideoSubgroup =
+        { 0x7516B95F, 0xF776, 0x4464, { 0x8C, 0x53, 0x06, 0x16, 0x7F, 0x40, 0xCC, 0x99 } };
+    static const GUID VideoBrightness =
+        { 0xADED5E82, 0xB909, 0x4619, { 0x99, 0x49, 0xF5, 0xD7, 0x1D, 0xAC, 0x0B, 0xCB } };
+    GUID *pScheme = NULL;
+    DWORD dwSaved, dwError, cb = sizeof(dwSaved);
+
+    if (PowerGetActiveScheme(NULL, &pScheme) != ERROR_SUCCESS || !pScheme)
+        return;
+    if (bOnBattery)
+        dwError = PowerReadDCValue(NULL, pScheme, &VideoSubgroup, &VideoBrightness, NULL, (LPBYTE)&dwSaved, &cb);
+    else
+        dwError = PowerReadACValue(NULL, pScheme, &VideoSubgroup, &VideoBrightness, NULL, (LPBYTE)&dwSaved, &cb);
+    if (dwError != ERROR_SUCCESS || dwSaved != (DWORD)nPercent)
+    {
+        dwError = bOnBattery ? PowerWriteDCValueIndex(NULL, pScheme, &VideoSubgroup, &VideoBrightness, nPercent)
+                             : PowerWriteACValueIndex(NULL, pScheme, &VideoSubgroup, &VideoBrightness, nPercent);
+        if (dwError == ERROR_SUCCESS)
+            PowerSetActiveScheme(NULL, pScheme);
+    }
+    LocalFree(pScheme);
+}
+
+static BOOL
+TfyOnBattery(VOID)
+{
+    SYSTEM_POWER_STATUS Status;
+
+    return GetSystemPowerStatus(&Status) && Status.ACLineStatus == 0;
+}
+
 static DWORD WINAPI
 TfyBrightnessWatchThread(LPVOID lpParameter)
 {
     int nKnown = (int)InterlockedCompareExchange(&g_TfyBrightness, 0, 0);
+    int nSave = -1;
+    BOOL bSaveOnBattery = FALSE;
 
     UNREFERENCED_PARAMETER(lpParameter);
 
     for (;;)
     {
-        DWORD dwWait = WaitForMultipleObjects(g_cTfyBrightnessEvents, g_hTfyBrightnessEvents, FALSE, INFINITE);
+        DWORD dwWait = WaitForMultipleObjects(g_cTfyBrightnessEvents, g_hTfyBrightnessEvents, FALSE,
+                                              nSave >= 0 ? 500 : INFINITE);
         BOOL bKnown;
         int nPercent;
         BOOL bShow;
 
+        if (dwWait == WAIT_TIMEOUT)
+        {
+            TfyBrightnessSave(nSave, bSaveOnBattery);
+            nSave = -1;
+            continue;
+        }
         if (dwWait >= WAIT_OBJECT_0 + g_cTfyBrightnessEvents)
             return 0;
         bKnown = TfyBrightnessQuery(&nPercent);
@@ -5250,6 +5295,8 @@ TfyBrightnessWatchThread(LPVOID lpParameter)
         bShow = (nPercent != nKnown) &&
                 (GetTickCount() - (DWORD)InterlockedCompareExchange(&g_TfyBrightnessSelfTick, 0, 0)) > 1000;
         nKnown = nPercent;
+        nSave = nPercent;
+        bSaveOnBattery = TfyOnBattery();
         PostMessageW(g_hwndTfyBrightnessSink, TFY_WM_BRIGHTNESSCHANGED, bShow, nPercent);
     }
 }
