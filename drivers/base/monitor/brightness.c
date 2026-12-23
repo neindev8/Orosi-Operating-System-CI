@@ -326,7 +326,7 @@ MonitorBrightnessFromAcpi(
     _In_ PMONITOR_DEVICE_EXTENSION DeviceExtension,
     _Inout_ PMONITOR_BRIGHTNESS Brightness)
 {
-    ULONG Values[MONITOR_BRIGHTNESS_LEVELS + 2];
+    ULONG Values[MAXUCHAR + 2];
     ULONG Count, Index, Current;
 
     if (!NT_SUCCESS(MonitorAcpiEvalIntegers(DeviceExtension, "_BCL", Values, RTL_NUMBER_OF(Values), &Count)) || Count < 3)
@@ -826,11 +826,10 @@ MonitorBrightnessStart(
     UNICODE_STRING DeviceName = RTL_CONSTANT_STRING(L"\\Device\\LCD");
     UNICODE_STRING LinkName = RTL_CONSTANT_STRING(L"\\DosDevices\\LCD");
     PRXGK_MONITOR_DESCRIPTOR Descriptor;
-    ULONG Values[MONITOR_BRIGHTNESS_LEVELS + 2];
     PMONITOR_BRIGHTNESS Brightness;
     ULONG Technology;
     NTSTATUS Status;
-    ULONG Count;
+    ULONG First, Count;
 
     PAGED_CODE();
 
@@ -866,8 +865,9 @@ MonitorBrightnessStart(
             Brightness->Source == MonitorBrightnessKmd ? "the display miniport" : "ACPI", Brightness->LevelCount);
     DeviceExtension->Brightness = Brightness;
 
+    /* Evaluating _BCL is what counts here, the list is known */
     if (Brightness->Source == MonitorBrightnessKmd)
-        (VOID)MonitorAcpiEvalIntegers(DeviceExtension, "_BCL", Values, RTL_NUMBER_OF(Values), &Count);
+        (VOID)MonitorAcpiEvalIntegers(DeviceExtension, "_BCL", &First, 1, &Count);
     MonitorAcpiHotkeysStart(DeviceExtension);
 
     Status = PoRegisterPowerSettingCallback(DeviceExtension->DeviceObject, &MonitorGuidAcDcPowerSource,
