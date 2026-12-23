@@ -846,4 +846,11 @@ BEGIN
     IDS_OU_INSTALLPKG_DESC "Add an update package from a file"
     IDS_OU_EXPORT_DESC "Save the update log to a file"
     IDS_OU_ADMIN_NOTE "Changing updates asks for administrator permission."
+    IDS_PAGE_START "スタート"
+    IDS_START_DESC "メニューのスタイル、プレビュー"
+    IDS_START_STYLE "スタート メニューのスタイル"
+    IDS_START_STYLE_DESC "スタート メニューの外観と動作を選びます。変更はすぐに反映されます。"
+    IDS_START_STYLE_WIN11 "Windows 11"
+    IDS_START_STYLE_OROSI "Orosi"
+    IDS_START_STYLE_POLICY "スタート メニューのスタイルは組織によって設定されています。"
 END

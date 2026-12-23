@@ -877,3 +877,10 @@
 #define IDS_OU_INSTALLPKG_DESC           1130
 #define IDS_OU_EXPORT_DESC               1131
 #define IDS_OU_ADMIN_NOTE                1132
+#define IDS_PAGE_START                 1135
+#define IDS_START_DESC                 1136
+#define IDS_START_STYLE                1137
+#define IDS_START_STYLE_DESC           1138
+#define IDS_START_STYLE_WIN11          1139
+#define IDS_START_STYLE_OROSI          1140
+#define IDS_START_STYLE_POLICY         1141
