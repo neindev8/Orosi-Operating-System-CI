@@ -4461,6 +4461,11 @@ co_IntSetWindowLongPtr(HWND hWnd, DWORD Index, LONG_PTR NewValue, BOOL Ansi, ULO
             Style.styleOld = OldValue;
             Style.styleNew = NewValue;
 
+            if ((OldValue ^ NewValue) & WS_VISIBLE)
+                DbgPrint("FOCUSDBG STYLE wnd=%p atom=%04x vischg old=%lx new=%lx pid=%lu\n",
+                         hWnd, Window->pcls->atomClassName, OldValue, NewValue,
+                         HandleToUlong(PsGetCurrentProcessId()));
+
             if (!bAlter)
             {
                 co_IntSendMessage(hWnd, WM_STYLECHANGING, GWL_STYLE, (LPARAM) &Style);
