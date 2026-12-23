@@ -93,5 +93,7 @@
 #define IDS_PF_ERR_FAILED           3041
 #define IDS_PF_EXIT_CODE            3042
 #define IDS_PF_REBOOT               3043
+#define IDS_PF_ERR_DENIED           3044
+#define IDS_PF_ERR_PROMPT_CLOSED    3045
 
 /* EOF */

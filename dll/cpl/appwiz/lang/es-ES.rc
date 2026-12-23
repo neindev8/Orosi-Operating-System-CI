@@ -143,6 +143,8 @@ BEGIN
     IDS_PF_ERR_GONE "Este programa ya no está instalado o su registro cambió. Se actualizó la lista."
     IDS_PF_ERR_REGISTRATION "La información que registró este programa falta o no es válida; no se puede realizar la acción."
     IDS_PF_ERR_FAILED "El instalador del programa indicó que la operación no terminó."
+    IDS_PF_ERR_DENIED "Su cuenta no tiene permiso para hacer este cambio. Pida ayuda a un administrador."
+    IDS_PF_ERR_PROMPT_CLOSED "Se cerró la solicitud de permiso, así que no se cambió nada."
     IDS_PF_EXIT_CODE "Código de salida: %1"
     IDS_PF_REBOOT "Reinicie el equipo para terminar el cambio."
 END

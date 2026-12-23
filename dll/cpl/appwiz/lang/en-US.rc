@@ -133,6 +133,8 @@ BEGIN
     IDS_PF_ERR_GONE "This program is no longer installed, or its registration changed. The list has been refreshed."
     IDS_PF_ERR_REGISTRATION "The information this program registered is missing or not valid, so the action cannot be performed."
     IDS_PF_ERR_FAILED "The program's installer reported that the operation did not finish."
+    IDS_PF_ERR_DENIED "Your account is not allowed to make this change. Ask an administrator."
+    IDS_PF_ERR_PROMPT_CLOSED "The permission prompt was closed, so nothing was changed."
     IDS_PF_EXIT_CODE "Exit code: %1"
     IDS_PF_REBOOT "Restart the computer to finish the change."
 END

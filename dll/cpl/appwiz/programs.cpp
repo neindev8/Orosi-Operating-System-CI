@@ -518,7 +518,12 @@ void run_action(Page& page, sw::Action action)
     page.busy = false;
 
     std::wstring title = text(page, IDS_PF_TITLE);
-    if (result.outcome == sw::Outcome::blocked || result.outcome == sw::Outcome::failed || result.outcome == sw::Outcome::retryable)
+    if (result.outcome == sw::Outcome::elevation_denied)
+    {
+        const UINT reason = result.error == sw::errc::elevation_cancelled ? IDS_PF_ERR_PROMPT_CLOSED : IDS_PF_ERR_DENIED;
+        MessageBoxW(page.window, (program.display_name + L"\n\n" + text(page, reason)).c_str(), title.c_str(), MB_OK | MB_ICONWARNING);
+    }
+    else if (result.outcome == sw::Outcome::blocked || result.outcome == sw::Outcome::failed || result.outcome == sw::Outcome::retryable)
     {
         std::wstring message = program.display_name + L"\n\n" + text(page, failure_text(result));
         if (result.native_exit_code)
