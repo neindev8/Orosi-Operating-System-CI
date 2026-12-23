@@ -1202,6 +1202,11 @@ public:
                     return TaskGroup;
                 }
             }
+
+            // A pin without an AppUserModelID owns the windows of its target exe until one of them names an ID.
+            TaskGroup = FindTargetOnlyPinGroup(pszExePath);
+            if (TaskGroup && !TaskGroup->szAppId[0])
+                return TaskGroup;
             return NULL;
         }
 
