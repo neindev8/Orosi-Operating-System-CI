@@ -59,6 +59,7 @@ static HANDLE PPRegSemaphore = NULL;
 #ifdef __REACTOS__
 static const GUID PowrProfVideoSubgroup = { 0x7516B95F, 0xF776, 0x4464, { 0x8C, 0x53, 0x06, 0x16, 0x7F, 0x40, 0xCC, 0x99 } };
 static const GUID PowrProfVideoPowerdownTimeout = { 0x3C0BC021, 0xC8A8, 0x4E07, { 0xA9, 0x73, 0x6B, 0x14, 0xCB, 0xCB, 0x2B, 0x7E } };
+static const GUID PowrProfVideoBrightness = { 0xADED5E82, 0xB909, 0x4619, { 0x99, 0x49, 0xF5, 0xD7, 0x1D, 0xAC, 0x0B, 0xCB } };
 static const GUID PowrProfSleepSubgroup = { 0x238C9FA8, 0x0AAD, 0x41ED, { 0x83, 0xF4, 0x97, 0xBE, 0x24, 0x2C, 0x8F, 0x20 } };
 static const GUID PowrProfStandbyTimeout = { 0x29F6C1DB, 0x86DA, 0x48C5, { 0x9F, 0xDB, 0xF2, 0xB6, 0x7B, 0x1F, 0x44, 0xDA } };
 static const GUID PowrProfHibernateTimeout = { 0x9D7815A6, 0x7EE4, 0x497E, { 0x88, 0x88, 0x51, 0x5A, 0x05, 0xF0, 0x23, 0x64 } };
@@ -84,6 +85,8 @@ typedef struct _POWRPROF_SCHEME_DEFAULTS
     DWORD DcSleepTimeout;
     DWORD AcDiskTimeout;
     DWORD DcDiskTimeout;
+    DWORD AcBrightness;
+    DWORD DcBrightness;
     LPCWSTR Name;
     LPCWSTR Description;
 } POWRPROF_SCHEME_DEFAULTS;
@@ -112,11 +115,11 @@ static const WCHAR szPersonality[] = L"Personality";
 static const WCHAR szDeleted[] = L"Deleted";
 static const POWRPROF_SCHEME_DEFAULTS PowrProfSchemes[] =
 {
-    {&GUID_TYPICAL_POWER_SAVINGS, 0, 5, 5, 100, 100, 33, 50, 600, 300, 1800, 900, 1200, 600,
+    {&GUID_TYPICAL_POWER_SAVINGS, 0, 5, 5, 100, 100, 33, 50, 600, 300, 1800, 900, 1200, 600, 75, 75,
      L"Balanced", L"Automatically balances performance with energy consumption on capable hardware."},
-    {&GUID_MAX_POWER_SAVINGS, 5, 5, 5, 100, 100, 60, 60, 300, 120, 900, 600, 1200, 300,
+    {&GUID_MAX_POWER_SAVINGS, 5, 5, 5, 100, 100, 60, 60, 300, 120, 900, 600, 1200, 300, 75, 75,
      L"Power saver", L"Saves energy by reducing your computer's performance where possible."},
-    {&GUID_MIN_POWER_SAVINGS, 4, 100, 5, 100, 100, 0, 0, 900, 900, 0, 1200, 1200, 1200,
+    {&GUID_MIN_POWER_SAVINGS, 4, 100, 5, 100, 100, 0, 0, 900, 900, 0, 1200, 1200, 1200, 100, 100,
      L"High performance", L"Favors performance, but may use more energy."}
 };
 
@@ -134,6 +137,7 @@ static const POWRPROF_SETTING_INFO PowrProfSettings[] =
     {&GUID_PROCESSOR_SETTINGS_SUBGROUP, &GUID_PROCESSOR_PERF_AUTONOMOUS_MODE, L"Processor performance autonomous mode", L"Specify whether the processor manages its own performance state."},
     {&GUID_PROCESSOR_SETTINGS_SUBGROUP, &GUID_PROCESSOR_PERF_ENERGY_PERFORMANCE_PREFERENCE, L"Processor energy performance preference policy", L"Specify how much processor performance to trade for energy savings."},
     {&PowrProfVideoSubgroup, &PowrProfVideoPowerdownTimeout, L"Turn off display after", L"Specify how long the computer is inactive before the display turns off."},
+    {&PowrProfVideoSubgroup, &PowrProfVideoBrightness, L"Display brightness", L"Specify the normal brightness level of the display."},
     {&PowrProfSleepSubgroup, &PowrProfStandbyTimeout, L"Sleep after", L"Specify how long the computer is inactive before it sleeps."},
     {&PowrProfSleepSubgroup, &PowrProfHibernateTimeout, L"Hibernate after", L"Specify how long the computer is inactive before it hibernates."}
 };
@@ -144,7 +148,8 @@ POWRPROF_IsPercentSetting(
 {
     return IsEqualGUID(Setting, &GUID_PROCESSOR_THROTTLE_MINIMUM) ||
            IsEqualGUID(Setting, &GUID_PROCESSOR_THROTTLE_MAXIMUM) ||
-           IsEqualGUID(Setting, &GUID_PROCESSOR_PERF_ENERGY_PERFORMANCE_PREFERENCE);
+           IsEqualGUID(Setting, &GUID_PROCESSOR_PERF_ENERGY_PERFORMANCE_PREFERENCE) ||
+           IsEqualGUID(Setting, &PowrProfVideoBrightness);
 }
 
 static DWORD
@@ -351,9 +356,12 @@ POWRPROF_GetBuiltinSettingDefaults(
         return ERROR_FILE_NOT_FOUND;
     if (IsEqualGUID(Subgroup, &PowrProfVideoSubgroup))
     {
-        if (!IsEqualGUID(Setting, &PowrProfVideoPowerdownTimeout))
+        if (IsEqualGUID(Setting, &PowrProfVideoPowerdownTimeout))
+            *Value = AcValue ? Defaults->AcVideoTimeout : Defaults->DcVideoTimeout;
+        else if (IsEqualGUID(Setting, &PowrProfVideoBrightness))
+            *Value = AcValue ? Defaults->AcBrightness : Defaults->DcBrightness;
+        else
             return ERROR_FILE_NOT_FOUND;
-        *Value = AcValue ? Defaults->AcVideoTimeout : Defaults->DcVideoTimeout;
         return ERROR_SUCCESS;
     }
     if (IsEqualGUID(Subgroup, &PowrProfSleepSubgroup))
@@ -704,12 +712,17 @@ POWRPROF_ApplyScheme(
     }
     for (PowerCondition = PoAc; PowerCondition <= PoDc && Error == ERROR_SUCCESS; PowerCondition++)
     {
-        DWORD VideoTimeout;
+        DWORD VideoTimeout, Brightness;
 
         Error = POWRPROF_ReadValueIndex(Scheme, &PowrProfVideoSubgroup, &PowrProfVideoPowerdownTimeout,
                                         PowerCondition == PoAc, &VideoTimeout);
         if (Error == ERROR_SUCCESS)
             Error = POWRPROF_ApplyPowerSetting(&PowrProfVideoPowerdownTimeout, PowerCondition, VideoTimeout);
+        if (Error == ERROR_SUCCESS)
+            Error = POWRPROF_ReadValueIndex(Scheme, &PowrProfVideoSubgroup, &PowrProfVideoBrightness,
+                                            PowerCondition == PoAc, &Brightness);
+        if (Error == ERROR_SUCCESS)
+            Error = POWRPROF_ApplyPowerSetting(&PowrProfVideoBrightness, PowerCondition, Brightness);
     }
     if (Error == ERROR_SUCCESS)
         Error = POWRPROF_PersistActiveScheme(Scheme, Defaults->LegacyId, UpdateLegacy);

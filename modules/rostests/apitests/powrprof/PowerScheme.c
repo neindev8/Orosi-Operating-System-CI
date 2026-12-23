@@ -19,6 +19,7 @@ static const GUID processor_subgroup = {0x54533251, 0x82be, 0x4824, {0x96, 0xc1,
 static const GUID processor_minimum = {0x893dee8e, 0x2bef, 0x41e0, {0x89, 0xc6, 0xb5, 0x5d, 0x09, 0x29, 0x96, 0x4c}};
 static const GUID video_subgroup = {0x7516b95f, 0xf776, 0x4464, {0x8c, 0x53, 0x06, 0x16, 0x7f, 0x40, 0xcc, 0x99}};
 static const GUID video_powerdown_timeout = {0x3c0bc021, 0xc8a8, 0x4e07, {0xa9, 0x73, 0x6b, 0x14, 0xcb, 0xcb, 0x2b, 0x7e}};
+static const GUID video_brightness = {0xaded5e82, 0xb909, 0x4619, {0x99, 0x49, 0xf5, 0xd7, 0x1d, 0xac, 0x0b, 0xcb}};
 static const GUID unknown_guid = {0xdeadbeef, 0x1234, 0x5678, {0x9a, 0xbc, 0xde, 0xf0, 0x12, 0x34, 0x56, 0x78}};
 static const GUID fixed_guid = {0x6c1b7a3e, 0x52d0, 0x4f7e, {0x9b, 0x1a, 0x3d, 0x41, 0x0e, 0x9c, 0x27, 0x55}};
 
@@ -237,6 +238,39 @@ static void test_delete_builtin(const GUID *original)
     LocalFree(backup);
 }
 
+static void test_brightness(void)
+{
+    GUID *scheme = NULL;
+    DWORD ret, value;
+
+    value = 0xdeadbeef;
+    ret = PowerReadACDefaultIndex(NULL, &balanced_scheme, &video_subgroup, &video_brightness, &value);
+    ok(ret == ERROR_SUCCESS && value == 75, "the balanced AC default is %lu (%lu)\n", value, ret);
+    value = 0xdeadbeef;
+    ret = PowerReadDCDefaultIndex(NULL, &balanced_scheme, &video_subgroup, &video_brightness, &value);
+    ok(ret == ERROR_SUCCESS && value == 75, "the balanced DC default is %lu (%lu)\n", value, ret);
+    value = 0xdeadbeef;
+    ret = PowerReadACDefaultIndex(NULL, &high_performance_scheme, &video_subgroup, &video_brightness, &value);
+    ok(ret == ERROR_SUCCESS && value == 100, "the high performance AC default is %lu (%lu)\n", value, ret);
+
+    ret = PowerDuplicateScheme(NULL, &balanced_scheme, &scheme);
+    ok(ret == ERROR_SUCCESS && scheme, "PowerDuplicateScheme returned %lu\n", ret);
+    if (ret != ERROR_SUCCESS || !scheme)
+        return;
+    ret = PowerWriteACValueIndex(NULL, scheme, &video_subgroup, &video_brightness, 40);
+    ok(ret == ERROR_SUCCESS, "writing the AC brightness returned %lu\n", ret);
+    ret = PowerWriteDCValueIndex(NULL, scheme, &video_subgroup, &video_brightness, 60);
+    ok(ret == ERROR_SUCCESS, "writing the DC brightness returned %lu\n", ret);
+    value = 0xdeadbeef;
+    ret = PowerReadACValueIndex(NULL, scheme, &video_subgroup, &video_brightness, &value);
+    ok(ret == ERROR_SUCCESS && value == 40, "the AC brightness is %lu (%lu)\n", value, ret);
+    value = 0xdeadbeef;
+    ret = PowerReadDCValueIndex(NULL, scheme, &video_subgroup, &video_brightness, &value);
+    ok(ret == ERROR_SUCCESS && value == 60, "the DC brightness is %lu (%lu)\n", value, ret);
+    ok(PowerDeleteScheme(NULL, scheme) == ERROR_SUCCESS, "deleting the duplicate failed\n");
+    LocalFree(scheme);
+}
+
 START_TEST(PowerScheme)
 {
     GUID *original = NULL;
@@ -252,6 +286,7 @@ START_TEST(PowerScheme)
     test_duplicate_chain();
     test_caller_guid();
     test_delete_builtin(original);
+    test_brightness();
 
     ret = PowerSetActiveScheme(NULL, original);
     ok(ret == ERROR_SUCCESS, "restoring the original scheme returned %lu\n", ret);
