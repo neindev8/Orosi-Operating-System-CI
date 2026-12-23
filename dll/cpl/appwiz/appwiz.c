@@ -14,6 +14,8 @@
 
 HINSTANCE hApplet = NULL;
 
+void ShowProgramsAndFeatures(HINSTANCE instance);
+
 static LONG start_params(const WCHAR *params, HWND hwnd_parent)
 {
     if (!params)
@@ -61,12 +63,7 @@ CPlApplet(HWND hwndCPl, UINT uMsg, LPARAM lParam1, LPARAM lParam2)
             break;
 
         case CPL_DBLCLK:
-            ShellExecuteW(NULL,
-                          NULL,
-                          L"rapps.exe",
-                          L"/appwiz",
-                          NULL,
-                          SW_SHOWNORMAL);
+            ShowProgramsAndFeatures(hApplet);
             break;
     }
 
