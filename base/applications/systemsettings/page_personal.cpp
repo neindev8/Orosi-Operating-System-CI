@@ -529,7 +529,7 @@ BuildStart(PageBuilder &page)
     static const WCHAR PolicyKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer";
     SettingsHost *host = page.Host;
     int inset = 2 * host->Scale(TILE_INSET);
-    int width = host->Scale(GRID_TILE_WIDTH) - inset, height = host->Scale(GRID_TILE_HEIGHT) - inset;
+    int width = host->Scale(GRID_TILE_WIDTH) - inset, height = host->Scale(GRID_TILE_HEIGHT) - inset - host->Scale(TILE_CAPTION);
     DWORD policy = ReadDword(HKEY_LOCAL_MACHINE, PolicyKey, L"StartMenuStyle", 0xFFFFFFFF);
     DWORD value;
 
@@ -538,6 +538,7 @@ BuildStart(PageBuilder &page)
     value = policy != 0xFFFFFFFF ? policy : ReadDword(HKEY_CURRENT_USER, ADVANCED_KEY, L"StartMenuStyle", 0);
     page.Group();
     SettingRow &row = page.Tiles(Str(IDS_START_STYLE), Str(IDS_START_STYLE_DESC));
+    row.Captions = true;
     row.Options.push_back(Str(IDS_START_STYLE_WIN11));
     row.Options.push_back(Str(IDS_START_STYLE_OROSI));
     /* the classic band (7) is not offered: neither tile is marked while it is in use */
