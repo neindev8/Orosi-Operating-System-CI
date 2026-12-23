@@ -9,9 +9,11 @@
 //! the Rust user-mode build, packaging, launch and controlled-failure path.
 //!
 //! Lifecycle contract for this stage:
-//!   `/run`          — service-launched mode (AudioSrv in Stage C). Logs start,
-//!                     runs until told to stop, logs stop. Stage B: start and
-//!                     stop immediately after the self-check, exit 0.
+//!   `/run`          — service-launched mode (AudioSrv in Stage C). Logs start
+//!                     and runs until the inherited pipe AudioSrv passed as
+//!                     stdin closes, which is the stop signal; logs stop and
+//!                     exits 0. Without a pipe it runs until killed (service
+//!                     shape; Stage C replaces this with the control channel).
 //!   `/test-panic`   — test-only build hook (feature `testhooks`): deliberate
 //!                     panic to prove `panic = "abort"` ends the process
 //!                     (reviewer checklist). Never compiled into the shipped
@@ -39,6 +41,22 @@ const EVENT_ID_PANIC: u32 = 4;
 
 const EXIT_OK: i32 = 0;
 const EXIT_REFUSED: i32 = 1;
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetStdHandle(nStdHandle: u32) -> *mut core::ffi::c_void;
+    fn GetFileType(hFile: *mut core::ffi::c_void) -> u32;
+    fn ReadFile(
+        hFile: *mut core::ffi::c_void,
+        lpBuffer: *mut u8,
+        nNumberOfBytesToRead: u32,
+        lpNumberOfBytesRead: *mut u32,
+        lpOverlapped: *mut core::ffi::c_void,
+    ) -> i32;
+}
+
+const STD_INPUT_HANDLE: u32 = 0xffff_fff6;
+const FILE_TYPE_PIPE: u32 = 3;
 
 #[link(name = "advapi32")]
 extern "system" {
@@ -96,11 +114,45 @@ fn install_panic_hook() {
     }));
 }
 
+fn pipe_close_notifier() -> Option<std::sync::mpsc::Receiver<()>> {
+    // SAFETY: the stdin handle is owned by the process and outlives the
+    // watcher thread; the one-byte buffer lives in the thread stack frame for
+    // the whole ReadFile call. Blocking ReadFile on a pipe returns success
+    // with 0 bytes read once every writer handle is closed, which is the
+    // signal AudioSrv uses to stop the engine.
+    let handle = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
+    if handle.is_null() || handle == usize::MAX as *mut core::ffi::c_void {
+        return None;
+    }
+    if unsafe { GetFileType(handle) } != FILE_TYPE_PIPE {
+        return None;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let handle_as_usize = handle as usize;
+    std::thread::spawn(move || {
+        let mut byte: u8 = 0;
+        let mut read: u32 = 0;
+        unsafe {
+            ReadFile(handle_as_usize as *mut core::ffi::c_void, &mut byte, 1, &mut read, ptr::null_mut());
+        }
+        let _ = tx.send(());
+    });
+    Some(rx)
+}
+
 fn run() -> i32 {
-    // SAFETY: the raw-pointer message table below is the one unsafe block in
-    // this module; every string is a static, NUL-terminated wide literal.
     report(EVENT_ID_STARTED, "audiodg skeleton started (run mode)");
-    // Stage B self-check point: nothing to check yet beyond the lifecycle.
+    match pipe_close_notifier() {
+        // AudioSrv stops the engine by closing the pipe it passed as stdin.
+        Some(rx) => {
+            let _ = rx.recv();
+        }
+        // No pipe: service shape, run until killed. The Stage C control
+        // channel replaces this wait.
+        None => loop {
+            std::thread::park();
+        },
+    }
     report(EVENT_ID_STOPPED, "audiodg skeleton stopped cleanly");
     EXIT_OK
 }

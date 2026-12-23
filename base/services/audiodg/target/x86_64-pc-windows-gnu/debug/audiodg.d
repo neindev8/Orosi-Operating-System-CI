@@ -1,0 +1,1 @@
+C:\Users\Nicolas\HarnessAgents\hive\worktrees\audiob\base\services\audiodg\target\x86_64-pc-windows-gnu\debug\audiodg.exe: C:\Users\Nicolas\HarnessAgents\hive\worktrees\audiob\base\services\audiodg\audiodg\src\main.rs

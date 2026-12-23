@@ -63,7 +63,9 @@ set(ENV{CARGO_TARGET_DIR} "${_tgt_native}")
 # frame pointers. rustc 1.97.1 warns disabling sse2 on i686 will become a hard error
 # (rust-lang/rust#116344); the planned exit is a soft-float i686 target spec or
 # KeSaveFloatingPointState wrappers, decided when the warning turns hard (not a deferral).
-if(RUST_TARGET MATCHES "^i686-")
+# USERMODE staticlibs (linked into user-mode DLLs and exes) may use SSE2 float code on
+# i386; the XMM/EBP constraints above are kernel-only. See add_rust_staticlib(USERMODE).
+if(RUST_TARGET MATCHES "^i686-" AND NOT USERMODE)
     string(APPEND _rustflags " -Ctarget-feature=-sse,-sse2 -Cforce-frame-pointers=yes")
 endif()
 # MSVC leg: line tables so Rust frames symbolise in the PDB (paths already remapped -> reproducible).
@@ -137,6 +139,8 @@ if(_bad)
     message(FATAL_ERROR "rust-build: ${CRATE} references symbols outside its allowed list: ${_bad}")
 endif()
 
+# USERMODE code is allowed SSE (the kernel scan forbids it); AVX stays forbidden everywhere.
+if(NOT USERMODE)
 execute_process(COMMAND "${LLVM_OBJDUMP}" -d --no-show-raw-insn ${_own}
                 WORKING_DIRECTORY "${_objs}" OUTPUT_VARIABLE _dis RESULT_VARIABLE _rc)
 if(NOT _rc EQUAL 0)
@@ -147,6 +151,7 @@ if(_dis MATCHES "\n *[0-9a-f]+:[ \t]+(f[a-z0-9]+|emms)[ \t\n]")
 endif()
 if(_dis MATCHES "%[yz]mm|vzeroupper")
     message(FATAL_ERROR "rust-build: ${CRATE} contains AVX code")
+endif()
 endif()
 
 # Optional (FORBID_PANIC): no reachable Rust panic. A panic in kernel code hangs a processor at its

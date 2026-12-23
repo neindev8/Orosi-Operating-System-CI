@@ -392,12 +392,6 @@ Enable this if the module uses typeid or dynamic_cast. You will probably need to
     include(sdk/cmake/rust.cmake)
     include(sdk/cmake/c23.cmake)
 
-    # Rust user-mode components (Audio Renaissance Stage B and later).
-    # Inert unless LIBERNT_ENABLE_RUST=ON; the option stays OFF until the
-    # stage gates pass, so default builds and CI are unchanged.
-    if(LIBERNT_ENABLE_RUST)
-        add_subdirectory(sdk/rust/audiodg)
-    endif()
 
     # IDL macros for widl/midl
     # We're using widl now for both MSVC and GCC builds

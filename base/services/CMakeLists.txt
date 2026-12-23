@@ -1,6 +1,7 @@
 
 add_subdirectory(appinfo)
 add_subdirectory(audiosrv)
+add_subdirectory(audiodg)
 add_subdirectory(bfe)
 add_subdirectory(browser)
 add_subdirectory(dcomlaunch)
