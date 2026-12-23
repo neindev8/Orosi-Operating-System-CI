@@ -19,6 +19,9 @@ CSimpleArray<DEVINST> g_devList;
 CString g_strHotplugTooltip;
 static HICON g_hIconHotplug = NULL;
 static WCHAR g_strMenuSel[DISPLAY_NAME_LEN];
+static BOOL g_bEjectRequested = FALSE;
+static BOOL g_bBalloonShown = FALSE;
+#define HOTPLUG_BALLOON_MS 10000
 
 /*++
 * @name EnumHotpluggedDevices
@@ -106,14 +109,8 @@ HRESULT NotifyBalloon(CSysTray* pSysTray, LPCWSTR szTitle = NULL, LPCWSTR szInfo
     StringCchCopy(nim.szInfo, _countof(nim.szInfo), szInfo);
     BOOL ret = Shell_NotifyIcon(NIM_MODIFY, &nim);
 
-    Sleep(10000); /* As per windows, the balloon notification remains visible for atleast 10 sec.
-                     This timer maintains the same condition.
-                     Also it is required so that the icon doesn't hide instantly after last device is removed,
-                     as that will prevent popping of notification.
-                  */
-    StringCchCopy(nim.szInfoTitle, _countof(nim.szInfoTitle), L"");
-    StringCchCopy(nim.szInfo, _countof(nim.szInfo), L"");
-    ret = Shell_NotifyIcon(NIM_MODIFY, &nim);
+    g_bBalloonShown = TRUE;
+    SetTimer(nim.hWnd, HOTPLUG_BALLOON_TIMER_ID, HOTPLUG_BALLOON_MS, NULL);
     return ret ? S_OK : E_FAIL;
 }
 
@@ -195,6 +192,7 @@ static void _ShowContextMenu(CSysTray * pSysTray)
         }
         else
         {
+            g_bEjectRequested = TRUE;
             //MessageBox(0, L"Device ejected successfully!! You can safely remove the device now!", L"Safely Remove Hardware", MB_OK | MB_ICONINFORMATION);
             g_devList.RemoveAt(id); /* thing is.. even after removing id at this point, the devnode_change occurs after some seconds of sucessful removal
                                        and since pendrive is still plugged in it gets enumerated, if problem number is not filtered.
@@ -238,7 +236,7 @@ HotplugDeviceTimer(
 
     EnumHotpluggedDevices(g_devList);
 
-    if (g_devList.GetSize() > 0)
+    if (g_devList.GetSize() > 0 || g_bBalloonShown)
         pSysTray->NotifyIcon(NIM_MODIFY, ID_ICON_HOTPLUG, g_hIconHotplug, g_strHotplugTooltip);
     else
         pSysTray->NotifyIcon(NIM_MODIFY, ID_ICON_HOTPLUG, g_hIconHotplug, g_strHotplugTooltip, NIS_HIDDEN);
@@ -282,6 +280,19 @@ HRESULT STDMETHODCALLTYPE Hotplug_Message(_In_ CSysTray * pSysTray, UINT uMsg, W
             {
                 KillTimer(pSysTray->GetHWnd(), HOTPLUG_TIMER_ID);
                 _ShowContextMenu(pSysTray);
+            }
+            else if (wParam == HOTPLUG_BALLOON_TIMER_ID)
+            {
+                KillTimer(pSysTray->GetHWnd(), HOTPLUG_BALLOON_TIMER_ID);
+                NOTIFYICONDATA nim = { 0 };
+                nim.cbSize = sizeof(nim);
+                nim.uID = ID_ICON_HOTPLUG;
+                nim.hWnd = pSysTray->GetHWnd();
+                nim.uFlags = NIF_INFO;
+                Shell_NotifyIcon(NIM_MODIFY, &nim);
+                g_bBalloonShown = FALSE;
+                if (g_devList.GetSize() == 0)
+                    pSysTray->NotifyIcon(NIM_MODIFY, ID_ICON_HOTPLUG, g_hIconHotplug, g_strHotplugTooltip, NIS_HIDDEN);
             }
             else if (wParam == HOTPLUG_DEVICE_TIMER_ID)
             {
@@ -334,11 +345,16 @@ HRESULT STDMETHODCALLTYPE Hotplug_Message(_In_ CSysTray * pSysTray, UINT uMsg, W
                 case DBT_DEVICEQUERYREMOVE:
                     break;
                 case DBT_DEVICEQUERYREMOVEFAILED:
+                    g_bEjectRequested = FALSE;
                     break;
                 case DBT_DEVICEREMOVECOMPLETE:
-                    WCHAR strInfo[128];
-                    _swprintf(strInfo, L"The %wS can now be safely removed from the system.", g_strMenuSel);
-                    NotifyBalloon(pSysTray, L"Safe to Remove Hardware", strInfo);
+                    if (g_bEjectRequested)
+                    {
+                        WCHAR strInfo[128];
+                        g_bEjectRequested = FALSE;
+                        _swprintf(strInfo, L"The %wS can now be safely removed from the system.", g_strMenuSel);
+                        NotifyBalloon(pSysTray, L"Safe to Remove Hardware", strInfo);
+                    }
 
                     lResult = true;
                     break;
