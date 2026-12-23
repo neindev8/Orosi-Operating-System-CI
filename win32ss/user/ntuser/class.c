@@ -398,6 +398,9 @@ IntRegisterClassAtom(IN PUNICODE_STRING ClassName,
                                    AtomName,
                                    pAtom);
 
+    if (NT_SUCCESS(Status))
+        DbgPrint("FOCUSDBG CLASSREG atom=%04x name=%ws\n", *pAtom, AtomName);
+
     if (AtomName != ClassName->Buffer && AtomName != szBuf)
         ExFreePoolWithTag(AtomName, TAG_USTR);
 
