@@ -403,9 +403,6 @@
 #define IDS_UNINSTALL                  486
 #define IDS_UNINSTALL_TITLE            487
 #define IDS_UNINSTALL_TEXT             488
-#define IDS_REPAIR                     1150
-#define IDS_APP_ACTION_FAILED          1151
-#define IDS_APPS_PARTIAL               1152
 #define IDS_DEFAULT_BY_TYPE            489
 #define IDS_DEFAULT_BY_TYPE_DESC       490
 #define IDS_CHOOSE                     491

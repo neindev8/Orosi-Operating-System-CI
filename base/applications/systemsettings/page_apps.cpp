@@ -7,15 +7,96 @@
 
 #include "settings.h"
 #include <algorithm>
-#include <orosi/software.h>
 
+#define UNINSTALL_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
 #define RUN_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
 #define APPROVED_RUN_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run"
 #define APPROVED_FOLDER_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\StartupFolder"
 
-namespace sw = orosi::software;
+struct InstalledApp
+{
+    std::wstring Name;
+    std::wstring Publisher;
+    std::wstring Version;
+    std::wstring Icon;
+    std::wstring Uninstall;
+    std::wstring Modify;
+    DWORD SizeKb;
+    DWORD Date;
+};
 
 static int SortOrder;
+
+static std::wstring
+KeyString(HKEY key, LPCWSTR value)
+{
+    WCHAR data[2048];
+    DWORD size = sizeof(data), type;
+
+    if (RegQueryValueExW(key, value, NULL, &type, (BYTE *)data, &size) != ERROR_SUCCESS ||
+        (type != REG_SZ && type != REG_EXPAND_SZ))
+        return std::wstring();
+    data[min(size / sizeof(WCHAR), (DWORD)_countof(data) - 1)] = UNICODE_NULL;
+    return data;
+}
+
+static DWORD
+KeyDword(HKEY key, LPCWSTR value, DWORD fallback)
+{
+    DWORD data, size = sizeof(data), type;
+
+    if (RegQueryValueExW(key, value, NULL, &type, (BYTE *)&data, &size) != ERROR_SUCCESS || type != REG_DWORD)
+        return fallback;
+    return data;
+}
+
+static void
+CollectApps(HKEY root, REGSAM view, std::vector<InstalledApp> &apps)
+{
+    HKEY uninstall;
+    WCHAR name[256];
+
+    if (RegOpenKeyExW(root, UNINSTALL_KEY, 0, KEY_READ | view, &uninstall) != ERROR_SUCCESS)
+        return;
+    for (DWORD i = 0; ; i++)
+    {
+        DWORD length = _countof(name);
+        HKEY key;
+        InstalledApp app;
+        std::wstring release, date;
+
+        if (RegEnumKeyExW(uninstall, i, name, &length, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+            break;
+        if (RegOpenKeyExW(uninstall, name, 0, KEY_READ | view, &key) != ERROR_SUCCESS)
+            continue;
+        app.Name = KeyString(key, L"DisplayName");
+        release = KeyString(key, L"ReleaseType");
+        if (app.Name.empty() || KeyDword(key, L"SystemComponent", 0) || !KeyString(key, L"ParentKeyName").empty() ||
+            !lstrcmpiW(release.c_str(), L"Update") || !lstrcmpiW(release.c_str(), L"Hotfix") ||
+            !lstrcmpiW(release.c_str(), L"Security Update"))
+        {
+            RegCloseKey(key);
+            continue;
+        }
+        app.Publisher = KeyString(key, L"Publisher");
+        app.Version = KeyString(key, L"DisplayVersion");
+        app.Icon = KeyString(key, L"DisplayIcon");
+        app.Uninstall = KeyDword(key, L"NoRemove", 0) ? std::wstring() : KeyString(key, L"UninstallString");
+        app.Modify = KeyString(key, L"ModifyPath");
+        if (KeyDword(key, L"NoModify", 0))
+            app.Modify.clear();
+        app.SizeKb = KeyDword(key, L"EstimatedSize", 0);
+        date = KeyString(key, L"InstallDate");
+        app.Date = date.length() == 8 ? wcstoul(date.c_str(), NULL, 10) : 0;
+        RegCloseKey(key);
+        bool duplicate = false;
+        for (size_t j = 0; j < apps.size() && !duplicate; j++)
+            duplicate = apps[j].Name == app.Name && apps[j].Version == app.Version;
+        if (!duplicate)
+            apps.push_back(app);
+    }
+    RegCloseKey(uninstall);
+}
 
 static HICON
 AppIcon(const std::wstring &source)
@@ -30,46 +111,42 @@ AppIcon(const std::wstring &source)
     PathUnquoteSpacesW(path);
     index = PathParseIconLocationW(path);
     PathUnquoteSpacesW(path);
-    if (!path[0] || path[1] != L':')
-        return NULL;
     if (ExtractIconExW(path, index, &icon, NULL, 1) != 1)
         icon = NULL;
     return icon;
 }
 
 static std::wstring
-DateText(const std::chrono::sys_days &day)
+DateText(DWORD yyyymmdd)
 {
-    std::chrono::year_month_day date{day};
     SYSTEMTIME time = { };
     WCHAR text[64];
 
-    time.wYear = (WORD)static_cast<int>(date.year());
-    time.wMonth = (WORD)static_cast<unsigned>(date.month());
-    time.wDay = (WORD)static_cast<unsigned>(date.day());
+    if (!yyyymmdd)
+        return std::wstring();
+    time.wYear = (WORD)(yyyymmdd / 10000);
+    time.wMonth = (WORD)(yyyymmdd / 100 % 100);
+    time.wDay = (WORD)(yyyymmdd % 100);
     if (!GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &time, NULL, text, _countof(text), NULL))
         return std::wstring();
     return text;
 }
 
 static void
-RunAction(SettingsHost *host, sw::ProgramId id, sw::Action action, std::wstring name)
+RunCommand(HWND owner, const std::wstring &command)
 {
-    static bool busy;
+    WCHAR expanded[4096];
+    STARTUPINFOW startup = { sizeof(startup) };
+    PROCESS_INFORMATION process;
 
-    if (busy)
-        return;
-    busy = true;
-    sw::ActionResult result = sw::execute({ id, action, host->Window(), true }, std::stop_token());
-    busy = false;
-    if (result.outcome == sw::Outcome::blocked || result.outcome == sw::Outcome::failed ||
-        result.outcome == sw::Outcome::retryable)
+    ExpandEnvironmentStringsW(command.c_str(), expanded, _countof(expanded));
+    if (!CreateProcessW(NULL, expanded, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process))
     {
-        std::wstring text = name + L"\n\n" + Str(IDS_APP_ACTION_FAILED);
-        MessageBoxW(host->Window(), text.c_str(), Str(IDS_PAGE_INSTALLED).c_str(), MB_OK | MB_ICONWARNING);
+        ShowError(owner, GetLastError());
+        return;
     }
-    if (result.outcome != sw::Outcome::cancelled)
-        host->Refresh();
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
 }
 
 void
@@ -88,6 +165,7 @@ void
 BuildInstalledApps(PageBuilder &page)
 {
     SettingsHost *host = page.Host;
+    std::vector<InstalledApp> apps;
     std::vector<std::wstring> orders;
     ULONGLONG total = 0;
 
@@ -99,53 +177,52 @@ BuildInstalledApps(PageBuilder &page)
                 [](int index) { SortOrder = index; });
     if (page.Indexing)
         return;
-    sw::Inventory inventory = sw::enumerate({}, std::stop_token());
-    std::vector<sw::InstalledProgram> &apps = inventory.programs;
-    std::sort(apps.begin(), apps.end(), [](const sw::InstalledProgram &a, const sw::InstalledProgram &b)
+    CollectApps(HKEY_LOCAL_MACHINE, 0, apps);
+    CollectApps(HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, apps);
+    CollectApps(HKEY_CURRENT_USER, 0, apps);
+    std::sort(apps.begin(), apps.end(), [](const InstalledApp &a, const InstalledApp &b)
               {
-                  if (SortOrder == 1 && a.estimated_bytes != b.estimated_bytes)
-                      return a.estimated_bytes.value_or(0) > b.estimated_bytes.value_or(0);
-                  if (SortOrder == 2 && a.installed_on != b.installed_on)
-                      return a.installed_on > b.installed_on;
-                  return lstrcmpiW(a.display_name.c_str(), b.display_name.c_str()) < 0;
+                  if (SortOrder == 1 && a.SizeKb != b.SizeKb)
+                      return a.SizeKb > b.SizeKb;
+                  if (SortOrder == 2 && a.Date != b.Date)
+                      return a.Date > b.Date;
+                  return lstrcmpiW(a.Name.c_str(), b.Name.c_str()) < 0;
               });
     for (size_t i = 0; i < apps.size(); i++)
-        total += apps[i].estimated_bytes.value_or(0);
+        total += (ULONGLONG)apps[i].SizeKb * 1024;
     page.Group(apps.size() == 1 ? Str(IDS_APP_FOUND) : Format(IDS_APPS_FOUND, (UINT)apps.size()));
     if (total)
         page.Groups.back().Title += L" \x00B7 " + Bytes(total);
-    if (!inventory.problems.empty())
-        page.Text(Str(IDS_APPS_PARTIAL));
-    else if (apps.empty())
+    if (apps.empty())
         page.Text(Str(IDS_NO_APPS));
     for (size_t i = 0; i < apps.size(); i++)
     {
-        const sw::InstalledProgram &app = apps[i];
-        std::wstring detail = app.publisher;
-        std::vector<sw::Action> actions;
-        if (!app.display_version.empty())
-            detail += (detail.empty() ? L"" : L" \x00B7 ") + app.display_version;
-        if (app.installed_on)
-            detail += (detail.empty() ? L"" : L" \x00B7 ") + DateText(*app.installed_on);
-        if (app.estimated_bytes)
-            detail += (detail.empty() ? L"" : L" \x00B7 ") + Bytes(*app.estimated_bytes);
-        if (app.can_modify)
-            actions.push_back(sw::Action::modify);
-        if (app.can_repair)
-            actions.push_back(sw::Action::repair);
-        if (app.can_uninstall)
-            actions.push_back(sw::Action::uninstall);
-        SettingRow &row = page.Button(app.display_name, detail, L"apps_20_regular", std::wstring(),
-                                      [host, id = app.id, name = app.display_name, actions](int action)
+        InstalledApp app = apps[i];
+        std::wstring detail = app.Publisher;
+        if (!app.Version.empty())
+            detail += (detail.empty() ? L"" : L" \x00B7 ") + app.Version;
+        if (app.Date)
+            detail += (detail.empty() ? L"" : L" \x00B7 ") + DateText(app.Date);
+        if (app.SizeKb)
+            detail += (detail.empty() ? L"" : L" \x00B7 ") + Bytes((ULONGLONG)app.SizeKb * 1024);
+        SettingRow &row = page.Button(app.Name, detail, L"apps_20_regular", std::wstring(),
+                                      [host, app](int action)
                                       {
-                                          if (action >= 0 && action < (int)actions.size())
-                                              RunAction(host, id, actions[action], name);
+                                          if (!app.Modify.empty() && action == 0)
+                                          {
+                                              RunCommand(host->Window(), app.Modify);
+                                              return;
+                                          }
+                                          if (Confirm(host->Window(), Format(IDS_UNINSTALL_TITLE, app.Name.c_str()),
+                                                      Str(IDS_UNINSTALL_TEXT), Str(IDS_UNINSTALL)))
+                                              RunCommand(host->Window(), app.Uninstall);
                                       });
-        for (size_t j = 0; j < actions.size(); j++)
-            row.Actions.push_back(Str(actions[j] == sw::Action::modify ? IDS_MODIFY :
-                                      actions[j] == sw::Action::repair ? IDS_REPAIR : IDS_UNINSTALL));
-        row.Image = AppIcon(app.display_icon);
-        row.Keywords = app.publisher;
+        if (!app.Modify.empty())
+            row.Actions.push_back(Str(IDS_MODIFY));
+        if (!app.Uninstall.empty())
+            row.Actions.push_back(Str(IDS_UNINSTALL));
+        row.Image = AppIcon(app.Icon);
+        row.Keywords = app.Publisher;
     }
 }
 

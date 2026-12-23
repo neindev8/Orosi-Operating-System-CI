@@ -6,6 +6,10 @@
  */
 
 #define NOMINMAX
+#ifndef UNICODE
+#define UNICODE
+#define _UNICODE
+#endif
 #include <orosi/software.h>
 
 #include <commctrl.h>

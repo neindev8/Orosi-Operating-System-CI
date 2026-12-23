@@ -847,10 +847,3 @@ BEGIN
     IDS_OU_EXPORT_DESC "Save the update log to a file"
     IDS_OU_ADMIN_NOTE "Changing updates asks for administrator permission."
 END
-
-STRINGTABLE
-BEGIN
-    IDS_REPAIR "修復"
-    IDS_APP_ACTION_FAILED "操作を完了できませんでした。詳細はコントロール パネルの [プログラムと機能] を開いてください。"
-    IDS_APPS_PARTIAL "一部のアプリを読み取れなかったため、この一覧は不完全な可能性があります。"
-END
