@@ -33,13 +33,13 @@ STRINGTABLE
     15 "elija qué carpeta contiene %s"
 #ifdef __REACTOS__
     34 "Paquete de instalación de Orosi"
-    35 "Orosi Installer Patch"
+    35 "Revisión de Orosi Installer"
     36 "Instalar" //FIXME: add accel
     37 "Reparar" //FIXME: add accel
     38 "Desinstalar" //FIXME: add accel
-    39 "&Apply"
+    39 "A&plicar"
 #endif
-    100 "New Folder"
+    100 "Nueva carpeta"
 }
 
 /* Error messages */
@@ -48,14 +48,17 @@ STRINGTABLE
     IDS_FATALEXIT "{{Error fatal: }}"
     IDS_ERROR "{{Error [1]. }}"
     IDS_WARNING "Aviso [1]."
-    IDS_INFO "Info [1]."
+    IDS_INFO "Información [1]."
     IDS_INSTALLERROR "El instalador ha encontrado un error inesperado al instalar el paquete. Esto puede indicar un problema con este paquete. El código de error es [1]. {{Los argumentos son: [2], [3], [4]}}"
     IDS_OUTOFDISKSPACE "{{Disco lleno: }}"
-    IDS_ACTIONSTART "Acción [Hora]: [1]. [2]"
+    IDS_ACTIONSTART "Acción [Time]: [1]. [2]"
     IDS_COMMONDATA "Tipo de mensaje: [1], Argumento: [2]{, [3]}"
-    IDS_INFO_ACTIONSTART "Acción comenzada [Hora]: [1]."
-    IDS_INFO_ACTIONENDED "Acción terminada [Hora]: [1]. Devuelve valor [2]."
-    IDS_INFO_LOGGINGSTART "=== El diario ha empezado: [Fecha]  [Hora] ==="
+    IDS_INFO_ACTIONSTART "Acción comenzada [Time]: [1]."
+    IDS_INFO_ACTIONENDED "Acción terminada [Time]: [1]. Devuelve valor [2]."
+    IDS_INFO_LOGGINGSTART "=== El diario ha empezado: [Date]  [Time] ==="
+    IDS_INFO_LOGGINGSTOPPED "=== El diario se ha detenido: [Date]  [Time] ==="
+    IDS_ERR_RESTARTSUSPENDED "No se puede completar la configuración de [2] hasta que reinicie el sistema. Para reiniciar ahora y continuar la configuración, haga clic en Sí; haga clic en No para detener esta configuración."
+    IDS_ERR_RESTARTREQUIRED "Para que los cambios de configuración de [2] surtan efecto, debe reiniciar el sistema. Para reiniciar ahora, haga clic en Sí; haga clic en No si va a reiniciar manualmente más tarde."
 
     IDS_ERR_INSERTDISK "Por favor, inserte el disco: [2]"
     IDS_ERR_CABNOTFOUND "No se encuentra el archivo fuente{{(cabinet)}}: [2]. Verifique que el archivo existe y que puede acceder a él."
@@ -155,7 +158,7 @@ STRINGTABLE
     IDS_TEMP_PUBLISHFEATURES "Catacterística: [1]"
     IDS_TEMP_REGISTERCLASSINFO "Id de clase: [1]"
     IDS_TEMP_REGISTERCOMPLUS "AppId: [1]{{, AppType: [2], Usuarios: [3], RSN: [4]}}"
-    IDS_TEMP_REGISTEREXTENSIONINFO "Extension: [1]"
+    IDS_TEMP_REGISTEREXTENSIONINFO "Extensión: [1]"
     IDS_TEMP_REGISTERFONTS "Fuente: [1]"
     IDS_TEMP_REGISTERMIMEINFO "Contenido tipo MIME: [1], Extensión: [2]"
     IDS_TEMP_REGISTERPROGIDINFO "ProgId: [1]"
@@ -184,4 +187,14 @@ STRINGTABLE
     IDS_TEMP_WRITEENVIRONMENTSTRINGS "Nombre: [1], Valor: [2], Acción [3]"
     IDS_TEMP_WRITEINIVALUES "Archivo: [1],  Section: [2],  Clave: [3], Valor: [4]"
     IDS_TEMP_WRITEREGISTRYVALUES "Clave: [1], Nombre: [2], Valor: [3]"
+}
+
+STRINGTABLE
+{
+    IDS_BASIC_UI_TITLE "Windows Installer"
+    IDS_BASIC_UI_PREPARE "Preparando la instalación..."
+    IDS_BASIC_UI_PREPARE_REMOVE "Preparando la desinstalación..."
+    IDS_BASIC_UI_CONFIGURE "Espere mientras Windows configura %s"
+    IDS_BASIC_UI_CANCEL "Cancelar"
+    IDS_BASIC_UI_GATHER "Recopilando la información necesaria..."
 }

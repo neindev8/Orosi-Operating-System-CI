@@ -18,7 +18,7 @@ BEGIN
  115 "Operating system information unavailable."
  120 "Development"
 END
-LANGUAGE LANG_SPANISH, SUBLANG_SPANISH_MODERN
+LANGUAGE LANG_SPANISH, SUBLANG_NEUTRAL
 STRINGTABLE
 BEGIN
  100 "Acerca de Orosi"

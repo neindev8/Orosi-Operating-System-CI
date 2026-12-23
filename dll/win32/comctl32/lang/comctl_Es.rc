@@ -88,7 +88,7 @@ CAPTION "Personalizar barra de herramientas"
 FONT 8, "MS Shell Dlg"
 BEGIN
   DEFPUSHBUTTON "&Cerrar",     IDCANCEL,320,6,70,14
-  PUSHBUTTON    "R&estaurar",     IDC_RESET_BTN,320,23,70,14
+  PUSHBUTTON    "Res&tablecer",     IDC_RESET_BTN,320,23,70,14
   PUSHBUTTON    "A&yuda",      IDC_HELP_BTN,320,40,70,14
   PUSHBUTTON    "&Subir",   IDC_MOVEUP_BTN,320,74,70,14
   PUSHBUTTON    "&Bajar", IDC_MOVEDN_BTN,320,91,70,14
