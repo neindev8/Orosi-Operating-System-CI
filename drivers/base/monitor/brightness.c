@@ -24,6 +24,10 @@ static const GUID MonitorGuidBrightness2 =
     { 0x148A3C98, 0x0ECD, 0x465A, { 0xB6, 0x34, 0xB0, 0x5F, 0x19, 0x5F, 0x77, 0x39 } };
 static const GUID MonitorGuidAcDcPowerSource =
     { 0x5D3E9A59, 0xE9D5, 0x4B00, { 0xA6, 0xBD, 0xFF, 0x34, 0xFF, 0x51, 0x65, 0x48 } };
+static const GUID MonitorGuidVideoBrightness =
+    { 0xADED5E82, 0xB909, 0x4619, { 0x99, 0x49, 0xF5, 0xD7, 0x1D, 0xAC, 0x0B, 0xCB } };
+static const GUID MonitorGuidConsoleDisplayState =
+    { 0x6FE69556, 0x704A, 0x47A0, { 0x8F, 0x24, 0xC2, 0x8D, 0x93, 0x6F, 0xDA, 0x47 } };
 static const GUID MonitorGuidAcpiInterfaceStandard2 =
     { 0xE8695F63, 0x1831, 0x4870, { 0xA8, 0xCF, 0x9C, 0x2F, 0x03, 0xF9, 0xDC, 0xB5 } };
 
@@ -44,7 +48,10 @@ typedef struct _MONITOR_BRIGHTNESS
     UCHAR Ac;
     UCHAR Dc;
     BOOLEAN OnDc;
+    BOOLEAN DisplayOff;
     PVOID PowerSourceHandle;
+    PVOID SchemeLevelHandle;
+    PVOID DisplayStateHandle;
 } MONITOR_BRIGHTNESS;
 
 typedef struct _MONITOR_HOTKEY_WORK
@@ -409,6 +416,20 @@ MonitorBrightnessEnsureEvent(VOID)
 
 static
 NTSTATUS
+MonitorBrightnessWriteLocked(
+    _In_ PMONITOR_DEVICE_EXTENSION DeviceExtension,
+    _In_ PMONITOR_BRIGHTNESS Brightness,
+    _In_ UCHAR Level)
+{
+    ASSERT(KeAreApcsDisabled());
+
+    if (Brightness->Source == MonitorBrightnessKmd)
+        return Brightness->Interface.SetBrightness(Brightness->Interface.Context, MonitorNearestLevel(Brightness, Level));
+    return MonitorAcpiSetLevel(DeviceExtension, MonitorNearestLevel(Brightness, Level));
+}
+
+static
+NTSTATUS
 MonitorBrightnessApplyLocked(
     _In_ PMONITOR_DEVICE_EXTENSION DeviceExtension,
     _Inout_ PMONITOR_BRIGHTNESS Brightness,
@@ -424,10 +445,7 @@ MonitorBrightnessApplyLocked(
     if (Level == Brightness->Current)
         return STATUS_SUCCESS;
 
-    if (Brightness->Source == MonitorBrightnessKmd)
-        Status = Brightness->Interface.SetBrightness(Brightness->Interface.Context, MonitorNearestLevel(Brightness, Level));
-    else
-        Status = MonitorAcpiSetLevel(DeviceExtension, MonitorNearestLevel(Brightness, Level));
+    Status = MonitorBrightnessWriteLocked(DeviceExtension, Brightness, Level);
     if (NT_SUCCESS(Status))
     {
         Brightness->Current = Level;
@@ -514,6 +532,65 @@ MonitorPowerSourceChanged(
     Brightness->OnDc = (*(PULONG)Value != PoAc);
     KeReleaseMutex(&Brightness->Lock, FALSE);
     return MonitorBrightnessUpdate(DeviceExtension, FALSE, 0, FALSE, 0, TRUE);
+}
+
+/* The power manager calls this with the value of the active scheme for the current power source */
+static
+NTSTATUS
+NTAPI
+MonitorSchemeLevelChanged(
+    _In_ LPCGUID SettingGuid,
+    _In_reads_bytes_(ValueLength) PVOID Value,
+    _In_ ULONG ValueLength,
+    _Inout_opt_ PVOID Context)
+{
+    PMONITOR_DEVICE_EXTENSION DeviceExtension = Context;
+    ULONG Level;
+
+    UNREFERENCED_PARAMETER(SettingGuid);
+
+    if (ValueLength < sizeof(ULONG))
+        return STATUS_SUCCESS;
+    Level = *(PULONG)Value;
+    if (Level <= 100)
+        (VOID)MonitorBrightnessUpdate(DeviceExtension, TRUE, (UCHAR)Level, TRUE, (UCHAR)Level, TRUE);
+    return STATUS_SUCCESS;
+}
+
+/* The panel can come back from sleep with another level, so write the current one again */
+static
+NTSTATUS
+NTAPI
+MonitorDisplayStateChanged(
+    _In_ LPCGUID SettingGuid,
+    _In_reads_bytes_(ValueLength) PVOID Value,
+    _In_ ULONG ValueLength,
+    _Inout_opt_ PVOID Context)
+{
+    PMONITOR_DEVICE_EXTENSION DeviceExtension = Context;
+    PMONITOR_BRIGHTNESS Brightness = DeviceExtension->Brightness;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    UNREFERENCED_PARAMETER(SettingGuid);
+
+    if (!Brightness || ValueLength < sizeof(ULONG))
+        return STATUS_SUCCESS;
+
+    KeWaitForSingleObject(&Brightness->Lock, Executive, KernelMode, FALSE, NULL);
+    if (*(PULONG)Value == PowerMonitorOff)
+    {
+        Brightness->DisplayOff = TRUE;
+    }
+    else if (*(PULONG)Value == PowerMonitorOn && Brightness->DisplayOff)
+    {
+        Brightness->DisplayOff = FALSE;
+        Status = MonitorBrightnessWriteLocked(DeviceExtension, Brightness, Brightness->Current);
+    }
+    KeReleaseMutex(&Brightness->Lock, FALSE);
+
+    if (!NT_SUCCESS(Status))
+        DPRINT1("Could not restore the panel brightness: 0x%08lx\n", Status);
+    return STATUS_SUCCESS;
 }
 
 static
@@ -874,6 +951,15 @@ MonitorBrightnessStart(
                                             MonitorPowerSourceChanged, DeviceExtension, &Brightness->PowerSourceHandle);
     if (!NT_SUCCESS(Status))
         Brightness->PowerSourceHandle = NULL;
+    Status = PoRegisterPowerSettingCallback(DeviceExtension->DeviceObject, &MonitorGuidVideoBrightness,
+                                            MonitorSchemeLevelChanged, DeviceExtension, &Brightness->SchemeLevelHandle);
+    if (!NT_SUCCESS(Status))
+        Brightness->SchemeLevelHandle = NULL;
+    Status = PoRegisterPowerSettingCallback(DeviceExtension->DeviceObject, &MonitorGuidConsoleDisplayState,
+                                            MonitorDisplayStateChanged, DeviceExtension,
+                                            &Brightness->DisplayStateHandle);
+    if (!NT_SUCCESS(Status))
+        Brightness->DisplayStateHandle = NULL;
 
     ExAcquireFastMutex(&MonitorLcdLock);
     if (!MonitorLcdOwner)
@@ -915,6 +1001,10 @@ MonitorBrightnessStop(
 
     if (Brightness->PowerSourceHandle)
         PoUnregisterPowerSettingCallback(Brightness->PowerSourceHandle);
+    if (Brightness->SchemeLevelHandle)
+        PoUnregisterPowerSettingCallback(Brightness->SchemeLevelHandle);
+    if (Brightness->DisplayStateHandle)
+        PoUnregisterPowerSettingCallback(Brightness->DisplayStateHandle);
 
     ExAcquireFastMutex(&MonitorLcdLock);
     if (MonitorLcdOwner == DeviceExtension)
