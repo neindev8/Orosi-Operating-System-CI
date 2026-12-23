@@ -321,6 +321,35 @@ RSNA_STATUS RsnaSetPmk(RSNA_CTX *ctx, const rsna_u8 pmk[RSNA_PMK_LEN])
     return RSNA_OK;
 }
 
+void RsnaFormatRsnIe(const rsna_u8 *ie, rsna_size ieLen, char *out, rsna_size outLen)
+{
+    static const char Digits[] = "0123456789abcdef";
+    rsna_size pos, i, hidden = 0, hiddenEnd = 0, used = 0;
+
+    if (out == RSNA_NULL || outLen == 0)
+        return;
+
+    /* id, length, version, group suite, then the two counted suite lists and capabilities. */
+    pos = 2 + 2 + 4;
+    for (i = 0; i < 2 && pos + 2 <= ieLen; i++)
+        pos += 2 + 4 * (ie[pos] | ((rsna_size)ie[pos + 1] << 8));
+    pos += 2;
+    if (pos + 2 <= ieLen)
+    {
+        hidden = pos + 2;
+        hiddenEnd = hidden + 16 * (ie[pos] | ((rsna_size)ie[pos + 1] << 8));
+    }
+
+    for (i = 0; i < ieLen && used + 3 <= outLen; i++)
+    {
+        int secret = i >= hidden && i < hiddenEnd;
+
+        out[used++] = secret ? '*' : Digits[ie[i] >> 4];
+        out[used++] = secret ? '*' : Digits[ie[i] & 15];
+    }
+    out[used] = 0;
+}
+
 RSNA_STATUS RsnaSetRsnIe(RSNA_CTX *ctx, const rsna_u8 *ie, rsna_size ieLen)
 {
     if (ctx == RSNA_NULL)

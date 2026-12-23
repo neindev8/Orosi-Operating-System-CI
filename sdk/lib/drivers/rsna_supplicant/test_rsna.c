@@ -805,6 +805,23 @@ static int FixedRandom(void *context, rsna_u8 *buffer, rsna_size length)
     return 0;
 }
 
+static void TestFormatRsnIe(void)
+{
+    /* 40-byte element with one PMKID (16 bytes of 0xAB) */
+    rsna_u8 ie[40] = { 0x30,0x26, 0x01,0x00, 0x00,0x0F,0xAC,0x04, 0x01,0x00, 0x00,0x0F,0xAC,0x04,
+                       0x01,0x00, 0x00,0x0F,0xAC,0x02, 0x80,0x00, 0x01,0x00 };
+    char text[129];
+
+    memset(ie + 24, 0xAB, 16);
+    RsnaFormatRsnIe(ie, sizeof(ie), text, sizeof(text));
+    Check("RSN IE text: header and suites", strncmp(text, "30260100000fac040100000fac040100000fac0280000100", 48) == 0, NULL, NULL, 0);
+    Check("RSN IE text: PMKID hidden", strlen(text) == 80 && strspn(text + 48, "*") == 32, NULL, NULL, 0);
+    RsnaFormatRsnIe(ie, 22, text, sizeof(text));
+    Check("RSN IE text: no PMKID", strlen(text) == 44 && strchr(text, '*') == NULL, NULL, NULL, 0);
+    RsnaFormatRsnIe(ie, 3, text, 5);
+    Check("RSN IE text: short output", strcmp(text, "3026") == 0, NULL, NULL, 0);
+}
+
 static void TestRandomSource(void)
 {
     static const rsna_u8 Ssid[] = { 'T','e','s','t','N','e','t' };
@@ -1190,6 +1207,7 @@ int main(void)
     TestMsg1DescriptorVersions();
     TestHandshakeSae();
     TestRandomSource();
+    TestFormatRsnIe();
 
     printf("\n=== RESULT: %d passed, %d failed ===\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;

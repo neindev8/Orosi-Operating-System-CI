@@ -179,6 +179,8 @@ RSNA_STATUS RsnaSetStaAddr(RSNA_CTX *ctx, const rsna_u8 spa[RSNA_MAC_LEN]);
  */
 RSNA_STATUS RsnaSetRsnIe(RSNA_CTX *ctx, const rsna_u8 *ie, rsna_size ieLen);
 RSNA_STATUS RsnaSetRsnxe(RSNA_CTX *ctx, const rsna_u8 *ie, rsna_size ieLen);
+/* Hex text of an RSN element for logs; PMKIDs are written as '*'. */
+void RsnaFormatRsnIe(const rsna_u8 *ie, rsna_size ieLen, char *out, rsna_size outLen);
 
 /* Seed the internal SNonce PRNG (mix in time/MAC/etc. for entropy). */
 void RsnaSeed(RSNA_CTX *ctx, const rsna_u8 *seed, rsna_size seedLen);

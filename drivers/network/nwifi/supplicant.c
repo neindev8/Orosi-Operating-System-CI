@@ -105,6 +105,89 @@ NwifiSupplicantRefillRandom(
 }
 
 static
+VOID
+NwifiLogRsnIe(
+    _In_ PCSTR Which,
+    _In_reads_bytes_(Length) const UCHAR *Ie,
+    _In_ ULONG Length)
+{
+    char Text[2 * 64 + 1];
+    ULONG Offset;
+
+    DPRINT1("NWIFI: RSN IE %s, %lu bytes\n", Which, Length);
+    RsnaFormatRsnIe(Ie, Length, Text, sizeof(Text));
+    for (Offset = 0; Text[Offset] != 0; Offset += RTL_NUMBER_OF(Text) / 2)
+    {
+        DPRINT1("NWIFI:   %.64s\n", Text + Offset);
+        if (strlen(Text + Offset) <= RTL_NUMBER_OF(Text) / 2)
+            break;
+    }
+}
+
+static
+VOID
+NwifiLogApRsnIe(
+    _In_ PNWIFI_MSM Msm)
+{
+    UCHAR Ie[64];
+    ULONG Length = 0;
+    ULONG i, Offset;
+
+    NwifiAggregateBssList(Msm);
+
+    NdisAcquireSpinLock(&Msm->Lock);
+    for (i = 0; i < Msm->BssCount && Length == 0; i++)
+    {
+        const UCHAR *Ies = Msm->BssCache[i].Ie;
+
+        if (!Msm->BssCache[i].Valid ||
+            RtlCompareMemory(Msm->BssCache[i].Bssid, Msm->CurrentBssid, IEEE80211_ADDR_LEN) != IEEE80211_ADDR_LEN)
+        {
+            continue;
+        }
+        for (Offset = 0; Offset + 2 <= Msm->BssCache[i].IeLength; Offset += 2 + Ies[Offset + 1])
+        {
+            if (Offset + 2 + Ies[Offset + 1] > Msm->BssCache[i].IeLength)
+                break;
+            if (Ies[Offset] == IEEE80211_ELEMENT_RSN && Ies[Offset + 1] + 2 <= sizeof(Ie))
+            {
+                Length = Ies[Offset + 1] + 2;
+                RtlCopyMemory(Ie, Ies + Offset, Length);
+                break;
+            }
+        }
+    }
+    NdisReleaseSpinLock(&Msm->Lock);
+
+    NwifiLogRsnIe("announced by the access point", Ie, Length);
+}
+
+static
+VOID
+NTAPI
+NwifiSupplicantRefillWorker(
+    _In_opt_ PVOID WorkItemContext,
+    _In_     NDIS_HANDLE NdisIoWorkItemHandle)
+{
+    PNWIFI_INSTALL_KEYS_CONTEXT Context = WorkItemContext;
+    PNWIFI_MSM Msm;
+    NWIFI_SUPPLICANT *Sup;
+
+    if (Context == NULL || Context->Msm == NULL)
+        return;
+    Msm = Context->Msm;
+
+    NdisAcquireSpinLock(&Msm->Lock);
+    Sup = Msm->Supplicant;
+    NdisReleaseSpinLock(&Msm->Lock);
+    NwifiSupplicantRefillRandom(Msm, Sup, Context->Generation);
+    NwifiLogApRsnIe(Msm);
+
+    NwifiFree(Context);
+    NwifiMsmCompleteWorkItem(Msm, NdisIoWorkItemHandle);
+}
+
+static
 BOOLEAN
 NwifiHexNibble(
     _In_ UCHAR Character,
@@ -1079,9 +1162,14 @@ NwifiSupplicantSetAssociation(
     _In_ ULONG RequestIeLength)
 {
     PNWIFI_SUPPLICANT Sup;
+    PNWIFI_INSTALL_KEYS_CONTEXT Context;
     ULONG Offset = 0;
     ULONG Length;
     BOOLEAN Found = FALSE;
+    ULONG Generation = 0;
+    BOOLEAN Refill = FALSE;
+    UCHAR SentIe[64];
+    ULONG SentLength = 0;
 
     NdisAcquireSpinLock(&Msm->Lock);
     Sup = Msm->Supplicant;
@@ -1100,17 +1188,32 @@ NwifiSupplicantSetAssociation(
             {
                 Found = TRUE;
                 RsnaSetRsnIe(&Sup->Ctx, RequestIes + Offset, Length + 2);
-                DPRINT1("NWIFI: msg2 RSN IE taken from the association request, %lu bytes, tail %02x%02x\n",
-                        Length + 2, RequestIes[Offset + Length], RequestIes[Offset + Length + 1]);
+                DPRINT1("NWIFI: association request has an RSN IE of %lu bytes\n", Length + 2);
             }
             else if (RequestIes[Offset] == IEEE80211_ELEMENT_RSNXE)
                 RsnaSetRsnxe(&Sup->Ctx, RequestIes + Offset, Length + 2);
             Offset += 2 + Length;
         }
+        Generation = Sup->Generation;
+        Refill = Sup->RandomAvailable < sizeof(Sup->RandomPool);
+        SentLength = (ULONG)Sup->Ctx.staRsnIeLen;
+        RtlCopyMemory(SentIe, Sup->Ctx.staRsnIe, SentLength);
     }
     NdisReleaseSpinLock(&Msm->Lock);
     if (!Found)
         DPRINT1("NWIFI: no RSN IE in the association request (%lu bytes), msg2 uses the built-in one\n", RequestIeLength);
+    NwifiLogRsnIe("sent in msg2", SentIe, SentLength);
+
+    /* Passive-level work: refill nonce bytes used by failed handshakes, log the AP's RSN IE. */
+    if (!Refill && SentLength == 0)
+        return;
+    Context = (PNWIFI_INSTALL_KEYS_CONTEXT)NwifiAllocate(sizeof(*Context));
+    if (Context == NULL)
+        return;
+    Context->Msm = Msm;
+    Context->Generation = Generation;
+    if (!NwifiMsmQueueWorkItem(Msm, NwifiSupplicantRefillWorker, Context))
+        NwifiFree(Context);
 }
 
 /*
@@ -1441,6 +1544,7 @@ NwifiSupplicantRxEapol(
     RSNA_STATE NewState = RSNA_STATE_IDLE;
     RSNA_STATUS Error = RSNA_OK;
     ULONG Generation = 0;
+    ULONG RandomLeft = 0;
     BOOLEAN QueueInstall = FALSE;
     BOOLEAN QueueGroupInstall = FALSE;
     BOOLEAN DeferReply = FALSE;
@@ -1479,6 +1583,7 @@ NwifiSupplicantRxEapol(
 
     NewState = RsnaRxEapol(&Sup->Ctx, Eapol, Length, OutFrame, &OutLen);
     Error = RsnaLastError(&Sup->Ctx);
+    RandomLeft = Sup->RandomAvailable;
     if (NewState == RSNA_STATE_COMPLETED &&
         !Sup->KeysInstalled && Sup->InstallQueued == 0)
     {
@@ -1501,9 +1606,9 @@ NwifiSupplicantRxEapol(
         ReplyUnencrypted = FALSE;
     NdisReleaseSpinLock(&Msm->Lock);
 
-    DPRINT1("NWIFI: sup eapol in %lu out %lu state %d err %d key info %02x%02x\n",
+    DPRINT1("NWIFI: sup eapol in %lu out %lu state %d err %d key info %02x%02x random left %lu\n",
             Length, (ULONG)OutLen, NewState, Error,
-            Length >= 7 ? Eapol[5] : 0, Length >= 7 ? Eapol[6] : 0);
+            Length >= 7 ? Eapol[5] : 0, Length >= 7 ? Eapol[6] : 0, RandomLeft);
     if (OutLen != 0 && !DeferReply)
     {
         SendStatus = NwifiInjectL2Frame(Msm->Adapter,

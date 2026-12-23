@@ -11,7 +11,7 @@
 #include <debug.h>
 
 /* Forward declarations. */
-static VOID NwifiAggregateBssList(_In_ PNWIFI_MSM Msm);
+VOID NwifiAggregateBssList(_In_ PNWIFI_MSM Msm);
 static NDIS_STATUS NwifiMsmDisconnectLower(_In_ PNWIFI_MSM Msm,
                                            _In_ NWIFI_NOTIFICATION_CODE Code,
                                            _In_ NDIS_STATUS Status);
@@ -532,7 +532,6 @@ NwifiMsmStartScan(
 /* Pull the lower miniport's BSS list (OID_DOT11_ENUM_BSS_LIST: a
  * DOT11_BYTE_ARRAY of packed DOT11_BSS_ENTRY records) and merge it into the
  * cache, de-duplicating by BSSID. */
-static
 VOID
 NwifiAggregateBssList(
     _In_ PNWIFI_MSM Msm)

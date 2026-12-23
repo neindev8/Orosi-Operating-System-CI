@@ -3468,11 +3468,20 @@ Ndis6WdiDot11Indication(
                     Ndis6WdiIndicateStatusUp(Wdi, NDIS_STATUS_DOT11_ROAMING_START, &Start, sizeof(Start));
                 }
 
-                DbgPrint("WDI: disassociated, status %lu, 802.11 reason %ld, parameters %lu bytes: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
-                         Ndis6WdiRead32(Tlv.Value + 6),
-                         Ndis6WdiDisconnectFrameReason(Tlvs, Length),
-                         (ULONG)Tlv.Length, Tlv.Value[0], Tlv.Value[1], Tlv.Value[2], Tlv.Value[3], Tlv.Value[4],
-                         Tlv.Value[5], Tlv.Value[6], Tlv.Value[7], Tlv.Value[8], Tlv.Value[9]);
+                {
+                    PUCHAR Next = Tlvs;
+                    NDIS6_WDI_TLV Block;
+                    LARGE_INTEGER Now, Frequency;
+
+                    Now = KeQueryPerformanceCounter(&Frequency);
+                    DbgPrint("WDI: disassociated, status %lu, 802.11 reason %ld, at %I64u us\n",
+                             Ndis6WdiRead32(Tlv.Value + 6),
+                             Ndis6WdiDisconnectFrameReason(Tlvs, Length),
+                             Now.QuadPart / Frequency.QuadPart * 1000000 +
+                             Now.QuadPart % Frequency.QuadPart * 1000000 / Frequency.QuadPart);
+                    while (Ndis6WdiTlvNext(&Next, Tlvs + Length, &Block))
+                        DbgPrint("WDI:   block type %u, %u bytes\n", Block.Type, Block.Length);
+                }
                 Ndis6WdiIndicateDisassociation(Wdi, Tlv.Value, Ndis6WdiAssocStatus(Ndis6WdiRead32(Tlv.Value + 6), 0));
                 if (Lost && !Ndis6WdiQueueInternalJob(Wdi, Ndis6WdiJobReconnect))
                 {

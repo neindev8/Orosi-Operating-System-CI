@@ -169,6 +169,9 @@ NDIS_STATUS NwifiMsmGetBssList(
     _In_ ULONG OutLength,
     _Out_ PULONG BytesWritten);
 
+VOID NwifiAggregateBssList(
+    _In_ PNWIFI_MSM Msm);
+
 BOOLEAN NwifiMsmBssUsesSaeH2e(
     _In_ PNWIFI_MSM Msm,
     _In_reads_bytes_(IEEE80211_ADDR_LEN) const UCHAR *Bssid);

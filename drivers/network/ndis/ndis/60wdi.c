@@ -396,6 +396,26 @@ Ndis6WdiAllocateCommand(
     return Command;
 }
 
+/* Commands while the link is up, with microseconds since boot. */
+static
+VOID
+Ndis6WdiLogRadio(
+    _In_ PNDIS6_WDI_ADAPTER Wdi,
+    _In_ PCSTR What,
+    _In_ ULONG MessageId,
+    _In_ ULONG TransactionId,
+    _In_ NDIS_STATUS Status)
+{
+    LARGE_INTEGER Now, Frequency;
+
+    if (!Wdi->Dot11.Associated)
+        return;
+    Now = KeQueryPerformanceCounter(&Frequency);
+    DbgPrint("WDI: %s %lu tx %lu status 0x%08lx at %I64u us\n", What, MessageId, TransactionId, Status,
+             Now.QuadPart / Frequency.QuadPart * 1000000 +
+             Now.QuadPart % Frequency.QuadPart * 1000000 / Frequency.QuadPart);
+}
+
 static
 NDIS_STATUS
 Ndis6WdiIssue(
@@ -414,6 +434,7 @@ Ndis6WdiIssue(
     Command->Listed = TRUE;
     KeReleaseSpinLock(&Wdi->CommandLock, OldIrql);
 
+    Ndis6WdiLogRadio(Wdi, "command", Command->MessageId, Command->TransactionId, NDIS_STATUS_PENDING);
     Status = Wdi->Ihv->OidRequestHandler(Wdi->IhvContext, &Command->Request);
     if (Status != NDIS_STATUS_PENDING)
     {
@@ -421,6 +442,7 @@ Ndis6WdiIssue(
         Command->M3Status = Status;
         Command->Flags |= NDIS6_WDI_CMD_M3_DONE;
         KeReleaseSpinLock(&Wdi->CommandLock, OldIrql);
+        Ndis6WdiLogRadio(Wdi, "result", Command->MessageId, Command->TransactionId, Status);
         return Status;
     }
 
@@ -439,6 +461,7 @@ Ndis6WdiIssue(
         KeReleaseSpinLock(&Wdi->CommandLock, OldIrql);
     }
 
+    Ndis6WdiLogRadio(Wdi, "result", Command->MessageId, Command->TransactionId, Command->M3Status);
     return Command->M3Status;
 }
 
