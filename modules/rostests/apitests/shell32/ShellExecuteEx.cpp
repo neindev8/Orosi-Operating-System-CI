@@ -670,6 +670,77 @@ static DWORD CALLBACK Test_RunAsPlainExe(LPVOID)
     return 0;
 }
 
+static void Test_RunAsBatchFile(LPCWSTR pszExt)
+{
+    WCHAR szTemp[MAX_PATH], szDir[MAX_PATH], szBatch[MAX_PATH], szOut[MAX_PATH], szExpect[MAX_PATH];
+    CHAR szText[1024] = "";
+    WCHAR szTextW[1024];
+    SHELLEXECUTEINFOW sei;
+    DWORD cb = 0, dwExit = 0xdeadbeef;
+    static const char script[] = "@echo off\r\n>\"%~dp0out.txt\" echo %CMDCMDLINE%\r\n"
+                                 ">>\"%~dp0out.txt\" echo [%~1][%~2]\r\nexit 7\r\n";
+    HANDLE hFile;
+    BOOL ret;
+
+    GetTempPathW(_countof(szTemp), szTemp);
+    StringCchPrintfW(szDir, _countof(szDir), L"%lsrunas batch %lu", szTemp, GetCurrentProcessId());
+    StringCchPrintfW(szBatch, _countof(szBatch), L"%ls\\my test%ls", szDir, pszExt);
+    StringCchPrintfW(szOut, _countof(szOut), L"%ls\\out.txt", szDir);
+    CreateDirectoryW(szDir, NULL);
+    hFile = CreateFileW(szBatch, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(hFile != INVALID_HANDLE_VALUE, "%ls: not created, err %lu\n", szBatch, GetLastError());
+    if (hFile == INVALID_HANDLE_VALUE)
+        return;
+    WriteFile(hFile, script, sizeof(script) - 1, &cb, NULL);
+    CloseHandle(hFile);
+
+    Reset(sei, SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI);
+    sei.lpVerb = L"runas";
+    sei.lpFile = szBatch;
+    sei.lpParameters = L"one two";
+    sei.nShow = SW_HIDE;
+    ret = ShellExecuteExW(&sei);
+    ok(ret, "%ls: runas failed, err %lu\n", pszExt, GetLastError());
+    ok(!ret || sei.hProcess != NULL, "%ls: no process handle\n", pszExt);
+    if (ret && sei.hProcess)
+    {
+        ok(WaitForSingleObject(sei.hProcess, 20 * 1000) == WAIT_OBJECT_0, "%ls: did not end\n", pszExt);
+        GetExitCodeProcess(sei.hProcess, &dwExit);
+        ok(dwExit == 7, "%ls: exit code %lu\n", pszExt, dwExit);
+        CloseHandle(sei.hProcess);
+    }
+
+    hFile = CreateFileW(szOut, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    ok(hFile != INVALID_HANDLE_VALUE, "%ls: the script did not run\n", pszExt);
+    if (hFile != INVALID_HANDLE_VALUE)
+    {
+        ReadFile(hFile, szText, sizeof(szText) - 1, &cb, NULL);
+        szText[cb] = ANSI_NULL;
+        CloseHandle(hFile);
+        MultiByteToWideChar(CP_OEMCP, 0, szText, -1, szTextW, _countof(szTextW));
+        GetSystemDirectoryW(szTemp, _countof(szTemp));
+        StringCchPrintfW(szExpect, _countof(szExpect), L"%ls\\cmd.exe /C \"%ls\"", szTemp, szBatch);
+        ok(StrStrIW(szTextW, szExpect) == szTextW, "%ls: got '%ls', expected '%ls'\n", pszExt, szTextW, szExpect);
+        ok(StrStrIW(szTextW, L"[one][two]") != NULL, "%ls: arguments missing in '%ls'\n", pszExt, szTextW);
+    }
+
+    DeleteFileW(szOut);
+    DeleteFileW(szBatch);
+    RemoveDirectoryW(szDir);
+}
+
+static DWORD CALLBACK Test_RunAsBatch(LPVOID)
+{
+    if (!IsElevatedHighIlToken())
+    {
+        skip("runas on a batch file needs a High-IL elevated token to avoid a consent prompt\n");
+        return 0;
+    }
+    Test_RunAsBatchFile(L".cmd");
+    Test_RunAsBatchFile(L".bat");
+    return 0;
+}
+
 static DWORD CALLBACK Test_RunAsCancel(LPVOID)
 {
     if (!IsReactOS())
@@ -724,6 +795,7 @@ START_TEST(ShellExecuteEx)
 {
     RunTest(Test_InvokeIdList);
     RunTest(Test_RunAsPlainExe);
+    RunTest(Test_RunAsBatch);
     RunTest(Test_RunAsCancel);
 
     // FIXME: These tests are broken (silent skip for now)

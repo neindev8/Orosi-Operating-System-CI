@@ -64,6 +64,7 @@ enum class PageId
     Personalization,
     Background,
     Taskbar,
+    Start,
     Colors,
     LockScreen,
     Fonts,
@@ -115,6 +116,7 @@ enum class RowKind
 #define GRID_TILE_WIDTH 168
 #define GRID_TILE_HEIGHT 134
 #define TILE_INSET 3
+#define TILE_CAPTION 24
 
 namespace Settings
 {
@@ -265,6 +267,8 @@ struct SettingRow
     /* per tile: a dark mini-window, and the fill when a tile has no picture */
     std::vector<bool> TilesDark;
     std::vector<COLORREF> TileColors;
+    /* picture tiles with their option name below, without the theme window mock */
+    bool Captions = false;
     /* Preview summary cells (Themes page): icon and value per Options entry */
     std::vector<LPCWSTR> CellIcons;
     std::vector<std::wstring> CellValues;
@@ -436,6 +440,7 @@ void BuildNetworkAdvanced(PageBuilder &page);
 void BuildPersonalization(PageBuilder &page);
 void BuildBackground(PageBuilder &page);
 void BuildTaskbar(PageBuilder &page);
+void BuildStart(PageBuilder &page);
 void BuildColors(PageBuilder &page);
 void BuildLockScreen(PageBuilder &page);
 void BuildFonts(PageBuilder &page);

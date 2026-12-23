@@ -99,6 +99,7 @@
 #define IDC_UPGRADE_NEW      2302
 #define IDC_UPGRADE_LIST     2303
 #define IDC_UPGRADE_NOTE     2304
+#define IDC_UPGRADE_REPAIR   2305
 
 #define IDD_READYPAGE        2240
 #define IDC_READY_SUMMARY    2241
@@ -363,3 +364,19 @@
 #define IDS_UPGRADE_FINISH          5817
 #define IDS_ABORTUPGRADE            5818
 #define IDS_ABORTUPGRADE_RUNNING    5819
+#define IDS_CANCELUPGRADETITLE      5820
+#define IDS_RESTARTNOWBTN           5821
+#define IDS_STAYBTN                 5822
+#define IDS_UPGRADE_REPAIR          5823
+#define IDS_REPAIR_NOTE             5824
+#define IDS_CHECKTITLE              5825
+#define IDS_CHECKING_OROSI          5826
+#define IDS_REPAIRING_OROSI         5827
+#define IDS_VERIFYING_OROSI         5828
+#define IDS_CHECK_PERCENT           5829
+#define IDS_CHECK_CLEANTITLE        5830
+#define IDS_CHECK_CLEAN             5831
+#define IDS_CHECK_REPAIREDTITLE     5832
+#define IDS_CHECK_REPAIRED          5833
+#define IDS_CHECK_LEFTTITLE         5834
+#define IDS_CHECK_LEFT              5835

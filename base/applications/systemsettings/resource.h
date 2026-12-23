@@ -520,10 +520,6 @@
 #define IDS_CLEAR_RECENT               593
 #define IDS_CLEAR_RECENT_DESC          594
 #define IDS_CLEAR                      595
-#define IDS_DIAGNOSTICS                596
-#define IDS_OPTIONAL_DIAGNOSTICS       597
-#define IDS_OPTIONAL_DIAGNOSTICS_DESC  598
-#define IDS_DIAGNOSTICS_NOTE           599
 #define IDS_BUILD_LAB                  601
 #define IDS_SYSTEM_SOUNDS              606
 #define IDS_UNKNOWN_APP                607
@@ -877,3 +873,10 @@
 #define IDS_OU_INSTALLPKG_DESC           1130
 #define IDS_OU_EXPORT_DESC               1131
 #define IDS_OU_ADMIN_NOTE                1132
+#define IDS_PAGE_START                 1135
+#define IDS_START_DESC                 1136
+#define IDS_START_STYLE                1137
+#define IDS_START_STYLE_DESC           1138
+#define IDS_START_STYLE_WIN11          1139
+#define IDS_START_STYLE_OROSI          1140
+#define IDS_START_STYLE_POLICY         1141

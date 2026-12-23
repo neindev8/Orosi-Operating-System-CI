@@ -271,6 +271,12 @@ UserGetSystemMetrics(ULONG Index)
 
         case SM_REMOTECONTROL:
             return 0; // FIXME
+
+        case SM_DIGITIZER:
+            return TouchInputGetDigitizer();
+
+        case SM_MAXIMUMTOUCHES:
+            return TouchInputGetMaximumTouches();
     }
 
     ERR("UserGetSystemMetrics() called with invalid index %lu\n", Index);

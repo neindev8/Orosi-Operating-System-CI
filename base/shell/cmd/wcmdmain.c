@@ -1339,6 +1339,10 @@ static WCHAR *WCMD_expand_envvar(WCHAR *start)
             len = GetCurrentDirectoryW(ARRAY_SIZE(thisVarContents), thisVarContents);
         else if (CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE | SORT_STRINGSORT, thisVar, -1, L"RANDOM", -1) == CSTR_EQUAL)
             len = wsprintfW(thisVarContents, L"%d", rand() % 32768);
+        else if (CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE | SORT_STRINGSORT, thisVar, -1, L"CMDCMDLINE", -1) == CSTR_EQUAL)
+            len = lstrlenW(lstrcpynW(thisVarContents, GetCommandLineW(), ARRAY_SIZE(thisVarContents)));
+        else if (CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE | SORT_STRINGSORT, thisVar, -1, L"CMDEXTVERSION", -1) == CSTR_EQUAL)
+            len = wsprintfW(thisVarContents, L"%d", 2);
     }
     /* Restore complex bit */
     if (colonpos) colonpos[0] = L':';

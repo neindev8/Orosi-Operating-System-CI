@@ -75,11 +75,14 @@ HDAUDIO_NewMiniportTopology(
     IN PULONG AssociatedPinIds,
     IN CFunctionGroupNode * Node,
     IN CAdapterCommon * Adapter,
+    IN ULONG ConverterNode,
+    IN ULONG ConverterConnection,
     IN PPCFILTER_DESCRIPTOR FilterDescription)
 {
     CMiniportTopology *This;
 
-    This = new (NonPagedPool, TAG_HDAUDIO) CMiniportTopology(NULL, AssociatedPinsCount, AssociatedPinIds, Node, Adapter, FilterDescription);
+    This = new (NonPagedPool, TAG_HDAUDIO) CMiniportTopology(NULL, AssociatedPinsCount, AssociatedPinIds, Node, Adapter,
+                                                            ConverterNode, ConverterConnection, FilterDescription);
     if (!This)
     {
         // out of memory

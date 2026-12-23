@@ -38,7 +38,7 @@ RunChild(PCWSTR Program, PCWSTR Mode, PCSTR What)
     CloseHandle(Info.hThread);
     CloseHandle(Info.hProcess);
 
-    /* 10 to 12: the manifest was ignored or the conversions did not follow UTF-8; 20: UTF-8 without it */
+    /* 10 to 16: the manifest was ignored or a conversion did not follow UTF-8; 20: UTF-8 without it */
     ok(Exit == 0, "%s: the child returned %lu\n", What, Exit);
 }
 

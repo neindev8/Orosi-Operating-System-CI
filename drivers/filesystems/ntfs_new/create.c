@@ -2643,6 +2643,14 @@ NtfsCommonCreate(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                     FileObject->FileName.Length -= sizeof(WCHAR);
                 }
 
+                if (NtfsVolumeIsReadOnly(VolCB->DiskVolume))
+                {
+                    Status = STATUS_MEDIA_WRITE_PROTECTED;
+                    NtfsReleaseMetadata(VolCB);
+                    KeLeaveCriticalRegion();
+                    return NtfsCompleteFailedCreate(VolumeDeviceObject, Irp, NULL, CurrentFile, CachedRecord, Status);
+                }
+
                 /* In these cases, create the file and open it.
                  * Algorithm will probably be something like:
                  *     - Call MFT to allocate a new file record.

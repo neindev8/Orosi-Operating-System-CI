@@ -265,8 +265,7 @@ FileRecord::InitializeNewFileRecord(
         IndexRoot->BytesPerIndexRec =
             BytesPerIndexRecord(DiskVolume);
         IndexRoot->ClusPerIndexRec =
-            (UCHAR)
-                DiskVolume->ClustersPerIndexRecord;
+            BlocksPerIndexRecord(DiskVolume);
         IndexRoot->Header.IndexOffset =
             sizeof(IndexNodeHeader);
         IndexRoot->Header.TotalIndexSize =

@@ -31,7 +31,8 @@ static const SETUP_PAGE_INFO SetupPages[SETUP_PAGE_COUNT] =
       SETUP_PAGE_BACK | SETUP_PAGE_OPTIONAL | SETUP_PAGE_SKIP_UPGRADE },
     { IDD_ACCOUNTPAGE,  AccountPageProc,  IDS_ACCOUNTTITLE,  IDS_ACCOUNTZONESUBTITLE,
       SETUP_PAGE_BACK | SETUP_PAGE_SKIP_UNATTEND | SETUP_PAGE_SKIP_UPGRADE },
-    { IDD_READYPAGE,    ReadyPageProc,    IDS_READYTITLE,    IDS_READYSUBTITLE,       SETUP_PAGE_BACK | SETUP_PAGE_SKIP_UNATTEND },
+    { IDD_READYPAGE,    ReadyPageProc,    IDS_READYTITLE,    IDS_READYSUBTITLE,
+      SETUP_PAGE_BACK | SETUP_PAGE_SKIP_UNATTEND | SETUP_PAGE_OPTIONAL },
     { IDD_PROCESSPAGE,  InstallPageProc,  IDS_PROCESSTITLE,  IDS_PROCESSSUBTITLE,     0 },
     { IDD_FINISHPAGE,   DonePageProc,     IDS_DONETITLE,     0,                       0 },
 };
@@ -158,6 +159,10 @@ ReadyPageProc(
                                      IsDlgButtonChecked(hwndDlg, IDC_CONFIRM_INSTALL) == BST_CHECKED);
             }
             break;
+
+        case SPN_QUERYSKIP:
+            SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, pSetupData->bRepairOnly);
+            return TRUE;
 
         case SPN_SETACTIVE:
             FillSummary(hwndDlg, pSetupData);

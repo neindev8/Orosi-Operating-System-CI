@@ -231,6 +231,9 @@ int WINAPI
 RealGetSystemMetrics(int nIndex)
 {
   //FIXME("Global Server Data -> %x\n",gpsi);
+  /* Digitizer metrics come from the touch screens win32k reads */
+  if (nIndex == SM_DIGITIZER || nIndex == SM_MAXIMUMTOUCHES)
+    return (int)NtUserCallOneParam(nIndex, ONEPARAM_ROUTINE_ROS_GETSYSTEMMETRICS);
   if (nIndex < 0 || nIndex >= SM_CMETRICS) return 0;
 #ifdef WOW64_I386_RUNTIME
   return (int)NtUserCallOneParam(nIndex, ONEPARAM_ROUTINE_ROS_GETSYSTEMMETRICS);

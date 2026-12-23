@@ -12,6 +12,7 @@
 #include <ntdddisk.h>
 #include <ntfs_km.h>
 #include <ntfslib_new_internal.h>
+#include "cachestamp.h"
 
 PDEVICE_OBJECT PartDeviceObj = NULL;
 ULONG BytesPerSector = 0;
@@ -138,6 +139,10 @@ static ULONG NtfsCacheDirtyCount = 0;
  * block's DirtySeq. Bumped only under NtfsCacheMutex. ULONGLONG never wraps in
  * practice. */
 static ULONGLONG NtfsCacheWriteSeq = 0;
+/* When each cache set last took new bytes: a block read from the device before
+ * that must not be stored over them. Under NtfsCacheMutex. */
+C_ASSERT(NTFS_CACHE_STAMP_SETS == NTFS_CACHE_SETS);
+static NTFS_CACHE_STAMPS NtfsCacheStamps;
 /* Barrier vs CommitRange selector, read once from the registry. -1 = unread. */
 static volatile LONG NtfsWriteBarrierState = -1;
 
@@ -193,6 +198,8 @@ static FAST_MUTEX NtfsCacheMutex;
  * A page-in waits on it, so its holder must never wait on a page-in, a file
  * system resource or a registry lock: synchronous disk I/O only. */
 static KMUTEX NtfsCacheWritebackMutex;
+/* Page NtfsCacheWriteBackOne copies a block into; owned by the writeback mutex. */
+static DECLSPEC_ALIGN(PAGE_SIZE) UCHAR NtfsCacheStaged[NTFS_CACHE_BLOCK_SIZE];
 static volatile LONG NtfsCacheReady = 0;
 static volatile LONG NtfsCacheInitializing = 0;
 static KTIMER NtfsCacheLazyTimer;
@@ -208,6 +215,37 @@ static KDEFERRED_ROUTINE NtfsCacheLazyDpcRoutine;
 static WORKER_THREAD_ROUTINE NtfsCacheLazyWorker;
 
 #define NTFS_CACHE_EMPTY ((ULONGLONG)~0ULL)
+
+/* Transfer buffer for when the pool is exhausted: a metadata update must not stop halfway. */
+#define NTFS_IO_RESERVE_SIZE   0x10000UL
+#define NTFS_IO_RETRY_COUNT    200
+#define NTFS_IO_RETRY_DELAY_MS 50
+static DECLSPEC_ALIGN(PAGE_SIZE) UCHAR NtfsIoReserve[NTFS_IO_RESERVE_SIZE];
+static FAST_MUTEX NtfsIoReserveMutex;
+
+/* May return less than asked for; only ReadDisk and WriteDisk may run before the release. */
+static
+PUCHAR
+NtfsAcquireIoBuffer(_Inout_ PULONG Length)
+{
+    PUCHAR Buffer = (PUCHAR)ExAllocatePoolUninitialized(NonPagedPoolNx, *Length, 'CftN');
+
+    if (Buffer || !NtfsCacheReady)
+        return Buffer;
+    ExAcquireFastMutex(&NtfsIoReserveMutex);
+    *Length = min(*Length, NTFS_IO_RESERVE_SIZE);
+    return NtfsIoReserve;
+}
+
+static
+VOID
+NtfsReleaseIoBuffer(_In_ PUCHAR Buffer)
+{
+    if (Buffer == NtfsIoReserve)
+        ExReleaseFastMutex(&NtfsIoReserveMutex);
+    else
+        ExFreePoolWithTag(Buffer, 'CftN');
+}
 
 static
 VOID
@@ -283,6 +321,7 @@ NtfsCacheInitialize(VOID)
     {
         ExInitializeFastMutex(&NtfsCacheMutex);
         KeInitializeMutex(&NtfsCacheWritebackMutex, 0);
+        ExInitializeFastMutex(&NtfsIoReserveMutex);
         RtlZeroMemory(NtfsDeviceTable, sizeof(NtfsDeviceTable));
         RtlZeroMemory(NtfsCacheSlots, sizeof(NtfsCacheSlots));
         NtfsCacheDiscardAll();
@@ -322,6 +361,7 @@ NtfsCacheInvalidateRange(_In_ PDEVICE_OBJECT Owner,
     {
         NTFS_CACHE_SLOT* Slot = NtfsCacheProbe(Owner, Block);
 
+        NtfsCacheStampNote(&NtfsCacheStamps, Block);
         if (Slot)
         {
             if (Slot->Dirty)
@@ -367,6 +407,7 @@ NtfsCacheUpdateRange(_In_ PDEVICE_OBJECT Owner,
         ULONG Chunk = min(Remaining, NTFS_CACHE_BLOCK_SIZE - BlockOffset);
         NTFS_CACHE_SLOT* Slot = NtfsCacheProbe(Owner, Block);
 
+        NtfsCacheStampNote(&NtfsCacheStamps, Block);
         if (Slot && Slot->Data)
         {
             RtlCopyMemory(Slot->Data + BlockOffset, In, Chunk);
@@ -461,13 +502,8 @@ NtfsCacheWriteBackOne(_In_ PDEVICE_OBJECT Owner,
         }
     }
 
-    Staged = (PUCHAR)ExAllocatePoolUninitialized(NonPagedPoolNx,
-                                                NTFS_CACHE_BLOCK_SIZE, 'CftN');
-    if (!Staged)
-    {
-        KeReleaseMutex(&NtfsCacheWritebackMutex, FALSE);
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
+    /* The recursion above is over, so the page is free. */
+    Staged = NtfsCacheStaged;
 
     ExAcquireFastMutex(&NtfsCacheMutex);
     Slot = NtfsCacheProbe(Owner, Block);
@@ -510,7 +546,6 @@ NtfsCacheWriteBackOne(_In_ PDEVICE_OBJECT Owner,
         ObDereferenceObject(Target);
     }
     KeReleaseMutex(&NtfsCacheWritebackMutex, FALSE);
-    ExFreePoolWithTag(Staged, 'CftN');
     return Status;
 }
 
@@ -933,15 +968,19 @@ static
 BOOLEAN
 NtfsCacheCopyOut(_In_ PDEVICE_OBJECT Owner,
                  _In_ ULONGLONG Block, _In_ ULONG BlockOffset,
-                 _In_ ULONG Length, _Out_writes_bytes_(Length) PUCHAR Buffer)
+                 _In_ ULONG Length, _Out_writes_bytes_(Length) PUCHAR Buffer,
+                 _Out_ PULONGLONG MissSeq)
 {
     NTFS_CACHE_SLOT* Slot;
     BOOLEAN Hit = FALSE;
 
+    *MissSeq = 0;
     if (!NtfsCacheReady)
         return FALSE;
 
     ExAcquireFastMutex(&NtfsCacheMutex);
+    /* On a miss the caller reads the device next: the fill is valid only if the block is unchanged since now */
+    *MissSeq = NtfsCacheStampSnapshot(&NtfsCacheStamps);
     Slot = NtfsCacheProbe(Owner, Block);
     if (Slot && Slot->Data)
     {
@@ -956,7 +995,8 @@ static
 NTSTATUS
 NtfsCacheInstall(_In_ PDEVICE_OBJECT Owner,
                  _In_ ULONGLONG Block,
-                 _In_reads_bytes_(NTFS_CACHE_BLOCK_SIZE) PUCHAR Data)
+                 _In_reads_bytes_(NTFS_CACHE_BLOCK_SIZE) PUCHAR Data,
+                 _In_ ULONGLONG ReadSeq)
 {
     NTFS_CACHE_SLOT* Slot;
     NTSTATUS Status;
@@ -968,6 +1008,11 @@ NtfsCacheInstall(_In_ PDEVICE_OBJECT Owner,
 
     /* Never lose an update by dropping the block that is being replaced. */
     ExAcquireFastMutex(&NtfsCacheMutex);
+    if (!NtfsCacheStampAllowsStore(&NtfsCacheStamps, Block, ReadSeq))
+    {
+        ExReleaseFastMutex(&NtfsCacheMutex);
+        return STATUS_SUCCESS;
+    }
     Slot = NtfsCacheVictim(Owner, Block);
     if (!Slot)
     {
@@ -1002,6 +1047,13 @@ NtfsCacheInstall(_In_ PDEVICE_OBJECT Owner,
     // A concurrent writer may have dirtied the newly selected victim.
     // Cache fills must also preserve newer dirty data for this same block.
     if (Slot->Dirty)
+    {
+        ExReleaseFastMutex(&NtfsCacheMutex);
+        return STATUS_SUCCESS;
+    }
+    /* The block took new bytes, and they may already be written back, after
+     * Data was read from the device: storing Data would bring the old bytes back. */
+    if (!NtfsCacheStampAllowsStore(&NtfsCacheStamps, Block, ReadSeq))
     {
         ExReleaseFastMutex(&NtfsCacheMutex);
         return STATUS_SUCCESS;
@@ -1227,43 +1279,28 @@ NtfsFreeDiskIoIrp(
     IoFreeIrp(Irp);
 }
 
+/* One attempt at one transfer from an aligned buffer. */
 static
 NTSTATUS
-NtfsPerformDiskIoEx(
+NtfsSendDiskIo(
     _In_ UCHAR MajorFunction,
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ ULONGLONG Offset,
     _In_ ULONG Length,
     _Inout_updates_bytes_(Length) PUCHAR Buffer,
-    _In_ ULONG StackFlags)
+    _In_ ULONG StackFlags,
+    _Out_ PULONG_PTR Transferred)
 {
     NTFS_DISK_IO_CONTEXT IoContext;
     PIO_STACK_LOCATION IoStack;
     PIRP Irp;
-    PUCHAR IoBuffer;
-    ULONG_PTR BytesToCopy;
     NTSTATUS Status;
 
-    PAGED_CODE();
-
-    if (!DeviceObject || (Length != 0 && !Buffer))
-        return STATUS_INVALID_PARAMETER;
-
-    IoBuffer = Buffer;
-    if (Length != 0 &&
-        ((ULONG_PTR)Buffer & DeviceObject->AlignmentRequirement) != 0)
-    {
-        IoBuffer = new(NonPagedPool, TAG_NTFS) UCHAR[Length];
-        if (!IoBuffer)
-            return STATUS_INSUFFICIENT_RESOURCES;
-        if (MajorFunction == IRP_MJ_WRITE)
-            RtlCopyMemory(IoBuffer, Buffer, Length);
-    }
-
+    *Transferred = 0;
     KeInitializeEvent(&IoContext.Event, NotificationEvent, FALSE);
     IoContext.IoStatus.Status = STATUS_PENDING;
     IoContext.IoStatus.Information = 0;
-    IoContext.Buffer = IoBuffer;
+    IoContext.Buffer = Buffer;
     IoContext.Length = Length;
 
     /*
@@ -1273,16 +1310,12 @@ NtfsPerformDiskIoEx(
      */
     Irp = IoBuildAsynchronousFsdRequest(MajorFunction,
                                         DeviceObject,
-                                        IoBuffer,
+                                        Buffer,
                                         Length,
                                         reinterpret_cast<PLARGE_INTEGER>(&Offset),
                                         &IoContext.IoStatus);
     if (!Irp)
-    {
-        if (IoBuffer != Buffer)
-            delete[] IoBuffer;
         return STATUS_INSUFFICIENT_RESOURCES;
-    }
 
     IoStack = IoGetNextIrpStackLocation(Irp);
     SetFlag(IoStack->Flags, SL_OVERRIDE_VERIFY_VOLUME | StackFlags);
@@ -1305,20 +1338,89 @@ NtfsPerformDiskIoEx(
 
     NT_ASSERT(IoContext.IoStatus.Status != STATUS_PENDING);
     Status = IoContext.IoStatus.Status;
+    *Transferred = IoContext.IoStatus.Information;
     NtfsFreeDiskIoIrp(Irp, &IoContext);
-
-    if (MajorFunction == IRP_MJ_READ &&
-        NT_SUCCESS(Status) &&
-        IoBuffer != Buffer)
-    {
-        BytesToCopy = min(IoContext.IoStatus.Information,
-                          static_cast<ULONG_PTR>(Length));
-        RtlCopyMemory(Buffer, IoBuffer, BytesToCopy);
-    }
-    if (IoBuffer != Buffer)
-        delete[] IoBuffer;
-
     NT_ASSERT(Status != STATUS_VERIFY_REQUIRED);
+    return Status;
+}
+
+/* A shortage of memory here or in the disk stack passes, so wait for it. */
+static
+NTSTATUS
+NtfsSendDiskIoRetry(
+    _In_ UCHAR MajorFunction,
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ ULONGLONG Offset,
+    _In_ ULONG Length,
+    _Inout_updates_bytes_(Length) PUCHAR Buffer,
+    _In_ ULONG StackFlags,
+    _Out_ PULONG_PTR Transferred)
+{
+    LARGE_INTEGER Delay;
+    NTSTATUS Status;
+    ULONG Try;
+
+    Delay.QuadPart = -10000LL * NTFS_IO_RETRY_DELAY_MS;
+    for (Try = 0;; Try++)
+    {
+        Status = NtfsSendDiskIo(MajorFunction, DeviceObject, Offset, Length,
+                                Buffer, StackFlags, Transferred);
+        if (Status != STATUS_INSUFFICIENT_RESOURCES || Try == NTFS_IO_RETRY_COUNT)
+            break;
+        KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+    }
+    if (Try != 0)
+    {
+        DPRINT1("NTFS: transfer %u at 0x%I64x waited for memory %lu times: 0x%lx\n",
+                MajorFunction, Offset, Try, Status);
+    }
+    return Status;
+}
+
+static
+NTSTATUS
+NtfsPerformDiskIoEx(
+    _In_ UCHAR MajorFunction,
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ ULONGLONG Offset,
+    _In_ ULONG Length,
+    _Inout_updates_bytes_(Length) PUCHAR Buffer,
+    _In_ ULONG StackFlags)
+{
+    ULONG_PTR Transferred;
+    PUCHAR Bounce;
+    ULONG Chunk = Length;
+    ULONG Done = 0;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (!DeviceObject || (Length != 0 && !Buffer))
+        return STATUS_INVALID_PARAMETER;
+
+    if (Length == 0 ||
+        ((ULONG_PTR)Buffer & DeviceObject->AlignmentRequirement) == 0)
+    {
+        return NtfsSendDiskIoRetry(MajorFunction, DeviceObject, Offset, Length,
+                                   Buffer, StackFlags, &Transferred);
+    }
+
+    Bounce = NtfsAcquireIoBuffer(&Chunk);
+    if (!Bounce)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    do
+    {
+        ULONG Piece = min(Chunk, Length - Done);
+
+        if (MajorFunction == IRP_MJ_WRITE)
+            RtlCopyMemory(Bounce, Buffer + Done, Piece);
+        Status = NtfsSendDiskIoRetry(MajorFunction, DeviceObject, Offset + Done, Piece,
+                                     Bounce, StackFlags, &Transferred);
+        if (MajorFunction == IRP_MJ_READ && NT_SUCCESS(Status))
+            RtlCopyMemory(Buffer + Done, Bounce, min(Transferred, (ULONG_PTR)Piece));
+        Done += Piece;
+    } while (NT_SUCCESS(Status) && Done < Length);
+    NtfsReleaseIoBuffer(Bounce);
     return Status;
 }
 
@@ -1837,7 +1939,9 @@ NtfsReadVolumeContext(_In_opt_ void* Context,
             ULONG BlockOffset = (ULONG)(Current & (NTFS_CACHE_BLOCK_SIZE - 1));
             ULONG Chunk = min(Remaining, NTFS_CACHE_BLOCK_SIZE - BlockOffset);
 
-            if (!NtfsCacheCopyOut(DeviceObject, Block, BlockOffset, Chunk, Out))
+            ULONGLONG MissSeq;
+
+            if (!NtfsCacheCopyOut(DeviceObject, Block, BlockOffset, Chunk, Out, &MissSeq))
             {
                 PUCHAR BlockData = (PUCHAR)ExAllocatePoolUninitialized(
                     NonPagedPoolNx, NTFS_CACHE_BLOCK_SIZE, 'CftN');
@@ -1856,7 +1960,7 @@ NtfsReadVolumeContext(_In_opt_ void* Context,
                 }
 
                 RtlCopyMemory(Out, BlockData + BlockOffset, Chunk);
-                NtfsCacheInstall(DeviceObject, Block, BlockData);
+                NtfsCacheInstall(DeviceObject, Block, BlockData, MissSeq);
                 ExFreePoolWithTag(BlockData, 'CftN');
             }
 
@@ -1898,7 +2002,7 @@ NtfsReadVolumeContext(_In_opt_ void* Context,
         ULONG Done = 0;
 
         // Create the read buffer
-        ReadBuffer = new(NonPagedPool) UCHAR[Chunk];
+        ReadBuffer = NtfsAcquireIoBuffer(&Chunk);
         if (!ReadBuffer)
         {
             NtfsCacheEndCoherentRead(DeviceObject, Offset, Length, NULL, Overlay);
@@ -1929,7 +2033,7 @@ NtfsReadVolumeContext(_In_opt_ void* Context,
         }
 
         // Free read buffer
-        delete[] ReadBuffer;
+        NtfsReleaseIoBuffer(ReadBuffer);
     }
 
     NtfsCacheEndCoherentRead(DeviceObject, Offset, Length,
@@ -2277,13 +2381,16 @@ NtfsWriteVolumeInternal(_In_opt_ void* Context,
         {
             NTFS_CACHE_SLOT* Slot;
             BOOLEAN Absorbed = FALSE;
+            ULONGLONG StagedSeq;
 
             ExAcquireFastMutex(&NtfsCacheMutex);
+            StagedSeq = NtfsCacheStampSnapshot(&NtfsCacheStamps);
             Slot = NtfsCacheProbe(DeviceObject, Block);
             if (Slot && Slot->Data)
             {
                 RtlCopyMemory(Slot->Data + BlockOffset, Buffer, Length);
                 Slot->Generation++;
+                NtfsCacheStampNote(&NtfsCacheStamps, Block);
                 if (!Slot->Dirty)
                 {
                     Slot->DirtySeq = ++NtfsCacheWriteSeq;
@@ -2332,7 +2439,7 @@ NtfsWriteVolumeInternal(_In_opt_ void* Context,
                     if (NT_SUCCESS(FillStatus))
                     {
                         RtlCopyMemory(Staged + BlockOffset, Buffer, Length);
-                        NtfsCacheInstall(DeviceObject, Block, Staged);
+                        NtfsCacheInstall(DeviceObject, Block, Staged, StagedSeq);
 
                         /* Mark it held-back; if the slot was lost meanwhile,
                          * fall through and write through instead. */
@@ -2343,6 +2450,7 @@ NtfsWriteVolumeInternal(_In_opt_ void* Context,
                             // Install may preserve a concurrently modified block.
                             RtlCopyMemory(Slot->Data + BlockOffset, Buffer, Length);
                             Slot->Generation++;
+                            NtfsCacheStampNote(&NtfsCacheStamps, Block);
                             if (!Slot->Dirty)
                             {
                                 Slot->DirtySeq = ++NtfsCacheWriteSeq;
@@ -2401,7 +2509,7 @@ NtfsWriteVolumeInternal(_In_opt_ void* Context,
         ULONG Done = 0;
 
         // Create the write buffer
-        WriteBuffer = new(NonPagedPool) UCHAR[Chunk];
+        WriteBuffer = NtfsAcquireIoBuffer(&Chunk);
         if (!WriteBuffer)
             return STATUS_INSUFFICIENT_RESOURCES;
 
@@ -2436,7 +2544,7 @@ NtfsWriteVolumeInternal(_In_opt_ void* Context,
         }
 
         // Free write buffer
-        delete[] WriteBuffer;
+        NtfsReleaseIoBuffer(WriteBuffer);
     }
 
     /* A direct write completed: it is on the device, unflushed unless it

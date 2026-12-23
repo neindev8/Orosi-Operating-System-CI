@@ -672,6 +672,9 @@ Exit:
     return Status;
 }
 
+/* Why the last hive log file could not be opened */
+NTSTATUS CmpLogOpenStatus = STATUS_SUCCESS;
+
 NTSTATUS
 NTAPI
 CmpOpenHiveFiles(IN PCUNICODE_STRING BaseName,
@@ -1006,7 +1009,8 @@ CmpOpenHiveFiles(IN PCUNICODE_STRING BaseName,
     /* Check if anything failed until now */
     if (!NT_SUCCESS(Status))
     {
-        /* Clear the handle */
+        /* Clear the handle. The caller sees success, so keep the reason */
+        CmpLogOpenStatus = Status;
         *Log = NULL;
     }
     else

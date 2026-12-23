@@ -322,6 +322,31 @@ NtfsReadVolume(_In_ ULONGLONG Offset,
 #endif
 }
 
+static ULONGLONG NtfsTestFailStart = 0;
+static ULONGLONG NtfsTestFailEnd = 0;
+
+extern "C" void
+NtfsDiskTestFailWrites(_In_ ULONGLONG Offset,
+                       _In_ ULONGLONG Length)
+{
+    NtfsTestFailStart = Offset;
+    NtfsTestFailEnd = Offset + Length;
+}
+
+static BOOLEAN
+NtfsTestConsumeInjectedFailure(_In_ ULONGLONG Offset,
+                               _In_ ULONG Length)
+{
+    if (NtfsTestFailStart >= NtfsTestFailEnd ||
+        Offset >= NtfsTestFailEnd ||
+        Offset + Length <= NtfsTestFailStart)
+    {
+        return FALSE;
+    }
+    NtfsTestFailStart = NtfsTestFailEnd = 0;
+    return TRUE;
+}
+
 extern "C" NTSTATUS
 NtfsWriteVolume(_In_ ULONGLONG Offset,
                 _In_ ULONG Length,
@@ -336,6 +361,8 @@ NtfsWriteVolume(_In_ ULONGLONG Offset,
         return STATUS_MEDIA_WRITE_PROTECTED;
     if (!Buffer && Length != 0)
         return STATUS_INVALID_PARAMETER;
+    if (NtfsTestConsumeInjectedFailure(Offset, Length))
+        return STATUS_DISK_FULL;
     if (Offset > INT64_MAX ||
         Length > (ULONGLONG)INT64_MAX - Offset)
     {
@@ -371,6 +398,8 @@ NtfsWriteVolume(_In_ ULONGLONG Offset,
         return STATUS_MEDIA_WRITE_PROTECTED;
     if (!Buffer && Length != 0)
         return STATUS_INVALID_PARAMETER;
+    if (NtfsTestConsumeInjectedFailure(Offset, Length))
+        return STATUS_DISK_FULL;
     if (Offset > INT64_MAX ||
         Length > (ULONGLONG)INT64_MAX - Offset)
     {

@@ -651,6 +651,74 @@ PopSleepIpiWorker(
     return (ULONG_PTR)Status;
 }
 
+typedef struct _POP_STANDBY_REQUEST
+{
+    KEVENT Done;
+    ULONG Flags;
+    NTSTATUS Status;
+    BOOLEAN Wait;
+} POP_STANDBY_REQUEST, *PPOP_STANDBY_REQUEST;
+
+static
+VOID
+NTAPI
+PopStandbyThread(
+    _In_ PVOID Context)
+{
+    PPOP_STANDBY_REQUEST Request = Context;
+
+    Request->Status = PopStandbyEnter(Request->Flags);
+    InterlockedExchange(&PopSleepInProgress, FALSE);
+    if (Request->Wait)
+        KeSetEvent(&Request->Done, IO_NO_INCREMENT, FALSE);
+    else
+        ExFreePoolWithTag(Request, POP_SLEEP_TAG);
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+NTSTATUS
+NTAPI
+PopStandbyRequest(
+    _In_ ULONG Flags,
+    _In_ BOOLEAN Wait)
+{
+    PPOP_STANDBY_REQUEST Request;
+    HANDLE Thread;
+    NTSTATUS Status;
+
+    if (InterlockedCompareExchange(&PopSleepInProgress, TRUE, FALSE) != FALSE)
+        return STATUS_DEVICE_BUSY;
+
+    Request = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Request), POP_SLEEP_TAG);
+    if (!Request)
+    {
+        InterlockedExchange(&PopSleepInProgress, FALSE);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    KeInitializeEvent(&Request->Done, NotificationEvent, FALSE);
+    Request->Flags = Flags;
+    Request->Status = STATUS_SUCCESS;
+    Request->Wait = Wait;
+
+    Status = PsCreateSystemThread(&Thread, THREAD_ALL_ACCESS, NULL, NULL, NULL, PopStandbyThread, Request);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Request, POP_SLEEP_TAG);
+        InterlockedExchange(&PopSleepInProgress, FALSE);
+        return Status;
+    }
+    ZwClose(Thread);
+
+    if (!Wait)
+        return STATUS_SUCCESS;
+
+    KeWaitForSingleObject(&Request->Done, Executive, KernelMode, FALSE, NULL);
+    Status = Request->Status;
+    ExFreePoolWithTag(Request, POP_SLEEP_TAG);
+    return Status;
+}
+
 NTSTATUS
 NTAPI
 PopSleepSystem(
@@ -667,6 +735,9 @@ PopSleepSystem(
     if (SystemAction != PowerActionSleep && SystemAction != PowerActionHibernate)
         return STATUS_NOT_SUPPORTED;
 
+    if (SystemAction == PowerActionSleep && PopAoAc)
+        return PopStandbyRequest(Flags, TRUE);
+
     RtlZeroMemory(&Call, sizeof(Call));
     SystemState = PowerSystemUnspecified;
     if (SystemAction == PowerActionSleep)
@@ -674,7 +745,7 @@ PopSleepSystem(
 
     if (SystemState == PowerSystemUnspecified)
     {
-        if ((SystemAction == PowerActionSleep && PopAoAc) || !PopGetHibernateHandler(&Call.Handler))
+        if (!PopGetHibernateHandler(&Call.Handler))
         {
             DPRINT1("No sleep state at or below S%u is available\n",
                     LightestSystemState - PowerSystemWorking);

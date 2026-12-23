@@ -76,6 +76,9 @@ public:
     /* Indexes with more allocation than this are not walked (0: no limit);
      * IndexSkipped tells that the last VerifyIndex skipped its walk. */
     ULONGLONG IndexByteLimit = 0;
+    PNtfsCheckCallback Progress = NULL;
+    void* ProgressContext = NULL;
+    ULONG LastPercent = ~0UL;
     BOOLEAN IndexSkipped = FALSE;
 
 private:
@@ -677,7 +680,13 @@ ShapeVerifier::VerifyVolume(_In_ ULONG Flags, _Out_ PNtfsShapeVolumeStats Stats)
     for (ULONGLONG Number = 0; Number < RecordCount && NT_SUCCESS(Status); Number++)
     {
         ShapeVerifier File(V, Fault);
+        ULONG Percent = (ULONG)(Number * 100 / RecordCount);
 
+        if (Progress && Percent != LastPercent)
+        {
+            LastPercent = Percent;
+            Progress(ProgressContext, NtfsCheckProgress, 3, Percent);
+        }
         if (!NT_SUCCESS(ReadRecord(Number, Record)))
             continue;
         if (Header->BaseFileRecord)
@@ -1009,7 +1018,7 @@ NtfsVerifyVolumeShape(
 
     if (!DiskVolume || !FilesChecked || !Fault)
         return STATUS_INVALID_PARAMETER;
-    Status = NtfsVerifyVolumeShapeBounded(DiskVolume, Flags, 0, &Stats, Fault);
+    Status = NtfsVerifyVolumeShapeBounded(DiskVolume, Flags, 0, NULL, NULL, &Stats, Fault);
     *FilesChecked = Stats.FilesChecked;
     return Status;
 }
@@ -1020,6 +1029,8 @@ NtfsVerifyVolumeShapeBounded(
     _In_ PNtfsVolume DiskVolume,
     _In_ ULONG Flags,
     _In_ ULONGLONG IndexByteLimit,
+    _In_opt_ PNtfsCheckCallback Progress,
+    _In_opt_ void* Context,
     _Out_ PNtfsShapeVolumeStats Stats,
     _Out_ PNtfsShapeFault Fault)
 {
@@ -1027,6 +1038,8 @@ NtfsVerifyVolumeShapeBounded(
         return STATUS_INVALID_PARAMETER;
     ShapeVerifier Verifier(reinterpret_cast<PVolume>(DiskVolume), Fault);
     Verifier.IndexByteLimit = IndexByteLimit;
+    Verifier.Progress = Progress;
+    Verifier.ProgressContext = Context;
     return Verifier.VerifyVolume(Flags & ~NTFS_VERIFY_HOOK, Stats);
 }
 

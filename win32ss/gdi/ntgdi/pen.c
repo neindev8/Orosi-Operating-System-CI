@@ -22,21 +22,37 @@ PEN_vInit(
     ppen->pBrushAttr = &ppen->BrushAttr;
 }
 
+static
 PBRUSH
-NTAPI
-PEN_AllocPenWithHandle(
-    VOID)
+PEN_AllocWithHandle(
+    ULONG ulType)
 {
     PPEN ppen;
 
-    ppen = (PBRUSH)GDIOBJ_AllocObjWithHandle(GDILoObjType_LO_PEN_TYPE, sizeof(PEN));
+    ppen = (PBRUSH)GDIOBJ_AllocateObject((UCHAR)(ulType >> 16), sizeof(PEN), 0);
     if (ppen == NULL)
     {
         return NULL;
     }
 
+    /* Initialize the pen before it gets its handle */
     PEN_vInit(ppen);
+
+    if (!GDIOBJ_hInsertObject(&ppen->BaseObject, GDI_OBJ_HMGR_POWNED))
+    {
+        GDIOBJ_vFreeObject(&ppen->BaseObject);
+        return NULL;
+    }
+
     return ppen;
+}
+
+PBRUSH
+NTAPI
+PEN_AllocPenWithHandle(
+    VOID)
+{
+    return PEN_AllocWithHandle(GDILoObjType_LO_PEN_TYPE);
 }
 
 PBRUSH
@@ -44,16 +60,7 @@ NTAPI
 PEN_AllocExtPenWithHandle(
     VOID)
 {
-    PPEN ppen;
-
-    ppen = (PBRUSH)GDIOBJ_AllocObjWithHandle(GDILoObjType_LO_EXTPEN_TYPE, sizeof(PEN));
-    if (ppen == NULL)
-    {
-        return NULL;
-    }
-
-    PEN_vInit(ppen);
-    return ppen;
+    return PEN_AllocWithHandle(GDILoObjType_LO_EXTPEN_TYPE);
 }
 
 PBRUSH

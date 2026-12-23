@@ -79,6 +79,9 @@ typedef struct _SETUP_CHOICE
     WCHAR Name[128];
 } SETUP_CHOICE, *PSETUP_CHOICE;
 
+/* Exit code of /upgrade: nothing was upgraded, the user wants the computer restarted */
+#define SETUP_EXIT_RESTART  ERROR_REQUEST_ABORTED
+
 typedef struct _SETUPDATA
 {
     /* General */
@@ -113,6 +116,8 @@ typedef struct _SETUPDATA
     BOOL bInstalled;
     BOOL bUpgrade;
     BOOL bUpgradeOnly;
+    BOOL bRestartRequested;
+    BOOL bRepairOnly;
     BOOL bAlongside;
     BOOL bWindowsFirst;
     WCHAR WindowsName[32];
@@ -199,6 +204,7 @@ typedef struct _SETUP_PAGE_INFO
 
 #define PM_INSTALL_START    (WM_APP + 1)
 #define PM_INSTALL_DONE     (WM_APP + 2)
+#define PM_CHECK_DONE       (WM_APP + 3)
 
 #define SPN_SETACTIVE       (WM_APP + 0x100)
 #define SPN_KILLACTIVE      (WM_APP + 0x101)
@@ -265,6 +271,13 @@ FindUpgradeTargets(
 BOOL
 SelectUnattendedUpgrade(
     _Inout_ PSETUPDATA pSetupData);
+
+VOID
+ClearUpgradeSelection(
+    _Inout_ PSETUPDATA pSetupData);
+
+PCWSTR
+GetUpgradeRegion(VOID);
 
 VOID
 DescribeUpgrade(

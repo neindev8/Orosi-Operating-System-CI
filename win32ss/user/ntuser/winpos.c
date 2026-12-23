@@ -278,7 +278,12 @@ co_WinPosSetOtherForegroundWindow(PWND Wnd)
 {
     PTHREADINFO pti = gptiCurrent;
     ULONG AllowForeground = pti->TIF_flags & TIF_ALLOWFOREGROUNDACTIVATE;
-    BOOL Ret = co_IntSetForegroundWindow(Wnd);
+    BOOL Ret;
+    DbgPrint("FOCUSDBG AOWM-SET pid=%lu chosen=%p owner=%p\n",
+             HandleToUlong(PsGetCurrentProcessId()),
+             Wnd ? UserHMGetHandle(Wnd) : NULL,
+             (Wnd && Wnd->spwndOwner) ? UserHMGetHandle(Wnd->spwndOwner) : NULL);
+    Ret = co_IntSetForegroundWindow(Wnd);
 
     if (!Wnd || Wnd->head.pti != pti)
         pti->TIF_flags |= AllowForeground;
@@ -298,6 +303,76 @@ BOOL FASTCALL ActivateOtherWindowMin(PWND Wnd)
     //ERR("AOWM 1 %p\n", UserHMGetHandle(Wnd));
     ActivePrev = (pti->MessageQueue->spwndActivePrev != NULL);
     FindTopWnd = TRUE;
+
+    DbgPrint("FOCUSDBG AOWM pid=%lu hidden=%p atom=%04x style=%lx ex=%lx owner=%p activePrev=%p\n",
+             HandleToUlong(PsGetCurrentProcessId()),
+             Wnd ? UserHMGetHandle(Wnd) : NULL,
+             Wnd ? Wnd->pcls->atomClassName : 0,
+             Wnd ? Wnd->style : 0,
+             Wnd ? Wnd->ExStyle : 0,
+             (Wnd && Wnd->spwndOwner) ? UserHMGetHandle(Wnd->spwndOwner) : NULL,
+             pti->MessageQueue->spwndActivePrev ? UserHMGetHandle(pti->MessageQueue->spwndActivePrev) : NULL);
+
+    if (Wnd->spwndOwner)
+    {
+        PWND OwnerRoot = UserGetAncestor(Wnd->spwndOwner, GA_ROOTOWNER);
+        DbgPrint("FOCUSDBG AOWM-OWN owner=%p root=%p style=%lx ex=%lx accept=%d\n",
+                 UserHMGetHandle(Wnd->spwndOwner),
+                 (OwnerRoot && OwnerRoot != Wnd) ? UserHMGetHandle(OwnerRoot) : NULL,
+                 OwnerRoot ? OwnerRoot->style : 0,
+                 OwnerRoot ? OwnerRoot->ExStyle : 0,
+                 (OwnerRoot && OwnerRoot != Wnd && VerifyWnd(OwnerRoot) &&
+                  !(OwnerRoot->ExStyle & WS_EX_NOACTIVATE) &&
+                  (OwnerRoot->style & (WS_VISIBLE | WS_DISABLED)) == WS_VISIBLE &&
+                  !(OwnerRoot->style & WS_ICONIC)));
+        if (OwnerRoot && OwnerRoot != Wnd && VerifyWnd(OwnerRoot) &&
+            !(OwnerRoot->ExStyle & WS_EX_NOACTIVATE) &&
+            (OwnerRoot->style & (WS_VISIBLE | WS_DISABLED)) == WS_VISIBLE &&
+            !(OwnerRoot->style & WS_ICONIC))
+        {
+            UserRefObjectCo(OwnerRoot, &Ref);
+            co_WinPosSetOtherForegroundWindow(OwnerRoot);
+            UserDerefObjectCo(OwnerRoot);
+            return TRUE;
+        }
+    }
+
+    if (UserIsDesktopWindow(Wnd->spwndParent))
+    {
+        PWND Child = Wnd->spwndParent->spwndChild;
+        for (; Child; Child = Child->spwndNext)
+        {
+            if (Child == Wnd || Child->head.pti != pti)
+                continue;
+            if (!VerifyWnd(Child) ||
+                (Child->ExStyle & WS_EX_NOACTIVATE) ||
+                (Child->style & (WS_VISIBLE | WS_DISABLED)) != WS_VISIBLE ||
+                (Child->style & WS_ICONIC))
+                continue;
+            if (Child->ExStyle & WS_EX_TOOLWINDOW)
+                continue;
+            UserRefObjectCo(Child, &Ref);
+            co_WinPosSetOtherForegroundWindow(Child);
+            UserDerefObjectCo(Child);
+            return TRUE;
+        }
+    }
+
+    if (ghwndForeground == UserHMGetHandle(Wnd))
+    {
+        PWND WndPrev = ValidateHwndNoErr(ghwndForegroundPrev);
+        if (WndPrev && WndPrev != Wnd &&
+            WndPrev->head.rpdesk == Wnd->head.rpdesk &&
+            WndPrev->spwndParent && UserIsDesktopWindow(WndPrev->spwndParent) &&
+            (WndPrev->style & (WS_VISIBLE | WS_DISABLED | WS_MINIMIZE)) == WS_VISIBLE &&
+            !(WndPrev->ExStyle & WS_EX_NOACTIVATE) && !(WndPrev->state & WNDS_DESTROYED))
+        {
+            UserRefObjectCo(WndPrev, &Ref);
+            co_WinPosSetOtherForegroundWindow(WndPrev);
+            UserDerefObjectCo(WndPrev);
+            return TRUE;
+        }
+    }
 
     if ((pWndTopMost = IntGetLastTopMostWindow()))
        pWndChild = pWndTopMost->spwndNext;

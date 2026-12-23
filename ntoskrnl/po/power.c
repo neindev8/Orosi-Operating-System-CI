@@ -1544,9 +1544,12 @@ PopInitiatePowerActionWorker(
     PPOP_INITIATE_POWER_ACTION Request = Parameter;
     NTSTATUS Status;
 
-    Status = ZwSetSystemPowerState(Request->SystemAction,
-                                   Request->LightestSystemState,
-                                   Request->Flags);
+    if (Request->SystemAction == PowerActionSleep && PopAoAc && !PopShutdownInProgress)
+        Status = PopStandbyRequest(Request->Flags, FALSE);
+    else
+        Status = ZwSetSystemPowerState(Request->SystemAction,
+                                       Request->LightestSystemState,
+                                       Request->Flags);
     if (!NT_SUCCESS(Status))
         DPRINT1("Power action %u failed: 0x%08lx\n", Request->SystemAction, Status);
 

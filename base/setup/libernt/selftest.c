@@ -943,6 +943,7 @@ SelfTestBoot(
                                               &USetupData->SystemRootPath,
                                               &USetupData->SourceRootPath,
                                               &USetupData->DestinationArcPath,
+                                              &USetupData->DestinationRootPath,
                                               0);
     SelfTestCheck(Context, NT_SUCCESS(Status), L"A.boot", L"InstallBootManagerAndBootEntries 0x%08lx on %wZ",
                   Status, &USetupData->SystemRootPath);

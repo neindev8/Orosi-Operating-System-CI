@@ -435,6 +435,8 @@ typedef struct _NTFS_CHECK_CONTEXT
     ULONG Reported;
     ULONG RelinkDiagnosed;
     ULONG Suppressed;
+    ULONG Stage;
+    ULONG Percent;
 } NTFS_CHECK_CONTEXT, *PNTFS_CHECK_CONTEXT;
 
 /* Relink diagnostics come after every per-problem line, so the cap of 32
@@ -514,6 +516,22 @@ NtfsCheckReport(
     IN UINT64 Argument2)
 {
     PNTFS_CHECK_CONTEXT Check = (PNTFS_CHECK_CONTEXT)Context;
+
+    if (Event == NtfsCheckProgress)
+    {
+        if (Check->Stage != (ULONG)Argument1)
+        {
+            Check->Stage = (ULONG)Argument1;
+            if (Check->Stage == 2)
+                NtfsFormatReport(Check->Callback, "Checking again after the repairs...\n");
+            else if (Check->Stage == 3)
+                NtfsFormatReport(Check->Callback, "Verifying the file system structure...\n");
+        }
+        Check->Percent = (ULONG)Argument2;
+        if (Check->Callback)
+            Check->Callback(PROGRESS, 0, &Check->Percent);
+        return;
+    }
 
     if (Event == NtfsCheckNameRelinkFailed || Event == NtfsCheckNameFoundUncounted)
     {
@@ -702,6 +720,7 @@ NtfsCheckReport(
                              "Removed %I64u names of file %I64X that belonged to a deleted directory.\n",
                              Argument2, Argument1);
             break;
+        case NtfsCheckProgress:
         case NtfsCheckNameRelinkFailed:
         case NtfsCheckNameFoundUncounted:
             /* Reported above, under their own cap. */

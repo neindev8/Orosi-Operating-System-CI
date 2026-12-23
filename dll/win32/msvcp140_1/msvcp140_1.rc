@@ -9,7 +9,8 @@
 #define REACTOS_STR_INTERNAL_NAME     "msvcp140_1"
 #define REACTOS_STR_ORIGINAL_FILENAME "msvcp140_1.dll"
 
-#define REACTOS_FILEVERSION 14,50,35719,0
-#define REACTOS_STR_FILE_VERSION "14.50.35719.0\0"
+/* Below every Microsoft release, so that their packages replace this file */
+#define REACTOS_FILEVERSION 14,0,0,0
+#define REACTOS_STR_FILE_VERSION "14.0.0.0\0"
 
 #include <reactos/version.rc>

@@ -634,7 +634,7 @@ RtlUnicodeToMultiByteN(OUT PCHAR MbString,
     PAGED_CODE_RTL();
 
     if (RtlpUnicodeToUtf8)
-        return RtlpUnicodeToUtf8(MbString, MbSize, ResultSize, UnicodeString, UnicodeSize);
+        return RtlpUnicodeToUtf8(MbString, MbSize, ResultSize ? ResultSize : &Size, UnicodeString, UnicodeSize);
 
     if (!NlsMbCodePageTag)
     {

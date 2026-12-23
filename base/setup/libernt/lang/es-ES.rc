@@ -413,7 +413,8 @@ BEGIN
     AUTORADIOBUTTON "&Upgrade: install this version and keep files, settings and apps", IDC_UPGRADE_KEEP, 0, 0, 290, 10, WS_GROUP | WS_TABSTOP
     COMBOBOX IDC_UPGRADE_LIST, 12, 14, 278, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_GROUP | WS_TABSTOP
     AUTORADIOBUTTON "", IDC_UPGRADE_NEW, 0, 36, 290, 10, WS_GROUP | WS_TABSTOP
-    LTEXT "", IDC_UPGRADE_NOTE, 0, 56, 290, 100, SS_NOPREFIX
+    AUTORADIOBUTTON "", IDC_UPGRADE_REPAIR, 0, 50, 290, 10, WS_GROUP | WS_TABSTOP
+    LTEXT "", IDC_UPGRADE_NOTE, 0, 70, 290, 86, SS_NOPREFIX
 END
 
 STRINGTABLE
@@ -435,6 +436,22 @@ BEGIN
     IDS_UPGRADE_PROCESSSUBTITLE "Setup replaces the system files, updates the registry and installs the bootloader. Your files, apps and settings are kept. This can take a few minutes."
     IDS_UPGRADE_DONETITLE "Orosi se ha actualizado"
     IDS_UPGRADE_FINISH "Orosi se ha actualizado. Haga clic en Reiniciar y quite la memoria USB cuando la pantalla se ponga negra o aparezca el logotipo. El equipo iniciará entonces Orosi desde su propio disco.\n\nNo quite la memoria USB antes de hacer clic en Reiniciar.\nHaga clic en Posponer para salir y reiniciar el equipo más tarde."
-    IDS_ABORTUPGRADE "Todavía no se ha cambiado nada en este equipo. Su Orosi, sus archivos y su configuración siguen como están.\n\n¿Desea salir del programa de instalación?"
+    IDS_ABORTUPGRADE "Orosi no se ha actualizado. Sus archivos, aplicaciones y configuración se conservan.\n\nPara iniciar su Orosi, haga clic en Reiniciar ahora y quite la memoria USB cuando la pantalla se ponga negra. Haga clic en Quedarse para volver al programa de instalación."
     IDS_ABORTUPGRADE_RUNNING "El programa de instalación está reemplazando los archivos de sistema de Orosi. Si lo detiene ahora, es posible que Orosi no se inicie en este equipo hasta que vuelva a ejecutar la actualización. Sus archivos se conservan.\n\n¿Desea detener la actualización?"
+    IDS_CANCELUPGRADETITLE "¿Reiniciar sin actualizar?"
+    IDS_RESTARTNOWBTN "&Reiniciar ahora"
+    IDS_STAYBTN "&Quedarse"
+    IDS_UPGRADE_REPAIR "&Comprobar y reparar el disco de este Orosi, sin actualizar"
+    IDS_REPAIR_NOTE "El programa de instalación comprueba el disco donde está este Orosi y repara los problemas que encuentre. La versión de Orosi, sus archivos, aplicaciones y configuración no cambian. No se toca ningún otro disco."
+    IDS_CHECKTITLE "Comprobando el disco"
+    IDS_CHECKING_OROSI "Comprobando el disco de su Orosi..."
+    IDS_REPAIRING_OROSI "Reparando el disco de su Orosi..."
+    IDS_VERIFYING_OROSI "Comprobando el disco de nuevo después de la reparación..."
+    IDS_CHECK_PERCENT "%s: %lu%%"
+    IDS_CHECK_CLEANTITLE "No se encontraron problemas"
+    IDS_CHECK_CLEAN "El disco de su Orosi (%s) no tiene problemas."
+    IDS_CHECK_REPAIREDTITLE "El disco se reparó"
+    IDS_CHECK_REPAIRED "Se encontraron problemas en el disco de su Orosi (%s) y se repararon. Una segunda comprobación no encontró nada más. Pueden faltar archivos que ya estaban dañados."
+    IDS_CHECK_LEFTTITLE "El disco todavía tiene problemas"
+    IDS_CHECK_LEFT "No se pudieron reparar todos los problemas del disco de su Orosi (%s), por lo que no se actualizó. Copie sus archivos importantes en otro disco antes de seguir usándolo."
 END

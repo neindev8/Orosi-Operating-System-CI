@@ -56,7 +56,7 @@ BRUSH::~BRUSH(
     VOID)
 {
     /* Check if we have a user mode brush attribute */
-    if (this->pBrushAttr != &this->BrushAttr)
+    if ((this->pBrushAttr != NULL) && (this->pBrushAttr != &this->BrushAttr))
     {
         /* Free memory to the process GDI pool */
         GdiPoolFree(GetBrushAttrPool(), this->pBrushAttr);

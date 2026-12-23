@@ -151,6 +151,8 @@ class CAdapterCommon : public CUnknownImpl<IAdapterPowerManagement>
         IN ULONG AssociatedPinsCount,
         IN PULONG AssociatedPinIds,
         IN PVOID FunctionGroupNode,
+        IN ULONG ConverterNode,
+        IN ULONG ConverterConnection,
         IN PPCFILTER_DESCRIPTOR FilterDescription,
         OUT PUNKNOWN *OutPortUnknown);
     NTSTATUS NTAPI ChooseSubdeviceName(UCHAR DefaultDevice, UCHAR Wave, OUT LPWSTR *OutSubdeviceName);
@@ -181,6 +183,8 @@ class CAdapterCommon : public CUnknownImpl<IAdapterPowerManagement>
         IN PRESOURCELIST ResourceList,
         IN ULONG AssociatedPinCount,
         IN PULONG AssociatedPins,
+        IN ULONG ConverterNode,
+        IN ULONG ConverterConnection,
         IN UCHAR Digital);
     VOID NTAPI ClearRef(IN ULONG RefValue, IN ULONG NodeCount, IN PULONG Nodes);
     BOOLEAN NTAPI FindPinConverter(IN PVOID Node, IN ULONG NodeId, IN UCHAR Digital, IN ULONG Depth, IN ULONG Required, OUT PULONG Converter);
@@ -369,8 +373,8 @@ class CFunctionGroupNode
     NTSTATUS NTAPI AddNode(ULONG NodeId);
     PNODE_CONTEXT NTAPI FindNodeId(ULONG NodeId);
     NTSTATUS NTAPI GetAmplifierDetails(IN ULONG NodeId, IN ULONG Input, OUT PAMPLIFIER_CAPABILITIES Caps);
-    NTSTATUS NTAPI GetAmplifierGainMute(IN ULONG NodeId, IN ULONG Input, IN ULONG Right, OUT PUCHAR Mute, OUT PUCHAR Gain);
-    NTSTATUS NTAPI SetAmplifierGainMute(IN ULONG NodeId, IN ULONG Input, IN ULONG Right, IN UCHAR Mute, IN UCHAR Gain);
+    NTSTATUS NTAPI GetAmplifierGainMute(IN ULONG NodeId, IN ULONG Input, IN ULONG Index, IN ULONG Right, OUT PUCHAR Mute, OUT PUCHAR Gain);
+    NTSTATUS NTAPI SetAmplifierGainMute(IN ULONG NodeId, IN ULONG Input, IN ULONG Index, IN ULONG Right, IN UCHAR Mute, IN UCHAR Gain);
     NTSTATUS NTAPI ActivateAmplifier(IN ULONG NodeId, IN ULONG Input, IN ULONG Index);
     NTSTATUS NTAPI GetPinCapabilities(IN ULONG NodeId, OUT PPIN_CAPABILITIES PinCaps);
     NTSTATUS NTAPI GetPinSense(IN ULONG NodeId, IN PULONG DevicePresent);
@@ -466,8 +470,11 @@ class CMiniportTopology : public CUnknownImpl<IMiniportTopology>
         PULONG AssociatedPinIds,
         CFunctionGroupNode *Node,
         CAdapterCommon *Adapter,
+        ULONG ConverterNode,
+        ULONG ConverterConnection,
         PPCFILTER_DESCRIPTOR Filter)
-        : m_Port(0), m_Node(Node), m_FilterDescription(Filter), m_PinCount(0)
+        : m_Port(0), m_Node(Node), m_FilterDescription(Filter), m_ConverterNode(ConverterNode),
+          m_ConverterConnection(ConverterConnection), m_PinCount(0)
     {
         for (ULONG Index = 0; Index < AssociatedPinCount && Index < ARRAYSIZE(m_PinIds); Index++)
             m_PinIds[m_PinCount++] = AssociatedPinIds[Index];
@@ -500,10 +507,31 @@ class CMiniportTopology : public CUnknownImpl<IMiniportTopology>
         return m_PinIds[Index];
     }
 
+    BOOLEAN
+    IsCapture()
+    {
+        return m_FilterDescription && m_FilterDescription->PinCount &&
+               m_FilterDescription->Pins[0].KsPinDescriptor.DataFlow == KSPIN_DATAFLOW_OUT;
+    }
+
+    ULONG
+    GetConverterNode()
+    {
+        return m_ConverterNode;
+    }
+
+    ULONG
+    GetConverterConnection()
+    {
+        return m_ConverterConnection;
+    }
+
   private:
     PPORTTOPOLOGY m_Port;
     CFunctionGroupNode *m_Node;
     PPCFILTER_DESCRIPTOR m_FilterDescription;
+    ULONG m_ConverterNode;
+    ULONG m_ConverterConnection;
     ULONG m_PinCount;
     ULONG m_PinIds[16];
 };
@@ -616,6 +644,8 @@ HDAUDIO_NewMiniportTopology(
     IN PULONG AssociatedPinIds,
     IN CFunctionGroupNode * Node,
     IN CAdapterCommon * Adapter,
+    IN ULONG ConverterNode,
+    IN ULONG ConverterConnection,
     IN PPCFILTER_DESCRIPTOR FilterDescription);
 
 VOID

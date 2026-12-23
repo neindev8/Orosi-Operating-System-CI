@@ -732,6 +732,8 @@ static void
 PrintCheckEvent(void* Context, NtfsCheckEvent Event, UINT64 Argument1, UINT64 Argument2)
 {
     (void)Context;
+    if (Event == NtfsCheckProgress)
+        return;
     printf("event %d %" PRIx64 " %" PRIx64 "\n", (int)Event, (uint64_t)Argument1, (uint64_t)Argument2);
 }
 

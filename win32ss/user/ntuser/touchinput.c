@@ -22,6 +22,10 @@ typedef BOOLEAN (NTAPI *PTOUCHINPUT_GET_GOP_TRANSFORM)(PLOADER_PARAMETER_FRAMEBU
 
 static ULONG TouchInputPanelRotation = TOUCHINPUT_ROTATION_UNKNOWN;
 
+/* Touch screens open and read, for SM_DIGITIZER and SM_MAXIMUMTOUCHES */
+static volatile LONG TouchInputScreenCount;
+static volatile LONG TouchInputMaximumTouches;
+
 typedef struct _TOUCHINPUT_ARRIVAL
 {
     LIST_ENTRY ListEntry;
@@ -54,6 +58,7 @@ typedef struct _TOUCHINPUT_DEVICE
     ULONG FrameCount;
     PTOUCH_CONTACT Frame;
     struct _POINTER_TOUCH_SOURCE *Source;
+    BOOLEAN Counted;
 } TOUCHINPUT_DEVICE, *PTOUCHINPUT_DEVICE;
 
 typedef struct _TOUCHINPUT_STATE
@@ -161,6 +166,47 @@ TouchInputGetFeature(
     return Result;
 }
 
+/* Recount the open touch screens and their largest contact count */
+static
+VOID
+TouchInputRecount(VOID)
+{
+    PTOUCHINPUT_STATE State = gTouchInput;
+    LONG Count = 0, Maximum = 0;
+    ULONG Index;
+
+    for (Index = 0; State && Index < TOUCHINPUT_MAX_DEVICES; Index++)
+    {
+        if (!State->Devices[Index].Counted)
+            continue;
+        Count++;
+        Maximum = max(Maximum, (LONG)State->Devices[Index].Capacity);
+    }
+    InterlockedExchange(&TouchInputScreenCount, Count);
+    InterlockedExchange(&TouchInputMaximumTouches, Maximum);
+}
+
+LONG
+NTAPI
+TouchInputGetDigitizer(VOID)
+{
+    LONG Flags;
+
+    if (!TouchInputScreenCount)
+        return 0;
+    Flags = NID_INTEGRATED_TOUCH | NID_READY;
+    if (TouchInputMaximumTouches > 1)
+        Flags |= NID_MULTI_INPUT;
+    return Flags;
+}
+
+LONG
+NTAPI
+TouchInputGetMaximumTouches(VOID)
+{
+    return TouchInputScreenCount ? TouchInputMaximumTouches : 0;
+}
+
 static
 VOID
 TouchInputClose(
@@ -168,6 +214,11 @@ TouchInputClose(
 {
     if (gTouchInput && Device->File.Handle)
         InputHoldClose(&gTouchInput->Hold, &Device->File, Device->Status == STATUS_PENDING);
+    if (Device->Counted)
+    {
+        Device->Counted = FALSE;
+        TouchInputRecount();
+    }
     if (Device->Source)
     {
         UserEnterExclusive();
@@ -341,6 +392,8 @@ TouchInputAttach(
     }
 
     InputHoldFollow(&State->Hold, &Device->File, Path, Device, gTouchInputDriverObject);
+    Device->Counted = TRUE;
+    TouchInputRecount();
     Device->Status = STATUS_SUCCESS;
     Device->Iosb.Information = 0;
     DbgPrint("Touch screen %wZ: %lu contacts, %lu per report\n", Path, Device->Capacity, Device->FingerCount);
@@ -459,7 +512,8 @@ TouchInputDispatchReport(
     ULONG Count = Device->FingerCount;
     ULONG Take, Index;
 
-    if (!Device->Iosb.Information)
+    /* A report shorter or longer than the device describes is not parsed */
+    if (Device->Iosb.Information != Device->ReportLength)
         return FALSE;
 
     if (Device->HasContactCount &&

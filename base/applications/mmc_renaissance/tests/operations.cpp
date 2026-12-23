@@ -5,6 +5,8 @@
 #include "console.hpp"
 #include "devmgr.hpp"
 #include "fsmgmt.hpp"
+#include "msconfig_pages.hpp"
+#include <array>
 #include <map>
 #include <set>
 #include <winevt.h>
@@ -151,6 +153,43 @@ void boot(){
         check(d.boolean(id,BCDE_OSLOADER_QUIETBOOT)==c.entries[k].quiet&&d.boolean(id,BCDE_OSLOADER_BOOTLOG),L"no GUI boot / boot log read back");});
     step(L"boot restore",[&]{writeBootConfig(orig);Direct d;auto id=orig.entries[k].id;
         check(d.integer(d.bootmgr,BCDE_BOOTMGR_TIMEOUT,0)==orig.timeout&&d.integer(id,BCDE_OSLOADER_SAFEBOOT,~0ull)==orig.entries[k].safe&&d.boolean(id,BCDE_OSLOADER_BOOTLOG)==orig.entries[k].bootlog,L"boot store restored");});
+}
+// msconfig-legacy: the desktop/server choice changes the registry on Apply only; the value is put back.
+// msconfig-texts: every page, string and tool has its text in English and in Spanish.
+struct ProductType{bool present;DWORD value;};
+ProductType productType(){DWORD v=0,n=sizeof(v);bool ok=RegGetValueW(HKEY_LOCAL_MACHINE,L"SYSTEM\\CurrentControlSet\\Control\\ReactOS\\Settings\\Version",L"ReportAsWorkstation",RRF_RT_REG_DWORD,nullptr,&v,&n)==ERROR_SUCCESS;return {ok,v};}
+void msconfigLegacy(){step(L"Legacy page",[&]{
+    auto before=productType();bool desktop=reportedAsWorkstation();
+    if(before.present)check(desktop==(before.value!=0),L"the choice is the registry value");
+    HWND page=CreateDialogParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(27),GetDesktopWindow(),msconfigLegacyPage,0);check(page!=nullptr,L"page created");if(!page)return;
+    int on=desktop?2701:2702,other=desktop?2702:2701;
+    check(IsDlgButtonChecked(page,on)==BST_CHECKED&&IsDlgButtonChecked(page,other)!=BST_CHECKED,L"the page shows the choice");
+    SendDlgItemMessageW(page,other,BM_CLICK,0,0);
+    check(IsDlgButtonChecked(page,other)==BST_CHECKED&&IsDlgButtonChecked(page,on)!=BST_CHECKED,L"a click selects one choice only");
+    auto touched=productType();check(touched.present==before.present&&touched.value==before.value,L"nothing is written before Apply");
+    PSHNOTIFY n{};n.hdr.code=PSN_APPLY;SendMessageW(page,WM_NOTIFY,0,LPARAM(&n));auto after=productType();
+    check(after.present&&after.value==DWORD(!desktop),L"Apply writes the other choice");check(reportedAsWorkstation()==!desktop,L"and it reads back");
+    DestroyWindow(page);
+    if(before.present)reportAsWorkstation(before.value!=0);else RegDeleteKeyValueW(HKEY_LOCAL_MACHINE,L"SYSTEM\\CurrentControlSet\\Control\\ReactOS\\Settings\\Version",L"ReportAsWorkstation");
+    auto last=productType();check(last.present==before.present&&last.value==before.value,L"value put back");
+});}
+INT_PTR CALLBACK noDialogMessages(HWND,UINT,WPARAM,LPARAM){return FALSE;}
+void msconfigTexts(){
+    auto module=GetModuleHandleW(nullptr);const std::pair<const wchar_t*,WORD> langs[]={{L"English",MAKELANGID(LANG_ENGLISH,SUBLANG_ENGLISH_US)},{L"Spanish",MAKELANGID(LANG_SPANISH,SUBLANG_NEUTRAL)}};
+    for(auto& [name,lang]:langs){Text missing;
+        for(int id=20;id<=28;++id)if(!FindResourceExW(module,RT_DIALOG,MAKEINTRESOURCEW(id),lang))missing+=L" dialog "+std::to_wstring(id);
+        auto text=[&](int id){auto r=FindResourceExW(module,RT_STRING,MAKEINTRESOURCEW(id/16+1),lang);auto p=r?static_cast<const WORD*>(LockResource(LoadResource(module,r))):nullptr;if(p)for(int i=id%16;i>0;--i)p+=1+*p;return p&&*p;};
+        for(int id=IDS_MSCONFIG_CAPTION;id<=IDS_MSCONFIG_LICENCE_MISSING;++id)if(!text(id))missing+=L" string "+std::to_wstring(id);
+        for(int id=IDS_MSCONFIG_TOOL;id<IDS_MSCONFIG_TOOL+34;++id)if(!text(id))missing+=L" tool text "+std::to_wstring(id);
+        check(missing.empty(),Text(name)+L" is complete"+missing);
+        for(auto [dialog,first,second]:{std::array{20,2001,2002},std::array{20,2002,2003},std::array{20,2003,2001},std::array{27,2701,2702},std::array{27,2702,2701}}){
+            auto r=FindResourceExW(module,RT_DIALOG,MAKEINTRESOURCEW(dialog),lang);
+            HWND page=r?CreateDialogIndirectParamW(module,static_cast<LPCDLGTEMPLATEW>(LockResource(LoadResource(module,r))),GetDesktopWindow(),noDialogMessages,0):nullptr;
+            // The group walk also returns texts; the arrow keys skip them.
+            HWND from=page?GetDlgItem(page,first):nullptr,next=from;
+            if(from)do next=GetNextDlgGroupItem(page,next,FALSE);while(next&&next!=from&&(SendMessageW(next,WM_GETDLGCODE,0,0)&DLGC_STATIC));
+            check(from&&next==GetDlgItem(page,second),Text(name)+L" radio group of control "+std::to_wstring(first));
+            if(page)DestroyWindow(page);}}
 }
 // msconfig-service <name>: Services tab disable records the startup type; enable restores it.
 // reboot-apply / reboot-verify: msconfig General Selective startup (services off) and the Boot timeout,
@@ -593,6 +632,6 @@ int wmain(int argc,wchar_t** argv){
         check(quoted,L"event 100 text names the task in quotes");check(opcodes,L"event 100 opcode Start");check(correlated,L"event 100 correlation is the instance id");});}
     else if(verb==L"task-run"){CoInitializeEx(nullptr,COINIT_MULTITHREADED);step(L"task-run "+arg,[&]{controlTask(Target{},arg,true);Sleep(3000);
         bool found=false;for(auto& r:runningTasks(Target{}))found|=!_wcsicmp(r.path.c_str(),arg.c_str());check(found,L"running tasks list "+arg);});}else if(verb==L"task-sample"){CoInitializeEx(nullptr,COINIT_MULTITHREADED);step(L"task-sample "+arg,[&]{auto s=arg.rfind(L'\\');if(s&&s!=Text::npos)for(size_t k=arg.find(L'\\',1);k!=Text::npos&&k<=s;k=arg.find(L'\\',k+1)){try{createTaskFolder(Target{},arg.substr(0,k));}catch(const Failure&){}}registerTask(Target{},arg,taskToXml(sampleTask()),true);check(true,L"registered "+arg);});}else if(verb==L"task-xml"||verb==L"task-delete"){CoInitializeEx(nullptr,COINIT_MULTITHREADED);step(verb+L" "+arg,[&]{if(verb==L"task-xml"){auto x=taskDefinition(Target{},arg);for(size_t i=0;i<x.size();){size_t e=x.find(L'\n',i);wprintf(L"xml %ls\n",x.substr(i,e==Text::npos?Text::npos:e-i).c_str());if(e==Text::npos)break;i=e+1;}check(true,L"read "+arg);}else{deleteTask(Target{},arg);check(true,L"deleted "+arg);}});}else if(verb==L"cells")cells();else if(verb==L"services")services(arg.empty()?L"Spooler":arg);else if(verb==L"device")device(arg.empty()?L"auto":arg);
-    else if(verb==L"boot")boot();else if(verb==L"delayed")delayed();else if(verb==L"manifest")manifests();else if(verb==L"apppaths")appPaths();else if(verb==L"device-hidden")deviceHidden();else if(verb==L"device-connection")deviceConnection();else if(verb==L"share-perms")sharePerms();else if(verb==L"cert-pfx")certPfx();else if(verb==L"wmi-setsd")wmiSetSd();else if(verb==L"service-security")serviceSecurity(arg.empty()?L"Spooler":arg);else if(verb==L"service-props")serviceProps(arg.empty()?L"RpcSs":arg);else if(verb==L"device-props")deviceProps(arg.empty()?L"auto":arg);else if(verb==L"reboot-apply")rebootApply();else if(verb==L"reboot-verify")rebootVerify();else if(verb==L"msconfig-service")msconfigService(arg.empty()?L"Spooler":arg);else if(verb==L"devmgr-views")devmgrViews();else if(verb==L"devmgr-driver")devmgrDriver(arg.empty()?L"auto":arg);else if(verb==L"fsmgmt")fsmgmtShares();else if(verb==L"aclui-apply")acluiApply();else{fwprintf(stderr,L"unknown verb\n");return 2;}
+    else if(verb==L"boot")boot();else if(verb==L"msconfig-legacy")msconfigLegacy();else if(verb==L"msconfig-texts")msconfigTexts();else if(verb==L"delayed")delayed();else if(verb==L"manifest")manifests();else if(verb==L"apppaths")appPaths();else if(verb==L"device-hidden")deviceHidden();else if(verb==L"device-connection")deviceConnection();else if(verb==L"share-perms")sharePerms();else if(verb==L"cert-pfx")certPfx();else if(verb==L"wmi-setsd")wmiSetSd();else if(verb==L"service-security")serviceSecurity(arg.empty()?L"Spooler":arg);else if(verb==L"service-props")serviceProps(arg.empty()?L"RpcSs":arg);else if(verb==L"device-props")deviceProps(arg.empty()?L"auto":arg);else if(verb==L"reboot-apply")rebootApply();else if(verb==L"reboot-verify")rebootVerify();else if(verb==L"msconfig-service")msconfigService(arg.empty()?L"Spooler":arg);else if(verb==L"devmgr-views")devmgrViews();else if(verb==L"devmgr-driver")devmgrDriver(arg.empty()?L"auto":arg);else if(verb==L"fsmgmt")fsmgmtShares();else if(verb==L"aclui-apply")acluiApply();else{fwprintf(stderr,L"unknown verb\n");return 2;}
     wprintf(L"ops %ls: %d passed, %d failed\n",verb.c_str(),passed,failed);return failed;
 }

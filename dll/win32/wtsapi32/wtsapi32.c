@@ -925,13 +925,54 @@ static BOOL wts_caller_has_tcb(void)
     return enabled;
 }
 
+static BOOL wts_same_logon(HANDLE token, const LUID *logon_id)
+{
+    TOKEN_STATISTICS statistics;
+    DWORD size;
+
+    return GetTokenInformation(token, TokenStatistics, &statistics, sizeof(statistics), &size) &&
+           statistics.AuthenticationId.LowPart == logon_id->LowPart &&
+           statistics.AuthenticationId.HighPart == logon_id->HighPart;
+}
+
+static HANDLE wts_get_linked_token(HANDLE token)
+{
+    TOKEN_LINKED_TOKEN linked = { NULL };
+    DWORD size;
+
+    if (!GetTokenInformation(token, TokenLinkedToken, &linked, sizeof(linked), &size))
+        return NULL;
+    return linked.LinkedToken;
+}
+
+/* An administrator's logon has an elevated and a limited session: the caller gets the limited token of either. */
+static BOOL wts_duplicate_if_logon(HANDLE process_token, const LUID *logon_id, PHANDLE token)
+{
+    TOKEN_ELEVATION_TYPE type = TokenElevationTypeDefault;
+    HANDLE linked = NULL;
+    DWORD size;
+    BOOL ret = FALSE;
+
+    if (!GetTokenInformation(process_token, TokenElevationType, &type, sizeof(type), &size))
+        return FALSE;
+    if (type != TokenElevationTypeDefault)
+        linked = wts_get_linked_token(process_token);
+
+    if (wts_same_logon(process_token, logon_id) || (linked && wts_same_logon(linked, logon_id)))
+    {
+        HANDLE source = type == TokenElevationTypeFull ? linked : process_token;
+        ret = source && DuplicateTokenEx(source, MAXIMUM_ALLOWED, NULL, SecurityImpersonation, TokenPrimary, token);
+    }
+    if (linked)
+        CloseHandle(linked);
+    return ret;
+}
+
 /* FIXME: Windows hands out the token the local session manager kept at logon; here it is duplicated from a process of that logon */
 static BOOL wts_duplicate_logon_token(DWORD session_id, const LUID *logon_id, PHANDLE token)
 {
     SYSTEM_PROCESS_INFORMATION *nt_info, *nt_process;
-    TOKEN_STATISTICS statistics;
     HANDLE process, process_token;
-    DWORD size;
     BOOL found = FALSE;
 
     if (!(nt_info = wts_query_processes()))
@@ -945,12 +986,7 @@ static BOOL wts_duplicate_logon_token(DWORD session_id, const LUID *logon_id, PH
             continue;
         if (OpenProcessToken(process, TOKEN_QUERY | TOKEN_DUPLICATE, &process_token))
         {
-            if (GetTokenInformation(process_token, TokenStatistics, &statistics, sizeof(statistics), &size) &&
-                statistics.AuthenticationId.LowPart == logon_id->LowPart &&
-                statistics.AuthenticationId.HighPart == logon_id->HighPart)
-            {
-                found = DuplicateTokenEx(process_token, MAXIMUM_ALLOWED, NULL, SecurityImpersonation, TokenPrimary, token);
-            }
+            found = wts_duplicate_if_logon(process_token, logon_id, token);
             CloseHandle(process_token);
         }
         CloseHandle(process);

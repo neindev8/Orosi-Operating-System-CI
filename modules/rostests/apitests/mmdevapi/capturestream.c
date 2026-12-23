@@ -9,8 +9,10 @@
 #include <apitest.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
+#include <endpointvolume.h>
 #include <ks.h>
 #include <ksmedia.h>
+#include <reactos/libs/sound/hda_route_search.h>
 #include <stdio.h>
 
 #define BUFFER_DURATION 5000000
@@ -30,6 +32,78 @@ struct capture_client
 
 static IMMDevice *capture_device;
 
+struct route_test_node
+{
+    ULONG id;
+    UCHAR type;
+    ULONG connection_count;
+    USHORT connections[4];
+    BOOLEAN target;
+};
+
+struct route_test_graph
+{
+    struct route_test_node *nodes;
+    ULONG count;
+};
+
+static BOOLEAN NTAPI route_test_describe(void *opaque, ULONG id, UCHAR *type,
+                                         ULONG *connection_count, const USHORT **connections)
+{
+    struct route_test_graph *graph = opaque;
+    ULONG i;
+
+    for (i = 0; i < graph->count; ++i)
+    {
+        if (graph->nodes[i].id != id)
+            continue;
+        *type = graph->nodes[i].type;
+        *connection_count = graph->nodes[i].connection_count;
+        *connections = graph->nodes[i].connections;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOLEAN NTAPI route_test_is_target(void *opaque, ULONG id)
+{
+    struct route_test_graph *graph = opaque;
+    ULONG i;
+
+    for (i = 0; i < graph->count; ++i)
+    {
+        if (graph->nodes[i].id == id)
+            return graph->nodes[i].target;
+    }
+    return FALSE;
+}
+
+static void test_route_search_graph(void)
+{
+    struct route_test_node nodes[] =
+    {
+        {1, 0x02, 2, {2, 4}, FALSE},
+        {2, 0x03, 2, {1, 3}, FALSE},
+        {3, 0x04, 1, {1}, FALSE}, /* A foreign pin must stop the walk. */
+        {4, 0x02, 2, {2, 5}, FALSE},
+        {5, 0x04, 0, {0}, TRUE},
+    };
+    struct route_test_graph graph = {nodes, ARRAY_SIZE(nodes)};
+    ULONG visits = 0;
+    BOOLEAN found;
+
+    found = HdaRouteReachesPin(&graph, route_test_describe, route_test_is_target, 1, &visits);
+    ok(found, "looped selector/mixer graph did not reach its target pin\n");
+    ok(visits <= ARRAY_SIZE(nodes), "looped graph made %lu visits for %u nodes\n",
+       visits, (unsigned)ARRAY_SIZE(nodes));
+
+    nodes[4].target = FALSE;
+    found = HdaRouteReachesPin(&graph, route_test_describe, route_test_is_target, 1, &visits);
+    ok(!found, "looped graph unexpectedly reached a foreign pin\n");
+    ok(visits <= ARRAY_SIZE(nodes), "failed looped search made %lu visits for %u nodes\n",
+       visits, (unsigned)ARRAY_SIZE(nodes));
+}
+
 static BOOL open_capture_device(void)
 {
     IMMDeviceEnumerator *enumerator;
@@ -41,6 +115,139 @@ static BOOL open_capture_device(void)
     hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, eCapture, eConsole, &capture_device);
     IMMDeviceEnumerator_Release(enumerator);
     return SUCCEEDED(hr);
+}
+
+static IAudioEndpointVolume *open_render_volume(void)
+{
+    IMMDeviceEnumerator *enumerator;
+    IAudioEndpointVolume *volume = NULL;
+    IMMDevice *device;
+    HRESULT hr;
+
+    hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL,
+                          &IID_IMMDeviceEnumerator, (void **)&enumerator);
+    if (FAILED(hr))
+        return NULL;
+    hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, eRender,
+                                                      eConsole, &device);
+    if (SUCCEEDED(hr))
+    {
+        IMMDevice_Activate(device, &IID_IAudioEndpointVolume, CLSCTX_ALL,
+                           NULL, (void **)&volume);
+        IMMDevice_Release(device);
+    }
+    IMMDeviceEnumerator_Release(enumerator);
+    return volume;
+}
+
+static void test_endpoint_volume(void)
+{
+    IAudioEndpointVolume *volume;
+    IAudioEndpointVolume *render_volume;
+    float original, changed, observed, render_original, render_observed;
+    BOOL original_mute, observed_mute, render_original_mute, render_observed_mute;
+    DWORD support = 0, render_support = 0;
+    BOOL have_render_level = FALSE, have_render_mute = FALSE;
+    BOOL checked_render_level = FALSE, checked_capture_mute = FALSE;
+    BOOL checked_render_mute = FALSE;
+    HRESULT hr;
+
+    render_volume = open_render_volume();
+    if (render_volume)
+    {
+        have_render_level = SUCCEEDED(IAudioEndpointVolume_GetMasterVolumeLevelScalar(
+            render_volume, &render_original));
+        have_render_mute = SUCCEEDED(IAudioEndpointVolume_QueryHardwareSupport(
+            render_volume, &render_support)) &&
+            (render_support & ENDPOINT_HARDWARE_SUPPORT_MUTE) &&
+            SUCCEEDED(IAudioEndpointVolume_GetMute(render_volume, &render_original_mute));
+    }
+
+    hr = IMMDevice_Activate(capture_device, &IID_IAudioEndpointVolume,
+                            CLSCTX_ALL, NULL, (void **)&volume);
+    ok(hr == S_OK, "IAudioEndpointVolume Activate: %#lx\n", hr);
+    if (FAILED(hr))
+    {
+        if (render_volume)
+            IAudioEndpointVolume_Release(render_volume);
+        return;
+    }
+
+    hr = IAudioEndpointVolume_GetMasterVolumeLevelScalar(volume, &original);
+    ok(hr == S_OK, "GetMasterVolumeLevelScalar: %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        changed = original > 0.5f ? 0.25f : 0.75f;
+        hr = IAudioEndpointVolume_SetMasterVolumeLevelScalar(volume, changed, NULL);
+        ok(hr == S_OK, "SetMasterVolumeLevelScalar: %#lx\n", hr);
+        hr = IAudioEndpointVolume_GetMasterVolumeLevelScalar(volume, &observed);
+        ok(hr == S_OK, "GetMasterVolumeLevelScalar: %#lx\n", hr);
+        if (SUCCEEDED(hr))
+            ok(observed > changed - 0.01f && observed < changed + 0.01f,
+               "level %f, expected %f\n", observed, changed);
+        if (have_render_level)
+        {
+            checked_render_level = TRUE;
+            hr = IAudioEndpointVolume_GetMasterVolumeLevelScalar(render_volume,
+                                                                  &render_observed);
+            ok(hr == S_OK, "render GetMasterVolumeLevelScalar: %#lx\n", hr);
+            if (SUCCEEDED(hr))
+                ok(render_observed > render_original - 0.01f &&
+                   render_observed < render_original + 0.01f,
+                   "render level changed from %f to %f\n",
+                   render_original, render_observed);
+        }
+        hr = IAudioEndpointVolume_SetMasterVolumeLevelScalar(volume, original, NULL);
+        ok(hr == S_OK, "restore master volume: %#lx\n", hr);
+    }
+
+    hr = IAudioEndpointVolume_QueryHardwareSupport(volume, &support);
+    ok(hr == S_OK, "QueryHardwareSupport: %#lx\n", hr);
+    if (SUCCEEDED(hr) && (support & ENDPOINT_HARDWARE_SUPPORT_MUTE))
+    {
+        hr = IAudioEndpointVolume_GetMute(volume, &original_mute);
+        ok(hr == S_OK, "GetMute: %#lx\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            checked_capture_mute = TRUE;
+            hr = IAudioEndpointVolume_SetMute(volume, !original_mute, NULL);
+            ok(hr == S_OK, "SetMute: %#lx\n", hr);
+            hr = IAudioEndpointVolume_GetMute(volume, &observed_mute);
+            ok(hr == S_OK, "GetMute: %#lx\n", hr);
+            if (SUCCEEDED(hr))
+                ok(observed_mute == !original_mute, "mute %u, expected %u\n",
+                   observed_mute, !original_mute);
+            if (have_render_mute)
+            {
+                checked_render_mute = TRUE;
+                hr = IAudioEndpointVolume_GetMute(render_volume,
+                                                  &render_observed_mute);
+                ok(hr == S_OK, "render GetMute: %#lx\n", hr);
+                if (SUCCEEDED(hr))
+                    ok(render_observed_mute == render_original_mute,
+                       "render mute changed from %u to %u\n",
+                       render_original_mute, render_observed_mute);
+            }
+            hr = IAudioEndpointVolume_SetMute(volume, original_mute, NULL);
+            ok(hr == S_OK, "restore mute: %#lx\n", hr);
+        }
+    }
+
+    trace("endpoint volume branches: capture support %#lx, render support %#lx, "
+          "render level %u, capture mute %u, render mute %u\n",
+          support, render_support, checked_render_level, checked_capture_mute,
+          checked_render_mute);
+
+    IAudioEndpointVolume_Release(volume);
+    if (render_volume)
+    {
+        if (have_render_level)
+            IAudioEndpointVolume_SetMasterVolumeLevelScalar(render_volume,
+                                                            render_original, NULL);
+        if (have_render_mute)
+            IAudioEndpointVolume_SetMute(render_volume, render_original_mute, NULL);
+        IAudioEndpointVolume_Release(render_volume);
+    }
 }
 
 static BOOL open_client(struct capture_client *client, const WAVEFORMATEX *format, DWORD flags)
@@ -717,6 +924,7 @@ START_TEST(capturestream)
     int argc;
     HRESULT hr;
 
+    test_route_search_graph();
     argc = winetest_get_mainargs(&argv);
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
     if (!open_capture_device())
@@ -739,6 +947,7 @@ START_TEST(capturestream)
         ExitProcess(child_main(format, strtoul(argv[3], NULL, 10)));
 
     test_mix_format(format);
+    test_endpoint_volume();
     test_packets(format);
     test_concurrent_clients(format);
     test_other_process(format);

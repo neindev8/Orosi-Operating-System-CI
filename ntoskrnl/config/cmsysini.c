@@ -1426,6 +1426,40 @@ CmpGetRegistryPath(VOID)
 }
 
 
+/* Stop with the hive's file name and the status, which a plain hard error would lose */
+static
+DECLSPEC_NORETURN
+VOID
+CmpHiveLoadFailure(
+    _In_ PUNICODE_STRING FileName,
+    _In_ NTSTATUS Status)
+{
+    static CHAR Message[160];
+    static LONG Entered = 0;
+    PCSTR LogFile = "";
+    ULONG_PTR Parameters[MAXIMUM_HARDERROR_PARAMETERS] = {(ULONG_PTR)FileName, (ULONG_PTR)(ULONG)Status};
+
+    /* Each hive has its own thread, and all of them can fail at once: the first one reports */
+    if (InterlockedExchange(&Entered, 1))
+        KeWaitForSingleObject(PsGetCurrentThread(), Executive, KernelMode, FALSE, NULL);
+
+    /* The hive itself was opened, but not its log file */
+    if (NT_SUCCESS(Status))
+    {
+        LogFile = " log file";
+        Status = CmpLogOpenStatus;
+        Parameters[1] = (ULONG_PTR)(ULONG)Status;
+    }
+    RtlStringCbPrintfA(Message, sizeof(Message), "%wZ%s: status 0x%08lX%s\n", FileName, LogFile, Status,
+                       Status == STATUS_MEDIA_WRITE_PROTECTED ? " (the volume is read-only)" : "");
+
+    KeBugCheckEx(FATAL_UNHANDLED_HARD_ERROR,
+                 (ULONG)STATUS_CANNOT_LOAD_REGISTRY_FILE,
+                 (ULONG_PTR)Parameters,
+                 (ULONG_PTR)NULL,
+                 (ULONG_PTR)Message);
+}
+
 _Function_class_(KSTART_ROUTINE)
 VOID
 NTAPI
@@ -1434,14 +1468,13 @@ CmpLoadHiveThread(IN PVOID StartContext)
     WCHAR FileBuffer[64], RegBuffer[64];
     PCWSTR ConfigPath;
     UNICODE_STRING TempName, FileName, RegName;
-    ULONG i, ErrorResponse, WorkerCount, Length;
+    ULONG i, WorkerCount, Length;
     USHORT FileStart;
     ULONG PrimaryDisposition, SecondaryDisposition, ClusterSize;
     PCMHIVE CmHive;
     HANDLE PrimaryHandle = NULL, LogHandle = NULL, Log2Handle = NULL;
     OBJECT_ATTRIBUTES Log2Attributes;
     NTSTATUS Status = STATUS_SUCCESS;
-    PVOID ErrorParameters;
     PAGED_CODE();
 
     /* Get the hive index, make sure it makes sense */
@@ -1497,15 +1530,9 @@ CmpLoadHiveThread(IN PVOID StartContext)
         {
             /*
              * We failed, or could not get a log file (unless
-             * the hive is shared), raise a hard error.
+             * the hive is shared).
              */
-            ErrorParameters = &FileName;
-            NtRaiseHardError(STATUS_CANNOT_LOAD_REGISTRY_FILE,
-                             1,
-                             1,
-                             (PULONG_PTR)&ErrorParameters,
-                             OptionOk,
-                             &ErrorResponse);
+            CmpHiveLoadFailure(&FileName, Status);
         }
 
         /* Set the hive flags and newly allocated hive pointer */
@@ -1532,17 +1559,8 @@ CmpLoadHiveThread(IN PVOID StartContext)
                                       &ClusterSize);
             if (!NT_SUCCESS(Status) || !LogHandle)
             {
-                /* Couldn't open the hive or its log file, raise a hard error */
-                ErrorParameters = &FileName;
-                NtRaiseHardError(STATUS_CANNOT_LOAD_REGISTRY_FILE,
-                                 1,
-                                 1,
-                                 (PULONG_PTR)&ErrorParameters,
-                                 OptionOk,
-                                 &ErrorResponse);
-
-                /* And bugcheck for posterity's sake */
-                KeBugCheckEx(BAD_SYSTEM_CONFIG_INFO, 9, 0, i, Status);
+                /* Couldn't open the hive or its log file */
+                CmpHiveLoadFailure(&FileName, Status);
             }
 
             /* Save the file handles. This should remove our sync hacks */

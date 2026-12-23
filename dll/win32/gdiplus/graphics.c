@@ -8859,11 +8859,21 @@ static GpStatus SOFTWARE_GdipDrawDriverString(GpGraphics *graphics, GDIPCONST UI
 
         if (glyphsize != 0)
         {
+            INT64 l64, t64, r64, b64;
+
             left = pti[i].x + glyphmetrics.gmptGlyphOrigin.x;
             top = pti[i].y - glyphmetrics.gmptGlyphOrigin.y;
-            right = pti[i].x + glyphmetrics.gmptGlyphOrigin.x + glyphmetrics.gmBlackBoxX;
-            bottom = pti[i].y - glyphmetrics.gmptGlyphOrigin.y + glyphmetrics.gmBlackBoxY;
+            l64 = (INT64)pti[i].x + glyphmetrics.gmptGlyphOrigin.x;
+            t64 = (INT64)pti[i].y - glyphmetrics.gmptGlyphOrigin.y;
+            r64 = l64 + glyphmetrics.gmBlackBoxX;
+            b64 = t64 + glyphmetrics.gmBlackBoxY;
 
+            /* Skip a box that does not fit */
+            if (r64 > INT_MAX || b64 > INT_MAX || l64 < INT_MIN || t64 < INT_MIN)
+                continue;
+
+            right = (int)r64;
+            bottom = (int)b64;
             if (left < min_x) min_x = left;
             if (top < min_y) min_y = top;
             if (right > max_x) max_x = right;
@@ -8886,9 +8896,22 @@ static GpStatus SOFTWARE_GdipDrawDriverString(GpGraphics *graphics, GDIPCONST UI
         return Ok;
     }
 
-    glyph_mask = calloc(1, max_glyphsize);
-    text_mask = calloc(1, (max_x - min_x) * (max_y - min_y));
-    text_mask_stride = max_x - min_x;
+    {
+        /* Size of the mask */
+        INT64 maskW = (INT64)max_x - min_x, maskH = (INT64)max_y - min_y;
+
+        if (maskW <= 0 || maskH <= 0 ||
+            maskW > INT_MAX / 4 || maskH > INT_MAX / 4 / maskW)
+        {
+            free(pti);
+            DeleteDC(hdc);
+            DeleteObject(hfont);
+            return OutOfMemory;
+        }
+        glyph_mask = calloc(1, max_glyphsize);
+        text_mask = calloc(1, (SIZE_T)maskW * maskH);
+        text_mask_stride = (int)maskW;
+    }
 
     if (!(glyph_mask && text_mask))
     {
@@ -8914,6 +8937,16 @@ static GpStatus SOFTWARE_GdipDrawDriverString(GpGraphics *graphics, GDIPCONST UI
 
         left = pti[i].x + glyphmetrics.gmptGlyphOrigin.x;
         top = pti[i].y - glyphmetrics.gmptGlyphOrigin.y;
+
+        if ((INT64)left + glyphmetrics.gmBlackBoxX > max_x ||
+            (INT64)top + glyphmetrics.gmBlackBoxY > max_y ||
+            glyphmetrics.gmBlackBoxX > (UINT)INT_MAX - 3 ||
+            (INT64)glyphmetrics.gmBlackBoxY * ((glyphmetrics.gmBlackBoxX + 3) & (~3)) > max_glyphsize ||
+            left < min_x || top < min_y)
+        {
+            ERR("glyph %d skipped\n", i);
+            continue;
+        }
         stride = (glyphmetrics.gmBlackBoxX + 3) & (~3);
 
         for (y=0; y<glyphmetrics.gmBlackBoxY; y++)
@@ -8935,7 +8968,7 @@ static GpStatus SOFTWARE_GdipDrawDriverString(GpGraphics *graphics, GDIPCONST UI
     free(glyph_mask);
 
     /* get the brush data */
-    pixel_data = calloc((max_x - min_x) * (max_y - min_y), 4);
+    pixel_data = calloc((SIZE_T)(INT64)(max_x - min_x) * (INT64)(max_y - min_y), 4);
     if (!pixel_data)
     {
         free(text_mask);

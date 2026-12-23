@@ -287,6 +287,34 @@ FrameBack(VOID)
         FrameShowPage(Page);
 }
 
+/* On a stick there is no desktop to quit to: the choice is restarting into the installed Orosi or staying here */
+static BOOL
+ConfirmUpgradeRestart(VOID)
+{
+    TASKDIALOG_BUTTON Buttons[] =
+    {
+        { IDYES, MAKEINTRESOURCEW(IDS_RESTARTNOWBTN) },
+        { IDNO, MAKEINTRESOURCEW(IDS_STAYBTN) },
+    };
+    TASKDIALOGCONFIG Config;
+    INT Button = IDNO;
+
+    ZeroMemory(&Config, sizeof(Config));
+    Config.cbSize = sizeof(Config);
+    Config.hwndParent = Frame.hwnd;
+    Config.hInstance = GetModuleHandleW(NULL);
+    Config.dwFlags = TDF_POSITION_RELATIVE_TO_WINDOW | TDF_ALLOW_DIALOG_CANCELLATION;
+    Config.pszWindowTitle = MAKEINTRESOURCEW(IDS_CAPTION);
+    Config.pszMainIcon = TD_INFORMATION_ICON;
+    Config.pszMainInstruction = MAKEINTRESOURCEW(IDS_CANCELUPGRADETITLE);
+    Config.pszContent = MAKEINTRESOURCEW(IDS_ABORTUPGRADE);
+    Config.pButtons = Buttons;
+    Config.cButtons = ARRAYSIZE(Buttons);
+    Config.nDefaultButton = IDNO;
+
+    return SUCCEEDED(TaskDialogIndirect(&Config, &Button, NULL, NULL)) && Button == IDYES;
+}
+
 static VOID
 FrameCancel(VOID)
 {
@@ -302,10 +330,18 @@ FrameCancel(VOID)
     if (SendMessageW(Frame.Pages[Frame.Current], SPN_QUERYCANCEL, 0, 0))
         return;
 
+    if (Frame.SetupData && Frame.SetupData->bUpgradeOnly)
+    {
+        if (ConfirmUpgradeRestart())
+        {
+            Frame.SetupData->bRestartRequested = TRUE;
+            EndDialog(Frame.hwnd, IDCANCEL);
+        }
+        return;
+    }
+
     if (SetupMessage(Frame.hwnd, TD_WARNING_ICON, TDCBF_YES_BUTTON | TDCBF_NO_BUTTON, IDNO,
-                     MAKEINTRESOURCEW(IDS_ABORTSETUP2),
-                     MAKEINTRESOURCEW(Frame.SetupData && Frame.SetupData->bUpgradeOnly ? IDS_ABORTUPGRADE
-                                                                                       : IDS_ABORTSETUP)) == IDYES)
+                     MAKEINTRESOURCEW(IDS_ABORTSETUP2), MAKEINTRESOURCEW(IDS_ABORTSETUP)) == IDYES)
     {
         EndDialog(Frame.hwnd, IDCANCEL);
     }

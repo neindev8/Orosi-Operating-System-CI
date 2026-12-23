@@ -465,6 +465,100 @@ AddPreviewThemes(PageBuilder &page)
     FillThemeTiles(row, themes, host->Scale(TILE_WIDTH) - inset, host->Scale(TILE_HEIGHT) - inset);
 }
 
+/* A small mock of the desktop for one Start menu style: Windows 11 centred and floating, Orosi at the left edge */
+static HICON
+StartStylePreview(bool win11, int width, int height)
+{
+    HDC screen = GetDC(NULL);
+    HDC dc = CreateCompatibleDC(screen);
+    HBITMAP color = CreateCompatibleBitmap(screen, width, height);
+    HBITMAP mask = CreateBitmap(width, height, 1, 1, NULL);
+    HGDIOBJ oldBitmap = SelectObject(dc, color);
+    HGDIOBJ pen = SelectObject(dc, GetStockObject(NULL_PEN));
+    int bar = height / 7;
+    int bodyBottom = height - bar;
+    int panelWidth = win11 ? width * 50 / 100 : width * 42 / 100;
+    int panelHeight = (bodyBottom * (win11 ? 62 : 72)) / 100;
+    int panelLeft = win11 ? (width - panelWidth) / 2 : 0;
+    int panelBottom = win11 ? bodyBottom - bar / 2 - 2 : bodyBottom;
+    int button = bar * 6 / 10;
+    int x = win11 ? (width - 4 * (button + 3)) / 2 : 3;
+    int y = bodyBottom + (bar - button) / 2;
+    auto fill = [&](int l, int t, int r, int b, COLORREF rgb, int round)
+    {
+        HBRUSH brush = CreateSolidBrush(rgb);
+        HGDIOBJ old = SelectObject(dc, brush);
+
+        if (round)
+            RoundRect(dc, l, t, r + 1, b + 1, round, round);
+        else
+            Rectangle(dc, l, t, r + 1, b + 1);
+        SelectObject(dc, old);
+        DeleteObject(brush);
+    };
+    ICONINFO info = { TRUE, 0, 0, mask, color };
+    HICON icon;
+
+    fill(0, 0, width - 1, height - 1, RGB(52, 86, 138), 0);
+    fill(0, bodyBottom, width - 1, height - 1, RGB(32, 32, 32), 0);
+    fill(panelLeft, panelBottom - panelHeight, panelLeft + panelWidth - 1, panelBottom, RGB(243, 243, 243),
+         win11 ? 8 : 0);
+    for (int i = 0; i < 3; i++)
+    {
+        int top = panelBottom - panelHeight + 6 + i * (panelHeight / 4);
+
+        fill(panelLeft + 6, top, panelLeft + panelWidth - 7, top + panelHeight / 8, RGB(208, 208, 208), 0);
+    }
+    for (int i = 0; i < 4; i++)
+        fill(x + i * (button + 3), y, x + i * (button + 3) + button - 1, y + button - 1,
+             i ? RGB(190, 190, 190) : RGB(0, 120, 215), 0);
+    SelectObject(dc, pen);
+    SelectObject(dc, oldBitmap);
+    icon = CreateIconIndirect(&info);
+    DeleteObject(color);
+    DeleteObject(mask);
+    DeleteDC(dc);
+    ReleaseDC(NULL, screen);
+    return icon;
+}
+
+/* Personalization > Start: the style of the Start menu; Explorer swaps the menu on a TraySettings broadcast and a policy wins */
+void
+BuildStart(PageBuilder &page)
+{
+    static const WCHAR PolicyKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer";
+    SettingsHost *host = page.Host;
+    int inset = 2 * host->Scale(TILE_INSET);
+    int width = host->Scale(GRID_TILE_WIDTH) - inset, height = host->Scale(GRID_TILE_HEIGHT) - inset - host->Scale(TILE_CAPTION);
+    DWORD policy = ReadDword(HKEY_LOCAL_MACHINE, PolicyKey, L"StartMenuStyle", 0xFFFFFFFF);
+    DWORD value;
+
+    if (policy == 0xFFFFFFFF)
+        policy = ReadDword(HKEY_CURRENT_USER, PolicyKey, L"StartMenuStyle", 0xFFFFFFFF);
+    value = policy != 0xFFFFFFFF ? policy : ReadDword(HKEY_CURRENT_USER, ADVANCED_KEY, L"StartMenuStyle", 0);
+    page.Group();
+    SettingRow &row = page.Tiles(Str(IDS_START_STYLE), Str(IDS_START_STYLE_DESC));
+    row.Captions = true;
+    row.Options.push_back(Str(IDS_START_STYLE_WIN11));
+    row.Options.push_back(Str(IDS_START_STYLE_OROSI));
+    /* the classic band (7) is not offered: neither tile is marked while it is in use */
+    row.Selected = value == 1 ? 0 : (value == 0 ? 1 : -1);
+    if (!page.Indexing)
+    {
+        row.Images.push_back(StartStylePreview(true, width, height));
+        row.Images.push_back(StartStylePreview(false, width, height));
+    }
+    row.Enabled = policy == 0xFFFFFFFF;
+    row.Invoke = [](int index)
+    {
+        if ((index == 0 || index == 1) &&
+            WriteDword(HKEY_CURRENT_USER, ADVANCED_KEY, L"StartMenuStyle", index == 0 ? 1 : 0))
+            BroadcastSetting(L"TraySettings");
+    };
+    if (policy != 0xFFFFFFFF)
+        page.Text(Str(IDS_START_STYLE_POLICY));
+}
+
 void
 BuildPersonalization(PageBuilder &page)
 {
@@ -480,6 +574,7 @@ BuildPersonalization(PageBuilder &page)
     page.Navigate(Str(IDS_PAGE_LOCKSCREEN), Str(IDS_LOCKSCREEN_DESC), L"lock_closed_20_regular", PageId::LockScreen)
         .Keywords = Str(IDS_LOCKSCREEN_KEYWORDS);
     page.Navigate(Str(IDS_PAGE_TASKBAR), Str(IDS_TASKBAR_DESC), L"panel_bottom_20_regular", PageId::Taskbar);
+    page.Navigate(Str(IDS_PAGE_START), Str(IDS_START_DESC), L"apps_20_regular", PageId::Start);
     page.Navigate(Str(IDS_PAGE_FONTS), Str(IDS_FONTS_DESC), L"text_font_20_regular", PageId::Fonts);
 }
 

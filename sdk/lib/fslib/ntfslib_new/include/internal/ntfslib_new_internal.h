@@ -362,6 +362,16 @@ NtfsCompareExchangePublished(_Inout_ PVOID volatile* Slot,
  ? (1UL << (-(DiskVolume)->ClustersPerIndexRecord)) \
  : (BytesPerCluster(DiskVolume) * (DiskVolume)->ClustersPerIndexRecord))
 
+/* The index root counts an index record in clusters, or in 512-byte blocks if it is smaller than a cluster. */
+#define BlocksPerIndexRecord(DiskVolume) \
+((UCHAR)(BytesPerIndexRecord(DiskVolume) / \
+         (BytesPerIndexRecord(DiskVolume) < BytesPerCluster(DiskVolume) ? 512 : BytesPerCluster(DiskVolume))))
+
+/* Older Orosi versions stored the boot sector's encoding instead. */
+#define IsValidBlocksPerIndexRecord(DiskVolume, Blocks) \
+((Blocks) == BlocksPerIndexRecord(DiskVolume) || \
+ (Blocks) == (UCHAR)(DiskVolume)->ClustersPerIndexRecord)
+
 #define IsRootFile(Path) \
 ((Path)[0] == L'\0' || ((Path)[0] == L'\\' && (Path)[1] == L'\0'))
 
@@ -384,7 +394,7 @@ NtfsCompareExchangePublished(_Inout_ PVOID volatile* Slot,
 // Calculates start of Index Buffer relative to the index allocation, given the node's VCN
 #define GetAllocationOffsetFromVCN(VCN) \
 (BytesPerIndexRecord(DiskVolume) < BytesPerCluster(DiskVolume)) ? \
-(VCN * (DiskVolume->BytesPerSector)) : \
+(VCN * 512) : \
 (VCN * BytesPerCluster(DiskVolume))
 
 #define IsLastEntry(Key) !!((Key)->Entry->Flags & INDEX_ENTRY_END)

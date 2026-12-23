@@ -809,6 +809,11 @@ CrRenderDevG1(
         CrDrawAnsi(S, Res, CrFaceTitle, mx, y, text, Report->SymbolicName, mx + cw);
         y += titlePx * 125 / 100;
     }
+    if (Report->HardErrorMessage[0])
+    {
+        CrDrawAnsi(S, Res, CrFaceBody, mx, y, text, Report->HardErrorMessage, mx + cw);
+        y += rowPx * 14 / 10;
+    }
 
     /* Architecture */
     rows[nrows].Label = CrStr_rows_0;

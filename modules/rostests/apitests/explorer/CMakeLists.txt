@@ -2,6 +2,7 @@ include_directories(${REACTOS_SOURCE_DIR}/base/shell/explorer)
 
 list(APPEND SOURCE
     AppsIndex.cpp
+    RemovedDrive.c
     ${REACTOS_SOURCE_DIR}/base/shell/explorer/appsindex.cpp
     StartMenuSwitch.c
     TaskbarMove.c

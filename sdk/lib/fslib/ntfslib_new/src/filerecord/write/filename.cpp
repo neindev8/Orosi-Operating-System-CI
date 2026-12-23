@@ -268,8 +268,7 @@ FileRecord::UpdateParentIndexEntry(
         IndexRecordSize < sizeof(IndexBuffer) ||
         IndexRecordSize %
             DiskVolume->BytesPerSector != 0 ||
-        IndexRoot->ClusPerIndexRec !=
-            (UCHAR)DiskVolume->ClustersPerIndexRecord)
+        !IsValidBlocksPerIndexRecord(DiskVolume, IndexRoot->ClusPerIndexRec))
     {
         Status = STATUS_FILE_CORRUPT_ERROR;
         goto Done;
@@ -365,7 +364,7 @@ SearchAllocation:
         GetAttributeDataSize(IndexAllocationAttribute);
     AllocationUnit =
         IndexRecordSize < BytesPerCluster(DiskVolume)
-            ? DiskVolume->BytesPerSector
+            ? 512
             : BytesPerCluster(DiskVolume);
     if (AllocationUnit == 0)
     {

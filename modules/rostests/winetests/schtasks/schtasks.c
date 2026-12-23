@@ -365,6 +365,50 @@ START_TEST(schtasks)
         ok(r == 1, "/ru SYSTEM from a non-elevated caller should fail: r = %lu\n", r);
     }
 
+    /* /rl HIGHEST without /ru: the run level must reach the registered task. */
+    if (is_process_elevated())
+    {
+        IRegisteredTask *task = NULL;
+        ITaskDefinition *def = NULL;
+        IPrincipal *principal = NULL;
+        TASK_RUNLEVEL_TYPE level = TASK_RUNLEVEL_LUA;
+        WCHAR *name = a2w("wine\\winehigh");
+
+        r = run_command("schtasks /create /tn wine\\winehigh /sc ONLOGON /tr \"\\\"C:\\Program Files\\x.exe\\\"\" /rl HIGHEST /f");
+        ok(r == 0, "/create /rl HIGHEST: r = %lu\n", r);
+
+        hres = ITaskFolder_GetTask(root, name, &task);
+        ok(hres == S_OK, "GetTask(winehigh) failed: %08lx\n", hres);
+        if (task)
+        {
+            hres = IRegisteredTask_get_Definition(task, &def);
+            ok(hres == S_OK, "get_Definition failed: %08lx\n", hres);
+        }
+        if (def)
+        {
+            hres = ITaskDefinition_get_Principal(def, &principal);
+            ok(hres == S_OK, "get_Principal failed: %08lx\n", hres);
+        }
+        if (principal)
+        {
+            hres = IPrincipal_get_RunLevel(principal, &level);
+            ok(hres == S_OK, "get_RunLevel failed: %08lx\n", hres);
+            ok(level == TASK_RUNLEVEL_HIGHEST, "RunLevel = %d, expected HIGHEST\n", level);
+            IPrincipal_Release(principal);
+        }
+        if (def) ITaskDefinition_Release(def);
+        if (task) IRegisteredTask_Release(task);
+        HeapFree(GetProcessHeap(), 0, name);
+
+        r = run_command("schtasks /delete /f /tn wine\\winehigh");
+        ok(r == 0, "/delete winehigh: r = %lu\n", r);
+    }
+    else
+    {
+        r = run_command("schtasks /create /tn wine\\winehigh /sc ONLOGON /tr notepad.exe /rl HIGHEST /f");
+        ok(r == 1, "/rl HIGHEST from a non-elevated caller should fail: r = %lu\n", r);
+    }
+
     r = ITaskFolder_DeleteFolder(root, wine_testW, 0);
     ok(r == S_OK, "DeleteFolder(\\wine\\test) failed: %lx\n", r);
     r = ITaskFolder_DeleteFolder(root, wineW, 0);

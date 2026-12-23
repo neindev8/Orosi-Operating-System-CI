@@ -1549,7 +1549,8 @@ RestartAfterStickUpgrade(VOID)
 
 static BOOL
 UpgradeInstalledCopy(
-    _Out_ PBOOL RestartNow)
+    _Out_ PBOOL RestartNow,
+    _Out_ PBOOL Upgraded)
 {
     WCHAR SystemDrive[MAX_PATH];
     WCHAR Architecture[32];
@@ -1560,6 +1561,7 @@ UpgradeInstalledCopy(
     DWORD ExitCode = ERROR_GEN_FAILURE;
 
     *RestartNow = FALSE;
+    *Upgraded = FALSE;
     if (!GetEnvironmentVariableW(L"SystemDrive", SystemDrive, ARRAYSIZE(SystemDrive)) ||
         !GetEnvironmentVariableW(L"PROCESSOR_ARCHITECTURE", Architecture, ARRAYSIZE(Architecture)) ||
         FAILED(StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\%s\\system32\\oobe\\oros.exe", SystemDrive,
@@ -1587,13 +1589,18 @@ UpgradeInstalledCopy(
     }
 
     DPRINT1("Upgrade of the installed copy finished with %lu\n", ExitCode);
-    if (ExitCode == ERROR_SUCCESS_REBOOT_REQUIRED)
+    if (ExitCode == ERROR_SUCCESS_REBOOT_REQUIRED || ExitCode == ERROR_SUCCESS)
+    {
+        *RestartNow = (ExitCode == ERROR_SUCCESS_REBOOT_REQUIRED);
+        *Upgraded = TRUE;
+        return TRUE;
+    }
+    /* Setup stays scheduled: a stick that is started again offers the upgrade again */
+    if (ExitCode == SETUP_EXIT_RESTART)
     {
         *RestartNow = TRUE;
         return TRUE;
     }
-    if (ExitCode == ERROR_SUCCESS)
-        return TRUE;
 
     EndFirstBootSetup();
     return FALSE;
@@ -1681,6 +1688,7 @@ wWinMain(
     ULONG FirstPage;
     HANDLE hInstanceMutex;
     BOOL RestartNow = FALSE;
+    BOOL Upgraded;
 
     ProcessHeap = GetProcessHeap();
     SetupData.hInstance = hInst;
@@ -1765,9 +1773,9 @@ wWinMain(
     OobeAppCount = LoadOobeApps(&OobeApps, ComponentsOnly);
     DPRINT1("First-boot setup lists %lu components\n", OobeAppCount);
 
-    if (!ComponentsOnly && UpgradeInstalledCopy(&RestartNow))
+    if (!ComponentsOnly && UpgradeInstalledCopy(&RestartNow, &Upgraded))
     {
-        if (FirstBootRun && !RetireUpgradeSetupAccount())
+        if (Upgraded && FirstBootRun && !RetireUpgradeSetupAccount())
             ArmSetupAccountRetireRetry(SETUP_ACCOUNT_RETIRE_UPGRADE, NULL);
         if (SUCCEEDED(hrCom))
             CoUninitialize();

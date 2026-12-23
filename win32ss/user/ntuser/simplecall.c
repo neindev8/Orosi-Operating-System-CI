@@ -752,6 +752,10 @@ NtUserCallTwoParam(
             Ret = IntNotifySessionChange((ULONG)Param1, (ULONG)Param2);
             break;
 
+        case ROS_TOUCH_GETINFO:
+            Ret = PointerGetTouchInputInfo((ULONG_PTR)Param1, (PVOID)Param2);
+            break;
+
         case ROS_TOUCH_REGISTER:
         case ROS_TOUCH_UNREGISTER:
         case ROS_TOUCH_QUERY:

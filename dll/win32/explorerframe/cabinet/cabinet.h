@@ -117,6 +117,10 @@ private:
     int AddTab(PCIDLIST_ABSOLUTE pidl, BOOL activate);
     void CloseTab(int index);
     void ActivateTab(int index);
+    BOOL HasLiveView();
+    BOOL HasOtherView(int except);
+    void CheckRemovedLocations();
+    void WatchVolumes();
     void PlaceBrowsers(HDWP *hdwp = NULL);
     void Navigate(PCIDLIST_ABSOLUTE pidl);
     HRESULT BrowseTab(CabinetTab *tab, PCIDLIST_ABSOLUTE pidl);
@@ -257,6 +261,8 @@ private:
     ULONG m_NavigationDepth;
     BOOL m_ClosePending;
     ULONG m_ChangeNotify;
+    ULONG m_VolumeNotify;
+    LONG m_VolumePolls;
     BOOL m_NavigationVisible;      // the user's setting for the navigation pane
     DWORD m_FolderNavigationState; // EP_NavPane state the current folder asked for (IExplorerPaneVisibility)
     BOOL m_FolderNavigationShown;  // shown anyway in a folder that turns it off by default

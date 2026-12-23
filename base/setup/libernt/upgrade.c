@@ -226,6 +226,23 @@ SelectUpgradeTarget(
     return TRUE;
 }
 
+VOID
+ClearUpgradeSelection(
+    _Inout_ PSETUPDATA pSetupData)
+{
+    if (pSetupData->bUpgrade)
+        InstallPartition = NULL;
+    pSetupData->bUpgrade = FALSE;
+    pSetupData->bRepairOnly = FALSE;
+    Selected = NULL;
+}
+
+PCWSTR
+GetUpgradeRegion(VOID)
+{
+    return Selected ? Selected->Region : L"";
+}
+
 BOOL
 SelectUnattendedUpgrade(
     _Inout_ PSETUPDATA pSetupData)
@@ -259,6 +276,18 @@ DescribeUpgrade(
 }
 
 static VOID
+SelectUpgradeRadio(
+    _In_ HWND hwndDlg,
+    _In_ INT Id)
+{
+    static const INT Radios[] = { IDC_UPGRADE_KEEP, IDC_UPGRADE_NEW, IDC_UPGRADE_REPAIR };
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(Radios); i++)
+        CheckDlgButton(hwndDlg, Radios[i], Radios[i] == Id ? BST_CHECKED : BST_UNCHECKED);
+}
+
+static VOID
 InitUpgradePage(
     _In_ HWND hwndDlg,
     _In_ PSETUPDATA pSetupData)
@@ -275,8 +304,9 @@ InitUpgradePage(
             ComboBox_AddString(hList, Text);
         }
         ComboBox_SetCurSel(hList, 0);
-        CheckRadioButton(hwndDlg, IDC_UPGRADE_KEEP, IDC_UPGRADE_NEW, IDC_UPGRADE_KEEP);
+        SelectUpgradeRadio(hwndDlg, IDC_UPGRADE_KEEP);
     }
+    SetResText(GetDlgItem(hwndDlg, IDC_UPGRADE_REPAIR), IDS_UPGRADE_REPAIR);
 
     SetResText(GetDlgItem(hwndDlg, IDC_UPGRADE_NEW),
                pSetupData->bUpgradeOnly ? IDS_UPGRADE_NEW_COPY : IDS_UPGRADE_NEW_INSTALL);
@@ -288,12 +318,26 @@ UpdateUpgradeNote(
     _In_ PSETUPDATA pSetupData)
 {
     INT Index = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_UPGRADE_LIST));
-    BOOL Keep = IsDlgButtonChecked(hwndDlg, IDC_UPGRADE_KEEP) == BST_CHECKED;
+    BOOL Repair = IsDlgButtonChecked(hwndDlg, IDC_UPGRADE_REPAIR) == BST_CHECKED;
+    BOOL CanRepair = Index >= 0 && (ULONG)Index < TargetCount &&
+                     _wcsicmp(Targets[Index].Partition->Volume->Info.FileSystem, L"NTFS") == 0;
+    BOOL Keep;
     WCHAR Text[512];
+
+    /* Setup has a full check for NTFS only: do not offer one that would find nothing */
+    if (Repair && !CanRepair)
+    {
+        SelectUpgradeRadio(hwndDlg, IDC_UPGRADE_KEEP);
+        Repair = FALSE;
+    }
+    EnableDlgItem(hwndDlg, IDC_UPGRADE_REPAIR, CanRepair);
+    Keep = Repair || IsDlgButtonChecked(hwndDlg, IDC_UPGRADE_KEEP) == BST_CHECKED;
 
     EnableDlgItem(hwndDlg, IDC_UPGRADE_LIST, Keep);
     if (Keep && Index >= 0 && (ULONG)Index < TargetCount && Targets[Index].Hibernated)
         LoadPrintfW(Text, ARRAYSIZE(Text), IDS_UPGRADE_HIBERNATED, Targets[Index].Region);
+    else if (Repair)
+        LoadPrintfW(Text, ARRAYSIZE(Text), IDS_REPAIR_NOTE);
     else
         LoadPrintfW(Text, ARRAYSIZE(Text), IDS_UPGRADE_NOTE, SourceVersion);
     SetDlgItemTextW(hwndDlg, IDC_UPGRADE_NOTE, Text);
@@ -306,18 +350,17 @@ ApplyUpgradeChoice(
     _In_ HWND hwndDlg,
     _Inout_ PSETUPDATA pSetupData)
 {
+    BOOL Repair = IsDlgButtonChecked(hwndDlg, IDC_UPGRADE_REPAIR) == BST_CHECKED;
     INT Index;
 
-    if (IsDlgButtonChecked(hwndDlg, IDC_UPGRADE_KEEP) == BST_CHECKED)
+    if (Repair || IsDlgButtonChecked(hwndDlg, IDC_UPGRADE_KEEP) == BST_CHECKED)
     {
         Index = ComboBox_GetCurSel(GetDlgItem(hwndDlg, IDC_UPGRADE_LIST));
+        pSetupData->bRepairOnly = Repair;
         return Index >= 0 && SelectUpgradeTarget(pSetupData, (ULONG)Index);
     }
 
-    if (pSetupData->bUpgrade)
-        InstallPartition = NULL;
-    pSetupData->bUpgrade = FALSE;
-    Selected = NULL;
+    ClearUpgradeSelection(pSetupData);
     if (pSetupData->bUpgradeOnly)
     {
         EndDialog(GetParent(hwndDlg), IDCANCEL);
@@ -345,9 +388,10 @@ UpgradePageProc(
 
         case WM_COMMAND:
             if (HIWORD(wParam) == BN_CLICKED &&
-                (LOWORD(wParam) == IDC_UPGRADE_KEEP || LOWORD(wParam) == IDC_UPGRADE_NEW))
+                (LOWORD(wParam) == IDC_UPGRADE_KEEP || LOWORD(wParam) == IDC_UPGRADE_NEW ||
+                 LOWORD(wParam) == IDC_UPGRADE_REPAIR))
             {
-                CheckRadioButton(hwndDlg, IDC_UPGRADE_KEEP, IDC_UPGRADE_NEW, LOWORD(wParam));
+                SelectUpgradeRadio(hwndDlg, LOWORD(wParam));
                 UpdateUpgradeNote(hwndDlg, pSetupData);
                 return TRUE;
             }
@@ -363,6 +407,10 @@ UpgradePageProc(
             return TRUE;
 
         case SPN_SETACTIVE:
+            /* Back here after a check: the upgrade is the next thing to offer */
+            if (pSetupData->bRepairOnly)
+                SelectUpgradeRadio(hwndDlg, IDC_UPGRADE_KEEP);
+            ClearUpgradeSelection(pSetupData);
             InitUpgradePage(hwndDlg, pSetupData);
             UpdateUpgradeNote(hwndDlg, pSetupData);
             SetFocus(GetDlgItem(hwndDlg, IsDlgButtonChecked(hwndDlg, IDC_UPGRADE_KEEP) == BST_CHECKED ?

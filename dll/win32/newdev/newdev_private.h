@@ -19,6 +19,9 @@
 #include <regstr.h>
 #include <dll/newdevp.h>
 
+/* Event id for a failed silent device install (strings: device instance, error) */
+#define NEWDEV_EVENT_INSTALL_FAILED 1
+
 #include <wine/debug.h>
 WINE_DEFAULT_DEBUG_CHANNEL(newdev);
 
@@ -79,5 +82,21 @@ DisplayWizard(
 	IN PDEVINSTDATA DevInstData,
 	IN HWND hwndParent,
 	IN UINT startPage);
+
+/* devlog.c: one section per install in %SystemRoot%\INF\setupapi.dev.log */
+typedef struct _NEWDEV_LOG
+{
+    PWSTR Buffer;
+    SIZE_T Length;
+    SIZE_T Capacity;
+    SYSTEMTIME Start;
+    BOOL Active;
+    BOOL Failed;
+} NEWDEV_LOG, *PNEWDEV_LOG;
+
+VOID DevLogBegin(OUT PNEWDEV_LOG Log, IN LPCWSTR Kind, IN LPCWSTR InstanceId);
+VOID DevLogPrint(IN OUT PNEWDEV_LOG Log, IN BOOL Error, IN LPCWSTR Format, ...);
+VOID DevLogMultiSz(IN OUT PNEWDEV_LOG Log, IN LPCWSTR Title, IN LPCWSTR MultiSz);
+VOID DevLogEnd(IN OUT PNEWDEV_LOG Log, IN BOOL Success, IN DWORD Error);
 
 #endif /* __NEWDEV_PRIVATE_H */

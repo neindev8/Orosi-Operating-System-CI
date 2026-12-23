@@ -28,6 +28,28 @@ Windows = "\"
 "Windows\system32\drivers\etc\protocol" = 1
 "Windows\system32\drivers\etc\services" = 1
 
+; Runtime files that the packages of their publishers replace. Setup keeps the
+; installed copy when its file version is higher than the one it brings.
+[SystemTrees.KeepNewer]
+"Windows\system32\icu.dll" = 1
+"Windows\system32\msvcp140.dll" = 1
+"Windows\system32\msvcp140_1.dll" = 1
+"Windows\system32\msvcp140_2.dll" = 1
+"Windows\system32\msvcp140_atomic_wait.dll" = 1
+"Windows\system32\msvcp140_codecvt_ids.dll" = 1
+"Windows\system32\vcruntime140.dll" = 1
+"Windows\system32\vcruntime140_1.dll" = 1
+"Windows\system32\mfc140.dll" = 1
+"Windows\system32\mfc140d.dll" = 1
+"Windows\system32\mfc140u.dll" = 1
+"Windows\system32\mfc140ud.dll" = 1
+"Windows\SysWOW64\msvcp140.dll" = 1
+"Windows\SysWOW64\msvcp140_1.dll" = 1
+"Windows\SysWOW64\msvcp140_2.dll" = 1
+"Windows\SysWOW64\msvcp140_atomic_wait.dll" = 1
+"Windows\SysWOW64\msvcp140_codecvt_ids.dll" = 1
+"Windows\SysWOW64\vcruntime140.dll" = 1
+
 [DiskSpaceRequirements]
 ; Required free system partition disk space in MB
 FreeSysPartDiskSpace = 450

@@ -181,11 +181,14 @@ VOID NTAPI TouchInputStop(VOID);
 ULONG NTAPI TouchInputPrepareWait(PVOID *WaitObjects, PULONG WaitCount);
 BOOLEAN NTAPI TouchInputSignaled(PVOID Object);
 BOOLEAN NTAPI TouchInputProcess(VOID);
+LONG NTAPI TouchInputGetDigitizer(VOID);
+LONG NTAPI TouchInputGetMaximumTouches(VOID);
 struct _POINTER_TOUCH_SOURCE * NTAPI PointerCreateTouchSource(ULONG Capacity);
 VOID NTAPI PointerDestroyTouchSource(struct _POINTER_TOUCH_SOURCE *Source);
 VOID NTAPI PointerProcessTouchFrame(struct _POINTER_TOUCH_SOURCE *Source, const TOUCH_CONTACT *Contacts, ULONG Count);
 VOID FASTCALL co_PointerRouteMessage(PTHREADINFO pti, MSG *Msg, LONG_PTR ExtraInfo);
 VOID FASTCALL PointerDefWindowProc(PWND Wnd, UINT Msg, WPARAM wParam);
+BOOL FASTCALL PointerGetTouchInputInfo(ULONG_PTR Handle, PVOID Request);
 BOOL FASTCALL PointerGetTouchInfoList(UINT32 PointerId, ULONG PointerType, SIZE_T EntrySize, PULONG EntriesCount,
                                       PULONG PointerCount, PVOID PointerInfo);
 BOOL FASTCALL PointerInitializeTouchInjection(PPROCESSINFO ppi, UINT32 MaxCount, DWORD Mode);

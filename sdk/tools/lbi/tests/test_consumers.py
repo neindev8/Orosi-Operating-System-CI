@@ -10,10 +10,10 @@ Run:  python3 -I sdk/tools/lbi/tests/test_consumers.py
 Owner condition for the coordinated BuildLab + BuildLabEx modernization: every
 in-tree reader of the registry BuildLab value must parse or degrade without
 error on the new shape. The two readers that transform the string
-(win32ss/user/ntuser/desktop.c watermark, dll/cpl/sysdm/general.c
-GetSystemRelease) share one algorithm; it is transliterated here step by step
+(win32ss/user/ntuser/desktop.c watermark, the former General page
+of sysdm) share one algorithm; it is transliterated here step by step
 so the host can run it over the old shapes, the new shapes and the unallocated
-marker. The raw readers (drwtsn32, systemsettings, diagdata, kd info dump,
+marker. The raw readers (drwtsn32, systemsettings, kd info dump,
 debugger vertarget, lab launchers) only need the strings to be bounded
 printable ASCII, which the grammar guarantees and this file checks.
 """
@@ -114,7 +114,7 @@ class TestTransformingReaders(unittest.TestCase):
 
 
 class TestRawReaders(unittest.TestCase):
-    """drwtsn32 sysinfo.cpp, systemsettings page_system.cpp, diagdata.c, kd/kdinfo.c,
+    """drwtsn32 sysinfo.cpp, systemsettings page_system.cpp, kd/kdinfo.c,
     the debugger's vertarget (KdDebuggerDataBlock.NtBuildLab) and the lab launchers
     (reg query) print the value as it is."""
 

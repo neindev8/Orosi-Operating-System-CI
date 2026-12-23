@@ -1259,8 +1259,16 @@ WriteDeferredLeftNodes(
                 RecordSize,
                 TopParentRecord);
         }
+        /*
+         * The parent links the right half already, so the left half has to
+         * lose the moved entries in any case; without the order only a power
+         * loss right now can still cost them.
+         */
         if (!NT_SUCCESS(Status))
-            break;
+        {
+            NoteIndexDamage(DiskVolume, "split ordering",
+                            Deferred[Index].LeftVcn, Status);
+        }
         Status = WriteIndexNode(
             DiskVolume,
             DirectoryFile,
@@ -1270,9 +1278,13 @@ WriteDeferredLeftNodes(
             RecordSize,
             Deferred[Index].Image);
         if (!NT_SUCCESS(Status))
-            break;
+        {
+            NoteIndexDamage(DiskVolume, "split left node",
+                            Deferred[Index].LeftVcn, Status);
+        }
     }
-    return Status;
+    /* The insertion happened with the parent write. */
+    return STATUS_SUCCESS;
 }
 
 static NTSTATUS
@@ -2230,6 +2242,12 @@ Done:
                 0,
                 RootOwner);
         }
+        /* The root has switched in the cache; the caller has to finish the split. */
+        if (!NT_SUCCESS(Status))
+        {
+            NoteIndexDamage(DiskVolume, "root commit", Vcn, Status);
+            Status = STATUS_SUCCESS;
+        }
     }
     delete[] RootValue;
     delete[] Image;
@@ -2434,6 +2452,10 @@ Directory::SplitAndPromote(
      * split, DeferredCount - 1 the highest. */
     PDEFERRED_LEFT_NODE Deferred = NULL;
     ULONG DeferredCount = 0;
+    /* A new right node whose bit is set but which is not in Deferred yet. */
+    ULONGLONG PendingOrdinal = 0;
+    BOOLEAN OrdinalPending = FALSE;
+    BOOLEAN ParentAttempted = FALSE;
     NTSTATUS Status;
 
     /* One node's entry list (<= RecordSize) plus one pending entry. */
@@ -2524,6 +2546,7 @@ Directory::SplitAndPromote(
              * before the rewritten left node only duplicates the moved
              * entries, which a walk tolerates.
              */
+            ParentAttempted = TRUE;
             Status = WriteIndexNode(
                 DiskVolume,
                 DirectoryFile,
@@ -2653,6 +2676,8 @@ Directory::SplitAndPromote(
             IndexName,
             NewOrdinal,
             TRUE);
+        PendingOrdinal = NewOrdinal;
+        OrdinalPending = TRUE;
         if (!NT_SUCCESS(Status))
             goto Done;
 
@@ -2770,6 +2795,7 @@ Directory::SplitAndPromote(
         Deferred[DeferredCount].LeftVcn = NodeVcn;
         Deferred[DeferredCount].RightVcn = NewVcn;
         DeferredCount++;
+        OrdinalPending = FALSE;
 
         /* The parent written next names these two. */
         ChildVcns[0] = NewVcn;
@@ -2879,6 +2905,7 @@ Directory::SplitAndPromote(
          * the record that grew the allocation when that is another record,
          * before the left one was rewritten (end of the split case above).
          */
+        ParentAttempted = TRUE;
         Status = RootGrowthKeepsListRoom(DirectoryFile, IndexName, RootValueLength)
             ? ReplaceIndexRootValue(
                   DiskVolume,
@@ -2982,6 +3009,19 @@ Directory::SplitAndPromote(
     }
 
 Done:
+    /* Nothing can name the new nodes before a parent write was tried. */
+    if (!NT_SUCCESS(Status) && !ParentAttempted)
+    {
+        if (OrdinalPending)
+            (void)SetIndexRecordBitmapBit(DirectoryFile, IndexName, PendingOrdinal, FALSE);
+        for (ULONG Index = 0; Index < DeferredCount; Index++)
+        {
+            (void)SetIndexRecordBitmapBit(DirectoryFile,
+                                          IndexName,
+                                          Deferred[Index].RightVcn * AllocationUnit / RecordSize,
+                                          FALSE);
+        }
+    }
     if (Pending && Pending != FirstPending)
         NtfsFreePool(Pending);
     if (Promoted)
@@ -3084,17 +3124,14 @@ Directory::PushDownResidentRoot(
             ATTRDEF_COLLATION_FILENAME ||
         IndexRoot->BytesPerIndexRec !=
             IndexRecordSize ||
-        IndexRoot->ClusPerIndexRec !=
-            (UCHAR)
-                DiskVolume->
-                    ClustersPerIndexRecord)
+        !IsValidBlocksPerIndexRecord(DiskVolume, IndexRoot->ClusPerIndexRec))
     {
         return STATUS_FILE_CORRUPT_ERROR;
     }
     AllocationUnit =
         IndexRecordSize <
             BytesPerCluster(DiskVolume)
-            ? DiskVolume->BytesPerSector
+            ? 512
             : BytesPerCluster(DiskVolume);
     if (AllocationUnit == 0 ||
         IndexRecordSize % AllocationUnit != 0 ||
@@ -3236,10 +3273,7 @@ Directory::AddIndexEntryInner(
             Key->CollationRule ||
         IndexRoot->BytesPerIndexRec !=
             IndexRecordSize ||
-        IndexRoot->ClusPerIndexRec !=
-            (UCHAR)
-                DiskVolume->
-                    ClustersPerIndexRecord)
+        !IsValidBlocksPerIndexRecord(DiskVolume, IndexRoot->ClusPerIndexRec))
     {
         Status = STATUS_FILE_CORRUPT_ERROR;
         goto Done;
@@ -3247,7 +3281,7 @@ Directory::AddIndexEntryInner(
     AllocationUnit =
         IndexRecordSize <
             BytesPerCluster(DiskVolume)
-            ? DiskVolume->BytesPerSector
+            ? 512
             : BytesPerCluster(DiskVolume);
     if (AllocationUnit == 0 ||
         IndexRecordSize % AllocationUnit != 0)
@@ -3650,7 +3684,7 @@ Directory::RedirectFileName(
     if (!RootOwner || IndexRecordSize != BytesPerIndexRecord(DiskVolume))
         return STATUS_FILE_CORRUPT_ERROR;
     AllocationUnit = IndexRecordSize < BytesPerCluster(DiskVolume)
-        ? DiskVolume->BytesPerSector : BytesPerCluster(DiskVolume);
+        ? 512 : BytesPerCluster(DiskVolume);
 
     Name = NtfsMakeCountedUnicodeString(NewValue->Name, NewValue->NameLength * sizeof(WCHAR));
     Key.CollationRule = ATTRDEF_COLLATION_FILENAME;
@@ -4692,7 +4726,7 @@ Directory::RemoveIndexEntryInner(
     AllocationUnit =
         IndexRecordSize <
             BytesPerCluster(DiskVolume)
-            ? DiskVolume->BytesPerSector
+            ? 512
             : BytesPerCluster(DiskVolume);
     if (AllocationUnit == 0 ||
         IndexRecordSize % AllocationUnit != 0)
@@ -5149,17 +5183,21 @@ Directory::RemoveIndexEntryInner(
                 AllocationUnit,
                 IndexRecordSize);
         }
-        if (NT_SUCCESS(Status))
+        /* The key has moved up already: leaving it here too would outlive its file. */
+        if (!NT_SUCCESS(Status))
         {
-            Status = WriteIndexNode(
-                DiskVolume,
-                DirectoryFile,
-                IndexName,
-                Deferred.Vcn,
-                AllocationUnit,
-                IndexRecordSize,
-                Deferred.Image);
+            NoteIndexDamage(DiskVolume, "deferred node ordering",
+                            Deferred.Vcn, Status);
+            Deferred.ChainValid = FALSE;
         }
+        Status = WriteIndexNode(
+            DiskVolume,
+            DirectoryFile,
+            IndexName,
+            Deferred.Vcn,
+            AllocationUnit,
+            IndexRecordSize,
+            Deferred.Image);
         if (!NT_SUCCESS(Status))
         {
             /*

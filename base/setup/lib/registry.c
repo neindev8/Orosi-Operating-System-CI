@@ -1535,6 +1535,105 @@ RegRemoveObsoleteSettings(
     DPRINT1("Upgrade removed %lu obsolete registry item(s)\n", Removed);
 }
 
+static BOOLEAN
+RestoreMissingRecord(
+    _In_ PKEPT_RECORD Record,
+    _In_ PCWSTR KeyPath)
+{
+    KEY_VALUE_BASIC_INFORMATION ValueInfo;
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    UNICODE_STRING Name;
+    HANDLE KeyHandle;
+    NTSTATUS Status;
+    ULONG Length;
+
+    RtlInitUnicodeString(&Name, KeyPath);
+    InitializeObjectAttributes(&ObjectAttributes, &Name, OBJ_CASE_INSENSITIVE, Record->RootKey, NULL);
+    Status = CreateNestedKey(&KeyHandle, KEY_ALL_ACCESS, &ObjectAttributes, REG_OPTION_NON_VOLATILE);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+
+    if (Record->Kind == KeptValue)
+    {
+        Status = NtQueryValueKey(KeyHandle, &Record->ValueName, KeyValueBasicInformation,
+                                 &ValueInfo, sizeof(ValueInfo), &Length);
+        if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
+            Status = NtSetValueKey(KeyHandle, &Record->ValueName, 0, Record->Type, Record->Data, Record->DataLength);
+        else if (Status == STATUS_BUFFER_OVERFLOW || Status == STATUS_BUFFER_TOO_SMALL)
+            Status = STATUS_SUCCESS;
+    }
+
+    NtClose(KeyHandle);
+    return NT_SUCCESS(Status);
+}
+
+static BOOLEAN
+IsWow64OwnClassesKey(
+    _In_ PCWSTR SubPath)
+{
+    static const PCWSTR Names[] = { L"CLSID", L"DirectShow", L"Interface", L"Media Type", L"MediaFoundation" };
+    SIZE_T cch = wcscspn(SubPath, L"\\");
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(Names); ++i)
+    {
+        if (cch == wcslen(Names[i]) && !_wcsnicmp(SubPath, Names[i], cch))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* The kernel links this key to Classes\Wow6432Node at boot and cannot while a stored key has the name */
+BOOLEAN
+RegMergeWow64Classes(
+    _In_ HANDLE RootKey)
+{
+    static const WCHAR OldPath[] = L"SOFTWARE\\Wow6432Node\\Classes";
+    KEPT_LIST List;
+    PKEPT_RECORD Record;
+    HANDLE KeyHandle;
+    PCWSTR SubPath;
+    PWSTR NewPath;
+    SIZE_T cchNewPath;
+    NTSTATUS Status;
+    BOOLEAN Ok;
+
+    Status = OpenKeptKeyPath(RootKey, OldPath, KEY_ENUMERATE_SUB_KEYS | DELETE, &KeyHandle);
+    if (!NT_SUCCESS(Status))
+        return Status == STATUS_OBJECT_NAME_NOT_FOUND || Status == STATUS_OBJECT_PATH_NOT_FOUND;
+
+    InitKeptList(&List);
+    Ok = CaptureKeptKey(&List, RootKey, OldPath);
+    for (Record = List.Head; Ok && Record; Record = Record->Next)
+    {
+        SubPath = Record->KeyPath + ARRAYSIZE(OldPath) - 1;
+        if (*SubPath == L'\\')
+            ++SubPath;
+
+        cchNewPath = wcslen(SubPath) + sizeof("SOFTWARE\\Classes\\Wow6432Node\\");
+        NewPath = RtlAllocateHeap(ProcessHeap, 0, cchNewPath * sizeof(WCHAR));
+        Ok = NewPath &&
+             NT_SUCCESS(RtlStringCchPrintfW(NewPath, cchNewPath, L"SOFTWARE\\Classes%s%s%s",
+                                            IsWow64OwnClassesKey(SubPath) ? L"\\Wow6432Node" : L"",
+                                            *SubPath ? L"\\" : L"", SubPath)) &&
+             RestoreMissingRecord(Record, NewPath);
+        if (NewPath)
+            RtlFreeHeap(ProcessHeap, 0, NewPath);
+    }
+    FreeKeptList(&List);
+
+    if (Ok)
+    {
+        DeleteKeptChildren(KeyHandle);
+        Ok = NT_SUCCESS(NtDeleteKey(KeyHandle));
+    }
+    NtClose(KeyHandle);
+
+    if (!Ok)
+        DPRINT1("%S is not merged\n", OldPath);
+    return Ok;
+}
+
 /*
  * Upgrade migration: remove stale, legacy-encoded PCI/IDE device nodes
  * ---------------------------------------------------------------------

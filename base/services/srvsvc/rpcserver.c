@@ -626,6 +626,10 @@ NetrServerTransportEnum(
 
     if (Read != 0)
     {
+        WCHAR szName[MAX_COMPUTERNAME_LENGTH + 1];
+        DWORD dwLength = ARRAYSIZE(szName);
+        BOOL NameOk;
+
         Entries = midl_user_allocate(Read * sizeof(SERVER_TRANSPORT_INFO_0));
         if (Entries == NULL)
         {
@@ -633,6 +637,7 @@ NetrServerTransportEnum(
             return ERROR_NOT_ENOUGH_MEMORY;
         }
         ZeroMemory(Entries, Read * sizeof(SERVER_TRANSPORT_INFO_0));
+        NameOk = GetComputerNameW(szName, &dwLength);
 
         for (i = 0; i < Read; i++)
         {
@@ -644,12 +649,10 @@ NetrServerTransportEnum(
             Entries[i].svti0_transportaddress = midl_user_allocate(16);
             if (Entries[i].svti0_transportaddress != NULL)
             {
-                WCHAR szName[MAX_COMPUTERNAME_LENGTH + 1];
-                DWORD dwLength = ARRAYSIZE(szName);
                 DWORD j;
 
                 memset(Entries[i].svti0_transportaddress, ' ', 16);
-                if (GetComputerNameW(szName, &dwLength))
+                if (NameOk)
                 {
                     for (j = 0; j < dwLength && j < 15; j++)
                     {
@@ -687,7 +690,7 @@ NetrServerTransportEnum(
 
     Container->EntriesRead = Read;
     Container->Buffer = Entries;
-    *TotalEntries = Total;
+    *TotalEntries = Read;
     if (ResumeHandle != NULL)
         *ResumeHandle = 0;
 

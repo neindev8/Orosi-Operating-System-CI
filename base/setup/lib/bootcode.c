@@ -17,6 +17,34 @@
 
 /* FUNCTIONS ****************************************************************/
 
+ULONG
+GetBootCodeSectorSize(
+    IN HANDLE FileHandle)
+{
+    NTSTATUS Status;
+    IO_STATUS_BLOCK IoStatusBlock;
+    DISK_GEOMETRY DiskGeometry;
+
+    Status = NtDeviceIoControlFile(FileHandle,
+                                   NULL,
+                                   NULL,
+                                   NULL,
+                                   &IoStatusBlock,
+                                   IOCTL_DISK_GET_DRIVE_GEOMETRY,
+                                   NULL,
+                                   0,
+                                   &DiskGeometry,
+                                   sizeof(DiskGeometry));
+    if (!NT_SUCCESS(Status) ||
+        DiskGeometry.BytesPerSector < SECTORSIZE ||
+        (DiskGeometry.BytesPerSector & (DiskGeometry.BytesPerSector - 1)) != 0)
+    {
+        return 0;
+    }
+
+    return DiskGeometry.BytesPerSector;
+}
+
 NTSTATUS
 ReadBootCodeByHandle(
     IN OUT PBOOTCODE BootCodeInfo,
@@ -27,6 +55,8 @@ ReadBootCodeByHandle(
     PVOID BootCode;
     IO_STATUS_BLOCK IoStatusBlock;
     LARGE_INTEGER FileOffset;
+    ULONG SectorSize;
+    ULONG ReadLength;
 
     ASSERT(BootCodeInfo);
 
@@ -34,8 +64,17 @@ ReadBootCodeByHandle(
     if (Length == 0 || Length == (ULONG)-1)
         Length = SECTORSIZE;
 
+    ReadLength = Length;
+    SectorSize = GetBootCodeSectorSize(FileHandle);
+    if (SectorSize != 0 && (Length & (SectorSize - 1)) != 0)
+    {
+        if (Length > MAXULONG - (SectorSize - 1))
+            return STATUS_INVALID_PARAMETER;
+        ReadLength = (Length + SectorSize - 1) & ~(SectorSize - 1);
+    }
+
     /* Allocate a buffer for the bootcode */
-    BootCode = RtlAllocateHeap(ProcessHeap, HEAP_ZERO_MEMORY, Length);
+    BootCode = RtlAllocateHeap(ProcessHeap, HEAP_ZERO_MEMORY, ReadLength);
     if (BootCode == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
 
@@ -47,7 +86,7 @@ ReadBootCodeByHandle(
                         NULL,
                         &IoStatusBlock,
                         BootCode,
-                        Length,
+                        ReadLength,
                         &FileOffset,
                         NULL);
     if (!NT_SUCCESS(Status))

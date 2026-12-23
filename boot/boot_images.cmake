@@ -930,6 +930,8 @@ if(CMAKE_HOST_WIN32)
     set(_preinstall_boot_fatten_fileargs -addfiles ${_preinstall_boot_list_file})
 endif()
 image_list_command(preinstall _preinstall_list_command)
+# An open $LogFile makes Orosi mount the system volume read-only (stop 0xC0000218)
+find_program(CHECK_NTFS_LOG_PYTHON NAMES python3 python REQUIRED NO_CMAKE_FIND_ROOT_PATH)
 add_custom_target(preinstall_partition
     COMMAND ${_preinstall_list_command}
     COMMAND ${CMAKE_COMMAND} -E rm -f
@@ -964,6 +966,8 @@ add_custom_target(preinstall_partition
         --apply-security
         ${_preinstall_system_partition_file}
         ${REACTOS_SOURCE_DIR}/boot/bootdata/filesecurity.txt
+    COMMAND ${CHECK_NTFS_LOG_PYTHON} ${REACTOS_SOURCE_DIR}/sdk/tools/check_ntfs_log.py
+        ${_preinstall_system_partition_file}
     DEPENDS ${_preinstall_partition_deps}
     VERBATIM)
 
@@ -1015,6 +1019,8 @@ add_custom_target(liberntramimg
         --apply-security
         ${_preinstall_ram_partition_file}
         ${REACTOS_SOURCE_DIR}/boot/bootdata/filesecurity.txt
+    COMMAND ${CHECK_NTFS_LOG_PYTHON} ${REACTOS_SOURCE_DIR}/sdk/tools/check_ntfs_log.py
+        ${_preinstall_ram_partition_file}
     COMMAND native-mkdiskimg
         -o ${_preinstall_ram_image_file}
         -signature ${_ram_signature}
@@ -1139,6 +1145,8 @@ add_custom_target(liberntvhd
         --apply-security
         ${_preinstall_vhd_partition_file}
         ${REACTOS_SOURCE_DIR}/boot/bootdata/filesecurity.txt
+    COMMAND ${CHECK_NTFS_LOG_PYTHON} ${REACTOS_SOURCE_DIR}/sdk/tools/check_ntfs_log.py
+        ${_preinstall_vhd_partition_file}
     COMMAND native-mkdiskimg -o ${_preinstall_vhd_file} ${_liberntvhd_layout_args} -vhd
     COMMAND native-mkdiskimg -o ${_preinstall_vhdx_file} ${_liberntvhd_layout_args} -vhdx
     COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_vhd_partition_file}

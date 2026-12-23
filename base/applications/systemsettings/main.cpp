@@ -1974,11 +1974,32 @@ private:
         if (current || hot)
             FillRoundSmooth(hdc, rc, m_Theme.ScaleF(6.0f), current ? c.Accent : c.ControlStrongStroke);
         InflateRect(&screen, -m_Theme.Scale(TILE_INSET), -m_Theme.Scale(TILE_INSET));
+        RECT caption = screen;
+        if (row.Captions)
+        {
+            screen.bottom -= m_Theme.Scale(TILE_CAPTION);
+            caption.top = screen.bottom;
+        }
         if (image)
             DrawIconEx(hdc, screen.left, screen.top, image, screen.right - screen.left, screen.bottom - screen.top, 0,
                        NULL, DI_NORMAL);
         else
             FillRoundSmooth(hdc, screen, m_Theme.ScaleF(4.0f), fill);
+        if (row.Captions)
+        {
+            FillRect(hdc, &caption, PageBrush());
+            SetBkMode(hdc, TRANSPARENT);
+            if (control.Action < (int)row.Options.size())
+                DrawLabel(hdc, row.Options[control.Action], caption, m_Theme.Font(TextStyle::Body),
+                          c.Text, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS);
+            if ((item->itemState & ODS_FOCUS) && !(item->itemState & ODS_NOFOCUSRECT))
+            {
+                RECT focus = rc;
+                InflateRect(&focus, -m_Theme.Scale(1), -m_Theme.Scale(1));
+                DrawFocusRect(hdc, &focus);
+            }
+            return;
+        }
         ww = screen.right - screen.left;
         wh = screen.bottom - screen.top;
         SetRect(&window, screen.right - ww * 44 / 100, screen.bottom - wh * 50 / 100, screen.right - ww * 8 / 100,

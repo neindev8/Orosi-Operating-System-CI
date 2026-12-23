@@ -431,6 +431,8 @@ CAdapterCommon::InstallDevice(
     IN ULONG AssociatedPinsCount,
     IN PULONG AssociatedPinIds,
     IN PVOID FunctionGroupNode,
+    IN ULONG ConverterNode,
+    IN ULONG ConverterConnection,
     IN PPCFILTER_DESCRIPTOR FilterDescription,
     OUT PUNKNOWN *OutPortUnknown)
 {
@@ -453,7 +455,8 @@ CAdapterCommon::InstallDevice(
         DPRINT("Topology\n");
         // allocate new topology
         Status =
-            HDAUDIO_NewMiniportTopology(&MiniportTopology, AssociatedPinsCount, AssociatedPinIds, OutNode, this, FilterDescription);
+            HDAUDIO_NewMiniportTopology(&MiniportTopology, AssociatedPinsCount, AssociatedPinIds, OutNode, this,
+                                        ConverterNode, ConverterConnection, FilterDescription);
         if (!NT_SUCCESS(Status))
         {
             DPRINT1("HDAUDIO: HDAUDIO_NewMiniportTopology failed with %x\n", Status);
@@ -1195,7 +1198,7 @@ CAdapterCommon::ProcessDacNodes(
     DPRINT1("HDAUDIO: SubdeviceName %S\n", SubdeviceWave);
     Status = InstallDevice(
         DeviceObject, Irp, SubdeviceWave, FALSE, CLSID_PortWaveRT, ResourceList, DacNodeCount, DacNodes, (PVOID)OutNode,
-        &m_WaveOutFilterDescription, &m_WaveRTOutPortUnknown);
+        MAXULONG, MAXULONG, &m_WaveOutFilterDescription, &m_WaveRTOutPortUnknown);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("HDAUDIO: InstallDevice failed with %x\n", Status);
@@ -1256,7 +1259,7 @@ CAdapterCommon::ProcessAdcNodes(
     DPRINT1("HDAUDIO: SubdeviceName %S\n", SubdeviceWave);
     Status = InstallDevice(
         DeviceObject, Irp, SubdeviceWave, FALSE, CLSID_PortWaveRT, ResourceList, AdcNodeCount, AdcNodes, (PVOID)OutNode,
-        &m_WaveInFilterDescription, &m_WaveRTInPortUnknown);
+        MAXULONG, MAXULONG, &m_WaveInFilterDescription, &m_WaveRTInPortUnknown);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("HDAUDIO: InstallDevice failed with %x\n", Status);
@@ -1720,6 +1723,7 @@ CAdapterCommon::ProcessInputNodes(
         if (!PinContext)
             continue;
 
+        ULONG AdcConnection = MAXULONG;
         for (ULONG Pass = 0; Pass < 2 && !Found; Pass++)
         {
             for (ULONG InputIndex = 0; InputIndex < InputNodeCount && !Found; InputIndex++)
@@ -1771,6 +1775,7 @@ CAdapterCommon::ProcessInputNodes(
                     }
                     if (Reached)
                     {
+                        AdcConnection = CIndex;
                         PNODE_CONTEXT Mixer = OutNode->FindNodeId(AdcContext->Connections[CIndex]);
 
                         if (AdcContext->ConnectionCount > 1)
@@ -1807,7 +1812,8 @@ CAdapterCommon::ProcessInputNodes(
             continue;
         }
 
-        Status = BuildInstallFilter(DeviceObject, Irp, FALSE, OutNode, ResourceList, 1, &PinId, PinContext->Digital);
+        Status = BuildInstallFilter(DeviceObject, Irp, FALSE, OutNode, ResourceList, 1, &PinId,
+                                    AdcNode, AdcConnection, PinContext->Digital);
     }
     ExFreePool(DefaultDeviceList);
     ExFreePool(FilteredPinNodes);
@@ -1824,6 +1830,8 @@ CAdapterCommon::BuildInstallFilter(
     IN PRESOURCELIST ResourceList,
     IN ULONG AssociatedPinCount,
     IN PULONG AssociatedPins,
+    IN ULONG ConverterNode,
+    IN ULONG ConverterConnection,
     IN UCHAR Digital)
 {
     NTSTATUS Status = STATUS_SUCCESS;
@@ -1871,7 +1879,8 @@ CAdapterCommon::BuildInstallFilter(
         DPRINT1("HDAUDIO: SubdeviceName %S\n", SubdeviceTopology);
         Status = InstallDevice(
             DeviceObject, Irp, SubdeviceTopology, TRUE, CLSID_PortTopology, ResourceList, AssociatedPinCount, AssociatedPins, (PVOID)OutNode,
-            bOutput ? TopoOutFilterDescription : TopoInFilterDescription, bOutput ? &m_TopoOutPortUnknown : &m_TopoInPortUnknown);
+            ConverterNode, ConverterConnection, bOutput ? TopoOutFilterDescription : TopoInFilterDescription,
+            bOutput ? &m_TopoOutPortUnknown : &m_TopoInPortUnknown);
         if (!NT_SUCCESS(Status))
         {
             DPRINT1("HDAUDIO: InstallDevice failed with %x\n", Status);
@@ -1929,7 +1938,8 @@ CAdapterCommon::AssociatePins(
     DPRINT("GetPinNodesWithDefaultAssociation Status %x, AssociatedPinCount %u\n", Status, AssociatedPinCount);
     if (NT_SUCCESS(Status))
     {
-        Status = BuildInstallFilter(DeviceObject, Irp, TRUE, OutNode, ResourceList, AssociatedPinCount, AssociatedPins, Digital);
+        Status = BuildInstallFilter(DeviceObject, Irp, TRUE, OutNode, ResourceList, AssociatedPinCount, AssociatedPins,
+                                    MAXULONG, MAXULONG, Digital);
         if (NT_SUCCESS(Status))
         {
             for(PinCount = 0; PinCount < AssociatedPinCount; PinCount++)

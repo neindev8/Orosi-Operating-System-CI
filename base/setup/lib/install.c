@@ -17,6 +17,9 @@
 
 #include "install.h"
 
+#include <winver.h>
+#include <pseh/pseh2.h>
+
 #define NDEBUG
 #include <debug.h>
 
@@ -619,6 +622,67 @@ IsPreservedEntry(
     return SpInfFindFirstLine(Plan->SetupData->SetupInf, L"SystemTrees.Preserve", Plan->Name, &Context);
 }
 
+static ULONGLONG
+GetFileVersionNumber(
+    _In_ PCWSTR Path,
+    _Out_ PBOOLEAN Own)
+{
+    static const WCHAR Key[] = L"VS_VERSION_INFO";
+    static const WCHAR Company[] = L"Leeway Open Software";
+    const ULONG FixedOffset = ALIGN_UP_BY(3 * sizeof(WORD) + sizeof(Key), sizeof(DWORD));
+    LDR_RESOURCE_INFO ResourceInfo = { 16 /* RT_VERSION */, 1 /* VS_VERSION_INFO */, 0 };
+    PIMAGE_RESOURCE_DATA_ENTRY DataEntry;
+    HANDLE FileHandle, SectionHandle;
+    VS_FIXEDFILEINFO Info;
+    ULONGLONG Version = 0;
+    PVOID View, Base, Data;
+    ULONG Size, i;
+
+    *Own = FALSE;
+    if (!NT_SUCCESS(OpenAndMapFile(NULL, Path, &FileHandle, NULL, &SectionHandle, &View, FALSE)))
+        return 0;
+
+    _SEH2_TRY
+    {
+        /* The file is mapped as data, not as an image */
+        Base = (PVOID)((ULONG_PTR)View | 1);
+        if (NT_SUCCESS(LdrFindResource_U(Base, &ResourceInfo, RESOURCE_DATA_LEVEL, &DataEntry)) &&
+            NT_SUCCESS(LdrAccessResource(Base, DataEntry, &Data, &Size)) &&
+            Size >= FixedOffset + sizeof(Info))
+        {
+            RtlCopyMemory(&Info, (PUCHAR)Data + FixedOffset, sizeof(Info));
+            if (Info.dwSignature == VS_FFI_SIGNATURE)
+                Version = ((ULONGLONG)Info.dwFileVersionMS << 32) | Info.dwFileVersionLS;
+            for (i = 0; !*Own && i + sizeof(Company) <= Size; i += sizeof(WCHAR))
+                *Own = RtlEqualMemory((PUCHAR)Data + i, Company, sizeof(Company));
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Version = 0;
+    }
+    _SEH2_END;
+
+    UnMapAndCloseFile(FileHandle, SectionHandle, View);
+    return Version;
+}
+
+static BOOLEAN
+IsNewerInstalledFile(
+    _In_ PUPGRADE_PLAN Plan)
+{
+    INFCONTEXT Context;
+    ULONGLONG Installed, New;
+    BOOLEAN InstalledOwn, NewOwn;
+
+    if (!SpInfFindFirstLine(Plan->SetupData->SetupInf, L"SystemTrees.KeepNewer", Plan->Name, &Context))
+        return FALSE;
+
+    Installed = GetFileVersionNumber(Plan->Target, &InstalledOwn);
+    New = GetFileVersionNumber(Plan->Source, &NewOwn);
+    return Installed > New && !(InstalledOwn && NewOwn);
+}
+
 static NTSTATUS
 RemoveEmptyDirectory(
     _In_ PCWSTR Path)
@@ -825,6 +889,11 @@ QueueInventoryFiles(
         if (!DoesFileExist(NULL, Plan->Source))
         {
             DPRINT1("'%S' is listed but missing from the source\n", Plan->Source);
+            continue;
+        }
+        if (IsNewerInstalledFile(Plan))
+        {
+            DPRINT1("Upgrade keeps the newer '%S'\n", Plan->Target);
             continue;
         }
 

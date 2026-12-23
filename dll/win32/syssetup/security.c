@@ -71,7 +71,9 @@ SetVirtualizationExclusions(VOID)
     if (RegOpenKeyExW(hSoftware, L"WOW6432Node", 0, KEY_CREATE_SUB_KEY | KEY_ENUMERATE_SUB_KEYS,
                       &hWow64) == ERROR_SUCCESS)
     {
-        for (i = 0; i < ARRAYSIZE(Keys); i++)
+        /* The kernel links WOW6432Node\Classes to this key and cannot once a stored key has that name */
+        ExcludeFromVirtualization(hSoftware, L"Classes\\Wow6432Node");
+        for (i = 1; i < ARRAYSIZE(Keys); i++)
             ExcludeFromVirtualization(hWow64, Keys[i]);
         RegCloseKey(hWow64);
     }

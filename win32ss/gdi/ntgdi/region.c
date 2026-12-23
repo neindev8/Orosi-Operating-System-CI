@@ -2212,6 +2212,9 @@ REGION_AllocRgnWithHandle(
         return NULL;
     }
 
+    /* Start with the region's own attributes */
+    pReg->prgnattr = &pReg->rgnattr;
+
     //hReg = pReg->BaseObject.hHmgr;
 
     if ((nReg == 0) || (nReg == 1))
@@ -2303,7 +2306,9 @@ REGION_AllocUserRgnWithHandle(
 
     if (!REGION_bAllocRgnAttr(prgn))
     {
-        ASSERT(FALSE);
+        /* The region is locked by this thread: this releases and frees it */
+        REGION_Delete(prgn);
+        return NULL;
     }
 
     return prgn;

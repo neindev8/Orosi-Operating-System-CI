@@ -20,6 +20,7 @@ InstallBootManagerAndBootEntries(
     _In_ PCUNICODE_STRING SystemRootPath,
     _In_ PCUNICODE_STRING SourceRootPath,
     _In_ PCUNICODE_STRING DestinationArcPath,
+    _In_ PCUNICODE_STRING DestinationRootPath,
     _In_ ULONG_PTR Options);
 
 NTSTATUS
@@ -32,6 +33,12 @@ InstallSystemBootFiles(
     _In_opt_ PCWSTR Description,
     _In_ ULONG_PTR Options,
     _Out_opt_ PBOOLEAN FallbackKept);
+
+BOOLEAN
+NTAPI
+BcdStoreNamesPartition(
+    _In_ PCWSTR SystemPath,
+    _In_ PCWSTR OsPath);
 
 
 /* EOF */

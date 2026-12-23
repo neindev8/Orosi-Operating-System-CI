@@ -763,9 +763,19 @@ LRESULT WINAPI DefRawInputProc( RAWINPUT **data, INT data_count, UINT header_siz
  */
 BOOL WINAPI CloseTouchInputHandle( HTOUCHINPUT handle )
 {
+#ifdef __REACTOS__
+    /* The handle names a touch frame that ages out of the system history by itself */
+    if (!handle)
+    {
+        SetLastError( ERROR_INVALID_HANDLE );
+        return FALSE;
+    }
+    return TRUE;
+#else
     FIXME( "handle %p stub!\n", handle );
     SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
     return FALSE;
+#endif
 }
 
 /*****************************************************************************
@@ -773,9 +783,18 @@ BOOL WINAPI CloseTouchInputHandle( HTOUCHINPUT handle )
  */
 BOOL WINAPI GetTouchInputInfo( HTOUCHINPUT handle, UINT count, TOUCHINPUT *ptr, int size )
 {
+#ifdef __REACTOS__
+    ROS_TOUCH_INFO_REQUEST request;
+
+    request.Count = count;
+    request.Size = size;
+    request.Buffer = ptr;
+    return NtUserCallTwoParam((DWORD_PTR)handle, (DWORD_PTR)&request, ROS_TOUCH_GETINFO);
+#else
     FIXME( "handle %p, count %u, ptr %p, size %u stub!\n", handle, count, ptr, size );
     SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
     return FALSE;
+#endif
 }
 
 /**********************************************************************

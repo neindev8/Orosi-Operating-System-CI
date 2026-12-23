@@ -179,7 +179,7 @@ STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
 CAPTION "Multicanal"
 FONT 8, "MS Shell Dlg"
 BEGIN
-    LTEXT "By moving the sliders below you can adjust the volume of all speakers connected to this computer.", 9506, 8, 4, 212, 24
+    LTEXT "Mueva los controles deslizantes para ajustar el volumen de todos los altavoces conectados a este equipo.", 9506, 8, 4, 212, 24
     LTEXT "Bajo", 9473, 65, 31, 14, 8
     LTEXT "", 9472, 5, 31, 55, 8
     CONTROL "Slider1", 9475, "MSCTLS_TRACKBAR32", TBS_AUTOTICKS | TBS_DOWNISLEFT | WS_TABSTOP, 87, 29, 108, 17
@@ -234,13 +234,13 @@ BEGIN
     IDS_CPLDESCRIPTION "Cambie la combinación de sonidos del equipo, o configure sus altavoces y dispositivos de grabación."
     IDS_NO_SOUND "(Ninguno)"
     IDS_NO_DEVICES "Sin dispositivos"
-    IDS_SPEAKER_VOLUME "Speaker Volume"
-    IDS_SPEAKER_LEFT "&Left:"
-    IDS_SPEAKER_RIGHT "&Right:"
-    IDS_SPEAKER_CENTER "&Center:"
-    IDS_SPEAKER_BACK_LEFT "&Back left:"
-    IDS_SPEAKER_BACK_RIGHT "B&ack right:"
-    IDS_SPEAKER_LOW_FREQUENCY "Low &Frequency:"
+    IDS_SPEAKER_VOLUME "Volumen de los altavoces"
+    IDS_SPEAKER_LEFT "&Izquierdo:"
+    IDS_SPEAKER_RIGHT "&Derecho:"
+    IDS_SPEAKER_CENTER "&Central:"
+    IDS_SPEAKER_BACK_LEFT "&Tras. izquierdo:"
+    IDS_SPEAKER_BACK_RIGHT "T&ras. derecho:"
+    IDS_SPEAKER_LOW_FREQUENCY "Baja &frecuencia:"
     5825 "Error del programa"
     5826 "Cerrar programa"
     5827 "Alarma de nivel crítico de carga de batería"
@@ -270,8 +270,8 @@ BEGIN
     5851 "Menú Inicio"
     IDS_REACTOS_LOGOFF "Cierre de sesión de Orosi"
     IDS_REACTOS_LOGON "Inicio de sesión en Orosi"
-    IDS_REACTOS_DEFAULT_SCHEME "Orosi Default"
+    IDS_REACTOS_DEFAULT_SCHEME "Predeterminado de Orosi"
     5854 "Explorador de Orosi"
-    IDS_BROWSE_FOR_SOUND "Search for new sounds"
-    IDS_WAVE_FILES_FILTER "Wave Files (*.wav)|*.wav|"
+    IDS_BROWSE_FOR_SOUND "Buscar sonidos nuevos"
+    IDS_WAVE_FILES_FILTER "Archivos de onda (*.wav)|*.wav|"
 END

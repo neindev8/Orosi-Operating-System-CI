@@ -102,10 +102,15 @@ static HBRUSH PaneWindowBrush()
 #define WM_CABINET_DETAILS_START (WM_APP + 4)
 #define WM_CABINET_DETAILS_READY (WM_APP + 5)
 #define WM_CABINET_QUICKACCESS (WM_APP + 6)
+#define WM_CABINET_VOLUME (WM_APP + 7)
+#define WM_CABINET_QUERY_LIVE (WM_APP + 8)
 #define IDT_CABINET_STATUS 1
 #define IDT_CABINET_SEARCH 2
 #define IDT_CABINET_SELECTION 3
 #define IDT_CABINET_SELECTION_SIZE 4
+#define IDT_CABINET_VOLUME 5
+#define CABINET_VOLUME_POLL_MS 500
+#define CABINET_VOLUME_POLLS 12
 #define CABINET_SELECTION_IDLE_MS 200
 #define CABINET_JOB_DETAILS 1
 #define CABINET_JOB_PREVIEW 2
@@ -277,6 +282,8 @@ CCabinetWindow::CCabinetWindow() :
     m_NavigationDepth(0),
     m_ClosePending(FALSE),
     m_ChangeNotify(0),
+    m_VolumeNotify(0),
+    m_VolumePolls(0),
     m_NavigationVisible(TRUE),
     m_FolderNavigationState(EPS_DONTCARE),
     m_FolderNavigationShown(FALSE),
@@ -2177,6 +2184,126 @@ Cabinet_GetDefaultFolder(PIDLIST_ABSOLUTE *pidl)
     return SHGetSpecialFolderLocation(NULL, CSIDL_DRIVES, pidl);
 }
 
+// A drive-letter location (X:\ or below). Locations without a letter (This PC, network, libraries) are never removed.
+static BOOL
+CabinetDriveLocation(PCIDLIST_ABSOLUTE pidl, WCHAR *letter, BOOL *isRoot)
+{
+    WCHAR path[MAX_PATH];
+
+    if (!pidl || !SHGetPathFromIDListW(pidl, path) || path[1] != L':' || !path[0])
+        return FALSE;
+    *letter = path[0];
+    *isRoot = !path[2] || (path[2] == L'\\' && !path[3]);
+    return TRUE;
+}
+
+// Only a letter the system no longer knows counts as removed: a slow, locked or network drive keeps its type.
+static BOOL
+CabinetDriveGone(WCHAR letter)
+{
+    WCHAR root[4] = { letter, L':', L'\\', UNICODE_NULL };
+
+    return GetDriveTypeW(root) == DRIVE_NO_ROOT_DIR;
+}
+
+static BOOL
+CabinetIsThisPc(PCIDLIST_ABSOLUTE pidl)
+{
+    PIDLIST_ABSOLUTE thisPc = NULL;
+    BOOL same = FALSE;
+
+    if (pidl && SUCCEEDED(Cabinet_GetDefaultFolder(&thisPc)))
+        same = ILIsEqual(pidl, thisPc);
+    if (thisPc)
+        ILFree(thisPc);
+    return same;
+}
+
+static BOOL CALLBACK
+CabinetOtherLiveProc(HWND hwnd, LPARAM lParam)
+{
+    WCHAR name[32];
+    DWORD_PTR live = 0;
+    HWND *self = (HWND *)lParam;
+
+    if (hwnd == *self || !GetClassNameW(hwnd, name, _countof(name)) || wcscmp(name, CABINET_CLASS))
+        return TRUE;
+    if (SendMessageTimeoutW(hwnd, WM_CABINET_QUERY_LIVE, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 500, &live) && live)
+    {
+        *self = NULL;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+BOOL
+CCabinetWindow::HasLiveView()
+{
+    for (int i = 0; i < m_TabCount; i++)
+    {
+        WCHAR letter;
+        BOOL isRoot;
+
+        if (!CabinetDriveLocation(m_Tabs[i].Pidl, &letter, &isRoot) || !CabinetDriveGone(letter))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+// Another window that survives, or another tab of this one on This PC.
+BOOL
+CCabinetWindow::HasOtherView(int except)
+{
+    HWND self = m_hwnd;
+
+    for (int i = 0; i < m_TabCount; i++)
+    {
+        if (i != except && CabinetIsThisPc(m_Tabs[i].Pidl))
+            return TRUE;
+    }
+    EnumWindows(CabinetOtherLiveProc, (LPARAM)&self);
+    return self == NULL;
+}
+
+// A pulled stick: a view on its root goes to This PC only if nothing else is left to look at, else it closes.
+void
+CCabinetWindow::CheckRemovedLocations()
+{
+    for (int i = m_TabCount - 1; i >= 0; i--)
+    {
+        WCHAR letter;
+        BOOL isRoot;
+        PIDLIST_ABSOLUTE thisPc = NULL;
+
+        if (!CabinetDriveLocation(m_Tabs[i].Pidl, &letter, &isRoot) || !CabinetDriveGone(letter))
+            continue;
+        if (isRoot && !HasOtherView(i) && SUCCEEDED(Cabinet_GetDefaultFolder(&thisPc)))
+        {
+            BrowseTab(&m_Tabs[i], thisPc);
+            ILFree(thisPc);
+            continue;
+        }
+        CloseTab(i);
+        if (!m_TabCount)
+            return;
+    }
+}
+
+void
+CCabinetWindow::WatchVolumes()
+{
+    SHChangeNotifyEntry entry;
+
+    entry.pidl = NULL;
+    entry.fRecursive = TRUE;
+    if (SUCCEEDED(SHGetSpecialFolderLocation(NULL, CSIDL_DESKTOP, (PIDLIST_ABSOLUTE *)&entry.pidl)))
+    {
+        m_VolumeNotify = SHChangeNotifyRegister(m_hwnd, SHCNRF_ShellLevel | SHCNRF_NewDelivery,
+                                                SHCNE_DRIVEREMOVED | SHCNE_MEDIAREMOVED, WM_CABINET_VOLUME, 1, &entry);
+        ILFree((PIDLIST_ABSOLUTE)entry.pidl);
+    }
+}
+
 void
 CCabinetWindow::WatchFolder()
 {
@@ -4072,6 +4199,7 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
     {
         case WM_CREATE:
             OnCreate();
+            WatchVolumes();
             SetWindowPos(m_hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
             return 0;
         case WM_NCCALCSIZE:
@@ -4239,6 +4367,14 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             CancelSelectionSize();
             SetTimer(m_hwnd, IDT_CABINET_STATUS, 200, NULL);
             return 0;
+        case WM_CABINET_VOLUME:
+            m_VolumePolls = CABINET_VOLUME_POLLS;
+            CheckRemovedLocations();
+            if (m_hwnd && m_TabCount)
+                SetTimer(m_hwnd, IDT_CABINET_VOLUME, CABINET_VOLUME_POLL_MS, NULL);
+            return 0;
+        case WM_CABINET_QUERY_LIVE:
+            return HasLiveView();
         case WM_CABINET_FOCUSVIEW:
             FocusView();
             return 0;
@@ -4253,6 +4389,14 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             OnDetailsJobReady((CabinetDetailsJob *)lParam);
             return 0;
         case WM_TIMER:
+            if (wParam == IDT_CABINET_VOLUME)
+            {
+                if (m_VolumePolls-- <= 0)
+                    KillTimer(m_hwnd, IDT_CABINET_VOLUME);
+                else
+                    CheckRemovedLocations();
+                return 0;
+            }
             if (wParam == IDT_CABINET_SELECTION_SIZE)
             {
                 UpdateSelectionSize();
@@ -4382,6 +4526,9 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             if (m_ChangeNotify)
                 SHChangeNotifyDeregister(m_ChangeNotify);
             m_ChangeNotify = 0;
+            if (m_VolumeNotify)
+                SHChangeNotifyDeregister(m_VolumeNotify);
+            m_VolumeNotify = 0;
             if (m_Navigation)
             {
                 IUnknown_SetSite(m_Navigation, NULL);

@@ -273,6 +273,10 @@ RegRemoveObsoleteSettings(
     _In_ HINF SetupInf,
     _In_ PCWSTR Section);
 
+BOOLEAN
+RegMergeWow64Classes(
+    _In_ HANDLE RootKey);
+
 VOID
 RegRemoveStaleDeviceNodes(VOID);
 

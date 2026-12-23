@@ -33,6 +33,8 @@ static KDPC PopDisplayIdleDpc;
 static WORK_QUEUE_ITEM PopDisplayIdleWorkItem;
 static volatile LONG PopDisplayIdleQueued;
 static volatile LONG PopDisplayActivityTick;
+static KEVENT PopStandbyWakeEvent;
+static volatile LONG PopStandbyActive;
 
 static
 ULONG
@@ -193,22 +195,60 @@ PopApplyDisplayState(
     DPRINT1("The console display is now %s\n",
             State == PowerMonitorOff ? "off" : State == PowerMonitorDim ? "dimmed" : "on");
 
-    if (PopAoAc && Previous == PowerMonitorOff)
-    {
-        PopStandbyResumeDesktopApplications();
-        DPRINT1("Modern standby exited\n");
-    }
-
-    if (PopAoAc && State == PowerMonitorOff && PopLockConsoleOnWake())
-        PopSleepCallWin32(PowerState_NotifyWL, PowerActionSleep, PowerSystemWorking, POWER_ACTION_LOCK_CONSOLE);
-
     PopPublishDisplayState(State);
 
-    if (PopAoAc && State == PowerMonitorOff)
-    {
-        DPRINT1("Modern standby entered\n");
+    if (State != PowerMonitorOff && PopStandbyActive)
+        KeSetEvent(&PopStandbyWakeEvent, IO_NO_INCREMENT, FALSE);
+}
+
+BOOLEAN
+NTAPI
+PopStandbyIsActive(VOID)
+{
+    return PopStandbyActive != 0;
+}
+
+NTSTATUS
+NTAPI
+PopStandbyEnter(
+    _In_ ULONG Flags)
+{
+    LARGE_INTEGER Grace;
+
+    PAGED_CODE();
+
+    if (!PopAoAc)
+        return STATUS_NOT_SUPPORTED;
+
+    DPRINT1("Modern standby entered\n");
+    KeClearEvent(&PopStandbyWakeEvent);
+    InterlockedExchange(&PopStandbyActive, TRUE);
+
+    if (PopLockConsoleOnWake())
+        Flags |= POWER_ACTION_LOCK_CONSOLE;
+    PopSleepCallWin32(PowerState_NotifyWL, PowerActionSleep, PowerSystemWorking, Flags);
+    PopSleepCallWin32(PowerState_SuspendApps, PowerActionSleep, PowerSystemWorking, Flags);
+    PopRequestDisplayState(PowerMonitorOff);
+
+    Grace.QuadPart = -5 * 10000000LL;
+    KeDelayExecutionThread(KernelMode, FALSE, &Grace);
+
+    /* Pause only if the display is still off: input during the grace is a wake and leaves everything running */
+    KeWaitForSingleObject(&PopDisplayLock, Executive, KernelMode, FALSE, NULL);
+    if (PopDisplayState == PowerMonitorOff)
         PopStandbyPauseDesktopApplications();
-    }
+    KeReleaseMutex(&PopDisplayLock, FALSE);
+
+    KeWaitForSingleObject(&PopStandbyWakeEvent, Executive, KernelMode, FALSE, NULL);
+
+    KeWaitForSingleObject(&PopDisplayLock, Executive, KernelMode, FALSE, NULL);
+    PopStandbyResumeDesktopApplications();
+    InterlockedExchange(&PopStandbyActive, FALSE);
+    KeReleaseMutex(&PopDisplayLock, FALSE);
+
+    PopSleepCallWin32(PowerState_ResumeApps, PowerActionSleep, PowerSystemWorking, Flags);
+    DPRINT1("Modern standby exited\n");
+    return STATUS_SUCCESS;
 }
 
 static
@@ -304,6 +344,7 @@ PopInitializeStandby(VOID)
     LARGE_INTEGER DueTime;
 
     KeInitializeMutex(&PopDisplayLock, 0);
+    KeInitializeEvent(&PopStandbyWakeEvent, NotificationEvent, FALSE);
     ExInitializeWorkItem(&PopDisplayWorkItem, PopDisplayWorker, NULL);
     InitializeListHead(&PopStandbyPausedList);
 

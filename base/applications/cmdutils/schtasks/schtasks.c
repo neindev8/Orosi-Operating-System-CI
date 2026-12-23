@@ -589,13 +589,15 @@ static int create_command(int argc, WCHAR *argv[])
         APP(L"<Principals><Principal id=\"Author\"><UserId>%s</UserId>"
             L"<RunLevel>%s</RunLevel><LogonType>%s</LogonType></Principal></Principals>",
             sid ? sid : ru_esc, runlevel, logon);
+    else
+        APP(L"<Principals><Principal id=\"Author\"><RunLevel>%s</RunLevel>"
+            L"<LogonType>InteractiveToken</LogonType></Principal></Principals>", runlevel);
 
     APP(L"<Settings><Enabled>true</Enabled><AllowStartOnDemand>true</AllowStartOnDemand>"
         L"<StartWhenAvailable>true</StartWhenAvailable>"
         L"<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy></Settings>");
 
-    APP(ru ? L"<Actions Context=\"Author\"><Exec><Command>%s</Command>"
-           : L"<Actions><Exec><Command>%s</Command>", cmd_esc);
+    APP(L"<Actions Context=\"Author\"><Exec><Command>%s</Command>", cmd_esc);
     if (args_esc) APP(L"<Arguments>%s</Arguments>", args_esc);
     APP(L"</Exec></Actions>\r\n</Task>\r\n");
 

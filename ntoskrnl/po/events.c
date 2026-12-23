@@ -754,7 +754,10 @@ PopGetSysButton(
                     ActionStatus = ZwInitiatePowerAction(PowerActionSleep, PowerSystemSleeping1, 0, TRUE);
                     break;
                 }
-                PopRequestDisplayState(PopGetDisplayState() == PowerMonitorOff ? PowerMonitorOn : PowerMonitorOff);
+                if (PopStandbyIsActive())
+                    PopRequestDisplayState(PowerMonitorOn);
+                else
+                    ActionStatus = ZwInitiatePowerAction(PowerActionSleep, PowerSystemSleeping1, 0, TRUE);
                 break;
             case PowerActionDisplayOff:
                 PopRequestDisplayState(PopGetDisplayState() == PowerMonitorOff ? PowerMonitorOn : PowerMonitorOff);

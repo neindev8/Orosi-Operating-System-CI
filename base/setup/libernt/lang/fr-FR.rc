@@ -413,7 +413,8 @@ BEGIN
     AUTORADIOBUTTON "&Mettre à niveau : conserver fichiers, paramètres et applications", IDC_UPGRADE_KEEP, 0, 0, 290, 10, WS_GROUP | WS_TABSTOP
     COMBOBOX IDC_UPGRADE_LIST, 12, 14, 278, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_GROUP | WS_TABSTOP
     AUTORADIOBUTTON "", IDC_UPGRADE_NEW, 0, 36, 290, 10, WS_GROUP | WS_TABSTOP
-    LTEXT "", IDC_UPGRADE_NOTE, 0, 56, 290, 100, SS_NOPREFIX
+    AUTORADIOBUTTON "", IDC_UPGRADE_REPAIR, 0, 50, 290, 10, WS_GROUP | WS_TABSTOP
+    LTEXT "", IDC_UPGRADE_NOTE, 0, 70, 290, 86, SS_NOPREFIX
 END
 
 STRINGTABLE
@@ -435,8 +436,24 @@ BEGIN
     IDS_UPGRADE_PROCESSSUBTITLE "L'installation remplace les fichiers système, met à jour le registre et installe le chargeur de démarrage. Vos fichiers, applications et paramètres sont conservés. Cela peut prendre quelques minutes."
     IDS_UPGRADE_DONETITLE "Orosi est mis à niveau"
     IDS_UPGRADE_FINISH "Orosi is upgraded. Click Restart, then remove the USB stick when the screen goes black or the logo appears. The computer then starts Orosi from its own disk.\n\nKeep the USB stick in until you click Restart.\nClick Postpone to quit and restart your computer later."
-    IDS_ABORTUPGRADE "Nothing has been changed on this computer yet. Your Orosi, your files and your settings stay as they are.\n\nQuit Setup?"
+    IDS_ABORTUPGRADE "Orosi was not upgraded. Your files, apps and settings are kept.\n\nTo start your Orosi, click Restart now and remove the USB stick when the screen goes black. Click Stay to go back to Setup."
     IDS_ABORTUPGRADE_RUNNING "Setup is replacing the Orosi system files. If you stop now, the Orosi on this computer may not start until you run the upgrade again. Your own files are kept.\n\nStop the upgrade?"
+    IDS_CANCELUPGRADETITLE "Restart without upgrading?"
+    IDS_RESTARTNOWBTN "&Restart now"
+    IDS_STAYBTN "&Stay"
+    IDS_UPGRADE_REPAIR "Check and &repair the disk of this Orosi, without upgrading"
+    IDS_REPAIR_NOTE "Setup checks the disk where this Orosi is installed and repairs the problems it finds. The Orosi version, your files, apps and settings stay the same. No other disk is touched."
+    IDS_CHECKTITLE "Checking the disk"
+    IDS_CHECKING_OROSI "Checking the disk of your Orosi..."
+    IDS_REPAIRING_OROSI "Repairing the disk of your Orosi..."
+    IDS_VERIFYING_OROSI "Checking the disk again after the repair..."
+    IDS_CHECK_PERCENT "%s: %lu%%"
+    IDS_CHECK_CLEANTITLE "No problems found"
+    IDS_CHECK_CLEAN "The disk of your Orosi (%s) has no problems."
+    IDS_CHECK_REPAIREDTITLE "The disk was repaired"
+    IDS_CHECK_REPAIRED "Setup found problems on the disk of your Orosi (%s) and repaired them. A second check found nothing more. Files that were already damaged may be missing."
+    IDS_CHECK_LEFTTITLE "The disk still has problems"
+    IDS_CHECK_LEFT "Setup could not repair all problems on the disk of your Orosi (%s), so it did not upgrade it. Copy your important files to another disk before you go on using it."
 END
 
 

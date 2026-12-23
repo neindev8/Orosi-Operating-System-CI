@@ -9555,6 +9555,51 @@ ostreambuf_iterator_wchar* __thiscall num_put_wchar_put_bool(const num_put *this
     return call_num_put_wchar_do_put_bool(this, ret, dest, base, fill, v);
 }
 
+#ifdef __REACTOS__
+/* ?id@?$messages@D@std@@2V0locale@2@A */
+locale_id messages_char_id = {0};
+/* ?id@?$messages@G@std@@2V0locale@2@A */
+locale_id messages_short_id = {0};
+/* ?id@?$messages@_W@std@@2V0locale@2@A */
+locale_id messages_wchar_id = {0};
+/* ?id@?$money_get@DV?$istreambuf_iterator@DU?$char_traits@D@std@@@std@@@std@@2V0locale@2@A */
+locale_id money_get_char_id = {0};
+/* ?id@?$money_get@GV?$istreambuf_iterator@GU?$char_traits@G@std@@@std@@@std@@2V0locale@2@A */
+locale_id money_get_short_id = {0};
+/* ?id@?$money_get@_WV?$istreambuf_iterator@_WU?$char_traits@_W@std@@@std@@@std@@2V0locale@2@A */
+locale_id money_get_wchar_id = {0};
+/* ?id@?$money_put@DV?$ostreambuf_iterator@DU?$char_traits@D@std@@@std@@@std@@2V0locale@2@A */
+locale_id money_put_char_id = {0};
+/* ?id@?$money_put@GV?$ostreambuf_iterator@GU?$char_traits@G@std@@@std@@@std@@2V0locale@2@A */
+locale_id money_put_short_id = {0};
+/* ?id@?$money_put@_WV?$ostreambuf_iterator@_WU?$char_traits@_W@std@@@std@@@std@@2V0locale@2@A */
+locale_id money_put_wchar_id = {0};
+/* ?id@?$moneypunct@D$00@std@@2V0locale@2@A */
+locale_id moneypunct_char_true_id = {0};
+/* ?id@?$moneypunct@D$0A@@std@@2V0locale@2@A */
+locale_id moneypunct_char_false_id = {0};
+/* ?id@?$moneypunct@G$00@std@@2V0locale@2@A */
+locale_id moneypunct_short_true_id = {0};
+/* ?id@?$moneypunct@G$0A@@std@@2V0locale@2@A */
+locale_id moneypunct_short_false_id = {0};
+/* ?id@?$moneypunct@_W$00@std@@2V0locale@2@A */
+locale_id moneypunct_wchar_true_id = {0};
+/* ?id@?$moneypunct@_W$0A@@std@@2V0locale@2@A */
+locale_id moneypunct_wchar_false_id = {0};
+/* ?intl@?$moneypunct@D$00@std@@2_NB */
+const bool moneypunct_char_true_intl = TRUE;
+/* ?intl@?$moneypunct@D$0A@@std@@2_NB */
+const bool moneypunct_char_false_intl = FALSE;
+/* ?intl@?$moneypunct@G$00@std@@2_NB */
+const bool moneypunct_short_true_intl = TRUE;
+/* ?intl@?$moneypunct@G$0A@@std@@2_NB */
+const bool moneypunct_short_false_intl = FALSE;
+/* ?intl@?$moneypunct@_W$00@std@@2_NB */
+const bool moneypunct_wchar_true_intl = TRUE;
+/* ?intl@?$moneypunct@_W$0A@@std@@2_NB */
+const bool moneypunct_wchar_false_intl = FALSE;
+#endif
+
 /* ?id@?$time_put@DV?$ostreambuf_iterator@DU?$char_traits@D@std@@@std@@@std@@2V0locale@2@A */
 locale_id time_put_char_id = {0};
 

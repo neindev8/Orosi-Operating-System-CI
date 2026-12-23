@@ -240,7 +240,7 @@ Directory::FindNextFile(_In_  PFileRecord File,
         VisitedVCNs[VisitedCount++] = ChildVCN;
 
         AllocationUnit = IndexRecordSize < BytesPerCluster(DiskVolume)
-            ? DiskVolume->BytesPerSector
+            ? 512
             : BytesPerCluster(DiskVolume);
         if (AllocationUnit == 0 ||
             ChildVCN > MaximumValue / AllocationUnit)

@@ -157,6 +157,7 @@ static void TestUserToken(DWORD Console, const SHELL_USER *Shell)
     BYTE Buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
     TOKEN_USER *UserInfo = (TOKEN_USER *)Buffer;
     TOKEN_TYPE Type = 0;
+    TOKEN_ELEVATION_TYPE Elevation = TokenElevationTypeDefault;
     HANDLE Token = NULL;
     DWORD Size;
     BOOL Ok;
@@ -185,6 +186,8 @@ static void TestUserToken(DWORD Console, const SHELL_USER *Shell)
     ok(GetTokenInformation(Token, TokenType, &Type, sizeof(Type), &Size) && Type == TokenPrimary, "token type %d\n", Type);
     if (Shell->Found && GetTokenInformation(Token, TokenUser, Buffer, sizeof(Buffer), &Size))
         ok(EqualSid(UserInfo->User.Sid, (PSID)Shell->Sid), "console token is not the shell user's token\n");
+    ok(GetTokenInformation(Token, TokenElevationType, &Elevation, sizeof(Elevation), &Size) &&
+       Elevation != TokenElevationTypeFull, "console token has elevation type %d\n", Elevation);
     CloseHandle(Token);
 }
 

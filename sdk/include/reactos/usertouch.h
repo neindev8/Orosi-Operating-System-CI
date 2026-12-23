@@ -9,6 +9,15 @@
 #define ROS_TOUCH_REGISTER       0x1007
 #define ROS_TOUCH_UNREGISTER     0x1008
 #define ROS_TOUCH_QUERY          0x1009
+#define ROS_TOUCH_GETINFO        0x100A
+
+/* GetTouchInputInfo request: Param1 is the HTOUCHINPUT, Param2 points to this */
+typedef struct _ROS_TOUCH_INFO_REQUEST
+{
+    UINT Count;
+    INT Size;
+    PVOID Buffer;
+} ROS_TOUCH_INFO_REQUEST, *PROS_TOUCH_INFO_REQUEST;
 #define ROS_TOUCH_REGISTERED     0x80000000UL
 #define ROS_TOUCH_VALID_FLAGS    0x00000003UL
 

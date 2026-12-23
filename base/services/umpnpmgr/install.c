@@ -449,11 +449,33 @@ SetupInstalledDevice(
 }
 
 
+/* An install the worker could not finish must leave a trace: report it in the event log */
+static VOID
+ReportInstallFailure(
+    _In_ PCWSTR DeviceInstance,
+    _In_ DWORD Error)
+{
+    WCHAR ErrorText[16];
+    LPCWSTR Strings[2];
+    HANDLE hLog;
+
+    hLog = RegisterEventSourceW(NULL, L"PlugPlayManager");
+    if (!hLog)
+        return;
+    _swprintf(ErrorText, L"0x%08lx", Error);
+    Strings[0] = DeviceInstance;
+    Strings[1] = ErrorText;
+    if (!ReportEventW(hLog, EVENTLOG_ERROR_TYPE, 0, UMPNPMGR_EVENT_INSTALL_INCOMPLETE, NULL, 2, 0, Strings, NULL))
+        DPRINT1("ReportEventW failed with error %lu\n", GetLastError());
+    DeregisterEventSource(hLog);
+}
+
 static BOOL
 InstallDevice(PCWSTR DeviceInstance, BOOL Arrival)
 {
     DEVICE_INSTALL_STATE InstallState;
     BOOL DeviceInstalled = FALSE;
+    DWORD InstallError;
     BOOL ShowWizard = FALSE;
     DWORD Value;
     DWORD ErrCode;
@@ -552,9 +574,10 @@ InstallDevice(PCWSTR DeviceInstance, BOOL Arrival)
     ZeroMemory(&StartupInfo, sizeof(StartupInfo));
     StartupInfo.cb = sizeof(StartupInfo);
 
-    if (hUserToken)
+    /* Silent installs run as the service, as on Windows: a filtered user token is not an administrator and newdev would quit */
+    if (hUserToken && ShowWizard)
     {
-        /* newdev has to run under the environment of the current user */
+        /* The wizard has to run under the environment of the current user */
         if (!CreateEnvironmentBlock(&Environment, hUserToken, FALSE))
         {
             DPRINT1("CreateEnvironmentBlock failed with error %d\n", GetLastError());
@@ -569,9 +592,6 @@ InstallDevice(PCWSTR DeviceInstance, BOOL Arrival)
     }
     else
     {
-        /* FIXME: This is probably not correct, I guess newdev should never be run with SYSTEM privileges.
-
-           Still, we currently do that in 2nd stage setup and probably Console mode as well, so allow it here. */
         if (!CreateProcessW(NULL, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL, &StartupInfo, &ProcessInfo))
         {
             DPRINT1("CreateProcessW failed with error %u\n", GetLastError());
@@ -607,6 +627,8 @@ InstallDevice(PCWSTR DeviceInstance, BOOL Arrival)
                                                ProcessInfo.hProcess);
 
 cleanup:
+    /* Keep the error of the failed step before the cleanup calls change it */
+    InstallError = GetLastError();
     if (hInstallEvent)
         CloseHandle(hInstallEvent);
 
@@ -625,6 +647,7 @@ cleanup:
     if (!DeviceInstalled)
     {
         DPRINT1("InstallDevice failed for DeviceInstance '%ws'\n", DeviceInstance);
+        ReportInstallFailure(DeviceInstance, InstallError);
     }
 
     return DeviceInstalled;
@@ -657,7 +680,6 @@ InstallDevicesBatchChild(PCWSTR MultiSzDeviceList, DWORD DeviceCount)
     DWORD PipeBufferSize;
     HANDLE hInstallEvent = NULL;
     HANDLE hPipe = INVALID_HANDLE_VALUE;
-    LPVOID Environment = NULL;
     PROCESS_INFORMATION ProcessInfo;
     STARTUPINFOW StartupInfo;
     UUID RandomUuid;
@@ -730,32 +752,11 @@ InstallDevicesBatchChild(PCWSTR MultiSzDeviceList, DWORD DeviceCount)
     ZeroMemory(&StartupInfo, sizeof(StartupInfo));
     StartupInfo.cb = sizeof(StartupInfo);
 
-    if (hUserToken)
+    /* Batch installs are always silent: run them as the service, like InstallDevice() */
+    if (!CreateProcessW(NULL, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL, &StartupInfo, &ProcessInfo))
     {
-        /* Match InstallDevice(): even silent installs should run in the
-         * current user's environment once an interactive logon is known. */
-        if (!CreateEnvironmentBlock(&Environment, hUserToken, FALSE))
-        {
-            DPRINT1("CreateEnvironmentBlock(batch) failed with error %d\n", GetLastError());
-            goto cleanup;
-        }
-
-        if (!CreateProcessAsUserW(hUserToken, NULL, CommandLine, NULL, NULL, FALSE,
-                                  CREATE_UNICODE_ENVIRONMENT, Environment, NULL,
-                                  &StartupInfo, &ProcessInfo))
-        {
-            DPRINT1("CreateProcessAsUserW(batch) failed with error %u\n", GetLastError());
-            goto cleanup;
-        }
-    }
-    else
-    {
-        /* Step 1 runs before any interactive user token is reported. */
-        if (!CreateProcessW(NULL, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL, &StartupInfo, &ProcessInfo))
-        {
-            DPRINT1("CreateProcessW(batch) failed with error %u\n", GetLastError());
-            goto cleanup;
-        }
+        DPRINT1("CreateProcessW(batch) failed with error %u\n", GetLastError());
+        goto cleanup;
     }
 
     /* Wait for the child to connect to our pipe */
@@ -829,8 +830,6 @@ cleanup:
     if (hPipe != INVALID_HANDLE_VALUE)
         CloseHandle(hPipe);
 
-    if (Environment)
-        DestroyEnvironmentBlock(Environment);
 
     if (ProcessInfo.hProcess)
         CloseHandle(ProcessInfo.hProcess);
