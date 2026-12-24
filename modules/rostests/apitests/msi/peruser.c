@@ -387,15 +387,39 @@ static void test_shared_upgrade_code(PCWSTR package)
     ok(r == ERROR_SUCCESS, "Removal of the first product: %u\n", r);
 }
 
-static void test_elevated_first(HANDLE token, PCWSTR package)
+static void stop_service(void)
 {
-    WCHAR value[MAX_PATH];
+    SC_HANDLE manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+    SC_HANDLE service = OpenServiceW(manager, L"msiserver", SERVICE_STOP | SERVICE_QUERY_STATUS);
+    SERVICE_STATUS status;
+    UINT i;
+
+    ControlService(service, SERVICE_CONTROL_STOP, &status);
+    for (i = 0; i < 100 && QueryServiceStatus(service, &status) && status.dwCurrentState != SERVICE_STOPPED; i++)
+        Sleep(100);
+    CloseServiceHandle(service);
+    CloseServiceHandle(manager);
+}
+
+/* old: registered before msi.dll wrote the UpgradeCode value */
+static void test_elevated_first(HANDLE token, PCWSTR package, BOOL old)
+{
+    WCHAR path[512], value[MAX_PATH];
+    HKEY key;
     UINT r;
 
     r = MsiInstallProductW(package, L"ACTION=INSTALL");
     ok(r == ERROR_SUCCESS, "Install: %u\n", r);
     ok(get_string(INSTALLER_KEY L"UpgradeCodes\\" UPGRADE_SQUASHED, SQUASHED, KEY_WOW64_64KEY, value, sizeof(value)),
        "The product has no upgrade code\n");
+    if (old)
+    {
+        StringCbPrintfW(path, sizeof(path), INSTALLER_KEY L"UserData\\%ls\\Products\\" SQUASHED L"\\InstallProperties", UserSid);
+        ok(!RegOpenKeyExW(HKEY_LOCAL_MACHINE, path, 0, KEY_SET_VALUE | KEY_WOW64_64KEY, &key), "No '%ls'\n", path);
+        RegDeleteValueW(key, L"UpgradeCode");
+        RegCloseKey(key);
+        stop_service();
+    }
     r = run_as(token, package, L"REMOVE=ALL");
     ok(r == ERROR_SUCCESS, "Removal: %u\n", r);
     ok(MsiQueryProductStateW(PRODUCT) == INSTALLSTATE_UNKNOWN, "The product is there\n");
@@ -496,7 +520,8 @@ START_TEST(peruser)
         {
             skip("Windows Installer\n");
         }
-        test_elevated_first(token, package);
+        test_elevated_first(token, package, FALSE);
+        test_elevated_first(token, package, TRUE);
         test_user_before_machine(token, package);
         test_key_without_product(package);
         r = run_as(token, package, L"ALLUSERS=2");

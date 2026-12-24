@@ -569,9 +569,6 @@ static void test_upgrade_codes(HANDLE user)
     ok((r = register_code(3, L"3.0")) == ERROR_ACCESS_DENIED, "Third code: %lu\n", r);
     ok(get_value(UNINSTALL ENTRY_GUID, L"DisplayVersion", KEY_WOW64_32KEY, value) && !wcscmp(value, L"4.0"),
        "Uninstall entry of the other user: '%ls'\n", value);
-    ok(!(r = register_code(2, L"1.0")), "Second code: %lu\n", r);
-    ok(!(r = remove_product(&Product)), "Remove: %lu\n", r);
-    ok(has_code(2), "The code of the other user is gone\n");
     RevertToSelf();
     delete_key(other, KEY_WOW64_64KEY);
     delete_key(USERDATA L"S-1-5-21-1-2-3-1000", KEY_WOW64_64KEY);
@@ -780,6 +777,43 @@ static BOOL stop_service(void)
     return status.dwCurrentState == SERVICE_STOPPED;
 }
 
+/* Another user has a product from a time without the UpgradeCode value */
+static void test_old_product(HANDLE user)
+{
+    static const WCHAR other[] = USERDATA L"S-1-5-21-1-2-3-1000\\Products\\" ENTRY_SQUASHED;
+    WCHAR path[512], value[MAX_PATH] = L"";
+    DWORD r;
+    UINT i;
+
+    StringCbPrintfW(path, sizeof(path), L"%ls\\InstallProperties", other);
+    set_value(path, L"DisplayVersion", KEY_WOW64_64KEY, L"1.0");
+    set_value(UPGRADE_CODES L"400000E7" CODE_TAIL, ENTRY_SQUASHED, KEY_WOW64_64KEY, L"");
+    disconnect();
+    ok(stop_service() && start_service(), "The service does not start again\n");
+    connect_service();
+    SetThreadToken(NULL, user);
+    ok((r = remove_product(&Component)) == ERROR_UNKNOWN_PRODUCT, "The service answers %lu\n", r);
+    RevertToSelf();
+    ok(get_value(path, L"UpgradeCode", KEY_WOW64_64KEY, value) && !wcscmp(value, L"400000E7" CODE_TAIL),
+       "Code of the old product: '%ls'\n", value);
+
+    SetThreadToken(NULL, user);
+    ok(!(r = register_code(4, L"1.0")), "Same code: %lu\n", r);
+    ok(!(r = remove_product(&Product)), "Remove: %lu\n", r);
+    ok(has_code(4), "The code of the other user is gone\n");
+    for (i = 1; i <= 3; i++)
+        ok(!(r = register_code(i, L"1.0")), "Code %u: %lu\n", i, r);
+    ok(!has_code(1) && !has_code(2) && has_code(3) && has_code(4), "Codes: %d %d %d %d\n",
+       has_code(1), has_code(2), has_code(3), has_code(4));
+    ok(!(r = remove_product(&Product)), "Remove: %lu\n", r);
+    ok(!has_code(3) && has_code(4), "Codes after the removal: %d %d\n", has_code(3), has_code(4));
+    RevertToSelf();
+    delete_key(other, KEY_WOW64_64KEY);
+    delete_key(USERDATA L"S-1-5-21-1-2-3-1000", KEY_WOW64_64KEY);
+    delete_key(UNINSTALL ENTRY_GUID, KEY_WOW64_32KEY);
+    delete_key(UPGRADE_CODES L"400000E7" CODE_TAIL, KEY_WOW64_64KEY);
+}
+
 static void test_interrupted(HANDLE user)
 {
     WCHAR orphan[MAX_PATH], other[MAX_PATH], copy[MAX_PATH], value[MAX_PATH], path[512];
@@ -944,6 +978,7 @@ START_TEST(userservice)
     test_large(user);
     test_limits(user);
     test_interrupted(user);
+    test_old_product(user);
     test_endpoint(user);
     disconnect();
     DeleteFileW(Package);
