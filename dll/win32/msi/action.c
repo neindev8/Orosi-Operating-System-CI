@@ -5361,6 +5361,9 @@ static UINT ACTION_RegisterProduct(MSIPACKAGE *package)
             msi_reg_set_val_str( upgrade_key, squashed_pc, NULL );
             RegCloseKey( upgrade_key );
         }
+        /* the installer service looks for it when a user removes the product */
+        if (package->Context != MSIINSTALLCONTEXT_MACHINE && squash_guid( upgrade_code, squashed_pc ))
+            msi_reg_set_val_str( props, L"UpgradeCode", squashed_pc );
         free( upgrade_code );
     }
     msi_reg_set_val_str( props, INSTALLPROPERTY_LOCALPACKAGEW, package->localfile );

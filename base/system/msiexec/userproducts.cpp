@@ -470,7 +470,7 @@ static bool IsProductOfMachine(PCWSTR Squashed)
     return Product.Open(HKEY_LOCAL_MACHINE, Path, KEY_READ | KEY_WOW64_64KEY) != ERROR_FILE_NOT_FOUND;
 }
 
-/* Except: a user who does not count, or NULL. Code: only products with this upgrade code */
+/* Except: a user who does not count, or NULL. Code: not a product with a different upgrade code */
 static bool IsProductOfUsers(PCWSTR Squashed, PCWSTR Except, Key *Properties = NULL, PCWSTR Code = NULL)
 {
     WCHAR Sid[MaxSidText], Path[256], Value[64];
@@ -493,7 +493,7 @@ static bool IsProductOfUsers(PCWSTR Squashed, PCWSTR Except, Key *Properties = N
         StringCchPrintfW(Path, _countof(Path), L"%ls\\Products\\%ls\\InstallProperties", Sid, Squashed);
         if (Product.Open(Users.Get(), Path, KEY_READ | KEY_WOW64_64KEY) != ERROR_SUCCESS)
             continue;
-        if (Code && (!Product.GetString(L"UpgradeCode", Value, _countof(Value)) || _wcsicmp(Value, Code)))
+        if (Code && Product.GetString(L"UpgradeCode", Value, _countof(Value)) && _wcsicmp(Value, Code))
             continue;
         if (Properties)
             Properties->Open(Users.Get(), Path, KEY_READ | KEY_WOW64_64KEY);
@@ -876,6 +876,8 @@ static LONG WriteUninstallEntry(const Key &Properties, const ProductPaths &Paths
     {
         if (Error == ERROR_SUCCESS)
             Error = RegDeleteValueW(Entry.Get(), Name);
+        if (Error == ERROR_FILE_NOT_FOUND)
+            Error = ERROR_SUCCESS;
     }
     if (Error != ERROR_SUCCESS)
         DeleteTree(UNINSTALL_KEY, Paths.Guid, View);
