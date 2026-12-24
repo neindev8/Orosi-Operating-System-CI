@@ -726,6 +726,7 @@ PataChannelGetDumpInterface(
     _In_ PVOID ChannelContext,
     _In_ UCHAR DeviceSelect,
     _In_ BOOLEAN Lba48,
+    _In_ UCHAR MultiSectorCount,
     _In_ ULONG SectorSize,
     _Inout_ struct _ROS_STORAGE_DUMP_INTERFACE *Interface);
 

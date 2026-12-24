@@ -11,6 +11,8 @@
 #include <reactos/drivers/dumpstor.h>
 #include <reactos/drivers/dumpscsi.h>
 
+#define PATA_DUMP_TRANSFER_LENGTH 0x10000
+
 /* TYPES **********************************************************************/
 
 typedef struct _PATA_DUMP_CONTEXT
@@ -18,6 +20,8 @@ typedef struct _PATA_DUMP_CONTEXT
     PCHANNEL_DATA_PATA ChanData;
     UCHAR DeviceSelect;
     BOOLEAN Lba48;
+    UCHAR MultiSectorCount;
+    UCHAR SectorsPerDrq;
     ULONG SectorSize;
 } PATA_DUMP_CONTEXT, *PPATA_DUMP_CONTEXT;
 
@@ -59,10 +63,14 @@ PataDumpWaitSet(
     for (i = 0; i < ROS_DUMP_POLL_ITERATIONS; i++)
     {
         Status = PataDumpReadStatus(ChanData);
-        if (!(Status & IDE_STATUS_BUSY) && (Status & IDE_STATUS_ERROR))
-            return FALSE;
-        if ((Status & Mask) == Mask)
-            return TRUE;
+        /* The other bits mean nothing while the device is busy */
+        if (!(Status & IDE_STATUS_BUSY))
+        {
+            if (Status & IDE_STATUS_ERROR)
+                return FALSE;
+            if ((Status & Mask) == Mask)
+                return TRUE;
+        }
         KeStallExecutionProcessor(1);
     }
     return FALSE;
@@ -93,7 +101,26 @@ static NTSTATUS NTAPI
 PataDumpPrepare(
     _In_ PVOID Context)
 {
-    return PataDumpSelectDevice((PPATA_DUMP_CONTEXT)Context);
+    PPATA_DUMP_CONTEXT DumpContext = Context;
+    PCHANNEL_DATA_PATA ChanData = DumpContext->ChanData;
+    NTSTATUS Status;
+
+    DumpContext->SectorsPerDrq = 1;
+    Status = PataDumpSelectDevice(DumpContext);
+    if (!NT_SUCCESS(Status) || (DumpContext->MultiSectorCount <= 1))
+        return Status;
+
+    /* The driver set this block size when it found the device, but a reset may have undone it */
+    ATA_WRITE(ChanData->Regs.SectorCount, DumpContext->MultiSectorCount, ChanData, MRES_TF);
+    ATA_WRITE(ChanData->Regs.Command, IDE_COMMAND_SET_MULTIPLE, ChanData, MRES_TF);
+    KeStallExecutionProcessor(1);
+
+    if (!PataDumpWaitClear(ChanData, IDE_STATUS_BUSY))
+        return STATUS_IO_TIMEOUT;
+    if (!(PataDumpReadStatus(ChanData) & IDE_STATUS_ERROR))
+        DumpContext->SectorsPerDrq = DumpContext->MultiSectorCount;
+
+    return STATUS_SUCCESS;
 }
 
 static NTSTATUS NTAPI
@@ -106,12 +133,12 @@ PataDumpWrite(
     PPATA_DUMP_CONTEXT DumpContext = Context;
     PCHANNEL_DATA_PATA ChanData = DumpContext->ChanData;
     ULONG64 BlockAddress;
-    ULONG Remaining, ChunkSectors, ThisLength, Done;
+    ULONG Remaining, ChunkSectors, Sector;
     PHYSICAL_ADDRESS Pa;
-    UCHAR DeviceValue;
+    UCHAR DeviceValue, Command;
     PVOID VirtualAddress;
 
-    if ((Length == 0) || (Length > PAGE_SIZE) ||
+    if ((Length == 0) || (Length > PATA_DUMP_TRANSFER_LENGTH) ||
         (((DiskByteOffset | Length) % DumpContext->SectorSize) != 0))
     {
         return STATUS_INVALID_PARAMETER;
@@ -127,6 +154,11 @@ PataDumpWrite(
 
         if (!NT_SUCCESS(PataDumpSelectDevice(DumpContext)))
             return STATUS_IO_TIMEOUT;
+
+        if (DumpContext->SectorsPerDrq > 1)
+            Command = DumpContext->Lba48 ? IDE_COMMAND_WRITE_MULTIPLE_EXT : IDE_COMMAND_WRITE_MULTIPLE;
+        else
+            Command = DumpContext->Lba48 ? IDE_COMMAND_WRITE_EXT : IDE_COMMAND_WRITE;
 
         /* 48-bit addressing writes the previous-content registers before the current ones. */
         if (DumpContext->Lba48)
@@ -148,17 +180,18 @@ PataDumpWrite(
         ATA_WRITE(ChanData->Regs.Device, DeviceValue, ChanData, MRES_TF);
         KeStallExecutionProcessor(1);
 
-        ATA_WRITE(ChanData->Regs.Command,
-                  DumpContext->Lba48 ? IDE_COMMAND_WRITE_EXT : IDE_COMMAND_WRITE,
-                  ChanData,
-                  MRES_TF);
+        ATA_WRITE(ChanData->Regs.Command, Command, ChanData, MRES_TF);
 
-        ThisLength = ChunkSectors * DumpContext->SectorSize;
-        for (Done = 0; Done < ThisLength; Done += DumpContext->SectorSize)
+        for (Sector = 0; Sector < ChunkSectors; Sector++)
         {
-            /* WRITE/WRITE_EXT assert DRQ once per sector, so map and transfer one sector at a time. */
-            if (!PataDumpWaitSet(ChanData, IDE_STATUS_DRQ))
-                return STATUS_IO_TIMEOUT;
+            /* DRQ comes once per block. The sectors are mapped one by one, they may lie in different pages. */
+            if ((Sector % DumpContext->SectorsPerDrq) == 0)
+            {
+                /* The device needs 400 ns before its status is valid */
+                KeStallExecutionProcessor(1);
+                if (!PataDumpWaitSet(ChanData, IDE_STATUS_DRQ))
+                    return STATUS_IO_TIMEOUT;
+            }
 
             VirtualAddress = MmGetVirtualForPhysical(Pa);
             if (VirtualAddress == NULL)
@@ -172,6 +205,7 @@ PataDumpWrite(
             Pa.QuadPart += DumpContext->SectorSize;
         }
 
+        KeStallExecutionProcessor(1);
         if (!PataDumpWaitClear(ChanData, IDE_STATUS_BUSY))
             return STATUS_IO_TIMEOUT;
 
@@ -179,7 +213,7 @@ PataDumpWrite(
             return STATUS_IO_DEVICE_ERROR;
 
         BlockAddress += ChunkSectors;
-        Remaining -= ThisLength;
+        Remaining -= ChunkSectors * DumpContext->SectorSize;
     }
 
     return STATUS_SUCCESS;
@@ -218,6 +252,7 @@ PataChannelGetDumpInterface(
     _In_ PVOID ChannelContext,
     _In_ UCHAR DeviceSelect,
     _In_ BOOLEAN Lba48,
+    _In_ UCHAR MultiSectorCount,
     _In_ ULONG SectorSize,
     _Inout_ PROS_STORAGE_DUMP_INTERFACE Interface)
 {
@@ -246,12 +281,14 @@ PataChannelGetDumpInterface(
 
     DumpContext->DeviceSelect = DeviceSelect;
     DumpContext->Lba48 = Lba48;
+    DumpContext->MultiSectorCount = MultiSectorCount;
+    DumpContext->SectorsPerDrq = 1;
 
     Interface->Version = ROS_STORAGE_DUMP_INTERFACE_VERSION;
     Interface->Size = sizeof(*Interface);
     Interface->Context = DumpContext;
     Interface->BytesPerSector = SectorSize;
-    Interface->MaximumTransferLength = PAGE_SIZE;
+    Interface->MaximumTransferLength = PATA_DUMP_TRANSFER_LENGTH;
     Interface->Prepare = PataDumpPrepare;
     Interface->WriteRoutine = PataDumpWrite;
     Interface->Flush = PataDumpFlush;

@@ -540,6 +540,7 @@ AtaPdoHandleGetDumpInterface(
     Status = PortData->GetDumpInterface(PortData->ChannelContext,
                                         DevExt->Device.DeviceSelect,
                                         (DevExt->Device.DeviceFlags & DEVICE_LBA48) != 0,
+                                        DevExt->Device.MultiSectorCount,
                                         SectorSize,
                                         Interface);
     if (NT_SUCCESS(Status))
