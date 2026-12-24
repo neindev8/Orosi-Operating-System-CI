@@ -548,6 +548,7 @@ static void test_upgrade_codes(HANDLE user)
     /* another user has the same product with the same code */
     StringCbPrintfW(path, sizeof(path), L"%ls\\InstallProperties", other);
     set_value(path, L"DisplayVersion", KEY_WOW64_64KEY, L"2.0");
+    set_value(path, L"UninstallString", KEY_WOW64_64KEY, L"MsiExec.exe /X" ENTRY_GUID);
     set_value(path, L"UpgradeCode", KEY_WOW64_64KEY, L"200000E7" CODE_TAIL);
     for (i = 0; i < ARRAYSIZE(names); i++)
         set_value(path, names[i], KEY_WOW64_64KEY, L"");
@@ -565,6 +566,7 @@ static void test_upgrade_codes(HANDLE user)
     /* the other user has installed it without the service */
     delete_key(other, KEY_WOW64_64KEY);
     set_value(path, L"DisplayVersion", KEY_WOW64_64KEY, L"4.0");
+    set_value(path, L"UninstallString", KEY_WOW64_64KEY, L"MsiExec.exe /X" ENTRY_GUID);
     SetThreadToken(NULL, user);
     ok((r = register_code(3, L"3.0")) == ERROR_ACCESS_DENIED, "Third code: %lu\n", r);
     ok(get_value(UNINSTALL ENTRY_GUID, L"DisplayVersion", KEY_WOW64_32KEY, value) && !wcscmp(value, L"4.0"),
