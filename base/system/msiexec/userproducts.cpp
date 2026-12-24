@@ -21,6 +21,7 @@
 #define MACHINE_SID L"S-1-5-18"
 
 #define KEY_SDDL L"O:SYG:SYD:P(A;OICI;KR;;;WD)(A;OICI;KA;;;SY)(A;OICI;KA;;;BA)"
+#define FOLDER_SDDL L"O:BAG:SYD:P(A;OICI;0x1200a9;;;WD)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
 #define FILE_SDDL L"O:BAG:SYD:P(A;;0x1200a9;;;WD)(A;;FA;;;SY)(A;;FA;;;BA)"
 
 static const ULONGLONG MaxPackageSize = 0x7FFFFFFFULL;
@@ -31,6 +32,7 @@ static const DWORD MaxProducts = 512;
 static const DWORD MaxComponents = 65536;
 static const DWORD MaxFeatures = 4096;
 static const DWORD MaxOpenCopies = 8;
+static const DWORD MaxValueName = 255;
 static const ULONGLONG MaxUserText = 32ULL << 20;
 static const UINT MaxRequestSize = 1 << 20;
 
@@ -468,10 +470,10 @@ static bool IsProductOfMachine(PCWSTR Squashed)
     return Product.Open(HKEY_LOCAL_MACHINE, Path, KEY_READ | KEY_WOW64_64KEY) != ERROR_FILE_NOT_FOUND;
 }
 
-/* Except: a user who does not count, or NULL */
-static bool IsProductOfUsers(PCWSTR Squashed, PCWSTR Except)
+/* Except: a user who does not count, or NULL. Code: only products with this upgrade code */
+static bool IsProductOfUsers(PCWSTR Squashed, PCWSTR Except, Key *Properties = NULL, PCWSTR Code = NULL)
 {
-    WCHAR Sid[MaxSidText], Path[256];
+    WCHAR Sid[MaxSidText], Path[256], Value[64];
     Key Users, Product;
     DWORD Length;
     LONG Error;
@@ -484,11 +486,18 @@ static bool IsProductOfUsers(PCWSTR Squashed, PCWSTR Except)
         Error = RegEnumKeyExW(Users.Get(), i, Sid, &Length, NULL, NULL, NULL, NULL);
         if (Error == ERROR_NO_MORE_ITEMS)
             return false;
+        if (Error != ERROR_SUCCESS && Error != ERROR_MORE_DATA)
+            return true;
         if (Error != ERROR_SUCCESS || !_wcsicmp(Sid, MACHINE_SID) || (Except && !_wcsicmp(Sid, Except)))
             continue;
         StringCchPrintfW(Path, _countof(Path), L"%ls\\Products\\%ls\\InstallProperties", Sid, Squashed);
-        if (Product.Open(Users.Get(), Path, KEY_READ | KEY_WOW64_64KEY) == ERROR_SUCCESS)
-            return true;
+        if (Product.Open(Users.Get(), Path, KEY_READ | KEY_WOW64_64KEY) != ERROR_SUCCESS)
+            continue;
+        if (Code && (!Product.GetString(L"UpgradeCode", Value, _countof(Value)) || _wcsicmp(Value, Code)))
+            continue;
+        if (Properties)
+            Properties->Open(Users.Get(), Path, KEY_READ | KEY_WOW64_64KEY);
+        return true;
     }
 }
 
@@ -501,19 +510,23 @@ static bool HasUserProduct(const ProductPaths &Paths)
     return Product.Open(HKEY_LOCAL_MACHINE, Path, KEY_READ | KEY_WOW64_64KEY) == ERROR_SUCCESS;
 }
 
-/* What the caller has stored, names and data */
+/* What the caller has stored, names and data. A key that cannot be counted is full */
 static ULONGLONG GetTextSize(HKEY Parent, PCWSTR Path, UINT Depth = 0)
 {
     DWORD Length, NameLength, DataLength, Values;
     ULONGLONG Total = 0;
-    WCHAR Name[256];
+    WCHAR Name[MaxValueName + 1];
     Key Current;
+    LONG Error;
 
-    if (Depth > 8 || Current.Open(Parent, Path, KEY_READ | KEY_WOW64_64KEY) != ERROR_SUCCESS ||
+    Error = Current.Open(Parent, Path, KEY_READ | KEY_WOW64_64KEY);
+    if (Error == ERROR_FILE_NOT_FOUND)
+        return 0;
+    if (Depth > 8 || Error != ERROR_SUCCESS ||
         RegQueryInfoKeyW(Current.Get(), NULL, NULL, NULL, NULL, NULL, NULL, &Values, &NameLength, &DataLength,
                          NULL, NULL) != ERROR_SUCCESS)
     {
-        return 0;
+        return MaxUserText;
     }
     if (Values > 1)
     {
@@ -521,7 +534,8 @@ static ULONGLONG GetTextSize(HKEY Parent, PCWSTR Path, UINT Depth = 0)
         {
             Length = _countof(Name);
             DataLength = 0;
-            RegEnumValueW(Current.Get(), i, Name, &Length, NULL, NULL, NULL, &DataLength);
+            if (RegEnumValueW(Current.Get(), i, Name, &Length, NULL, NULL, NULL, &DataLength) != ERROR_SUCCESS)
+                return MaxUserText;
             Total += Length * sizeof(WCHAR) + DataLength;
         }
     }
@@ -532,8 +546,11 @@ static ULONGLONG GetTextSize(HKEY Parent, PCWSTR Path, UINT Depth = 0)
     for (DWORD i = 0;; i++)
     {
         Length = _countof(Name);
-        if (RegEnumKeyExW(Current.Get(), i, Name, &Length, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+        Error = RegEnumKeyExW(Current.Get(), i, Name, &Length, NULL, NULL, NULL, NULL);
+        if (Error == ERROR_NO_MORE_ITEMS)
             return Total;
+        if (Error != ERROR_SUCCESS)
+            return MaxUserText;
         Total += Length * sizeof(WCHAR) + GetTextSize(Current.Get(), Name, Depth + 1);
     }
 }
@@ -594,6 +611,17 @@ static ULONGLONG GetUserPackagesSize(const Caller &Who, PCWSTR Except)
             Total += (static_cast<ULONGLONG>(Data.nFileSizeHigh) << 32) | Data.nFileSizeLow;
         }
     }
+}
+
+static DWORD CreateInstallerFolder(PCWSTR Folder)
+{
+    Security Rights(FOLDER_SDDL);
+
+    if (!Rights.IsValid())
+        return ERROR_NOT_ENOUGH_MEMORY;
+    if (CreateDirectoryW(Folder, Rights.Get()) || GetLastError() == ERROR_ALREADY_EXISTS)
+        return ERROR_SUCCESS;
+    return GetLastError();
 }
 
 static DWORD CreatePackageFile(PWSTR Path, File &Target)
@@ -676,6 +704,9 @@ static DWORD CopyPackage(handle_t Binding, PCWSTR Source, const Caller &Who, con
         return ERROR_NOT_ENOUGH_QUOTA;
     if (!GetInstallerFolder(Folder, _countof(Folder)))
         return ERROR_PATH_NOT_FOUND;
+    Error = CreateInstallerFolder(Folder);
+    if (Error != ERROR_SUCCESS)
+        return Error;
     if (!HasFreeSpace(Folder, Size.QuadPart))
         return ERROR_DISK_FULL;
 
@@ -841,7 +872,7 @@ static LONG WriteUninstallEntry(const Key &Properties, const ProductPaths &Paths
     Error = Entry.Create(HKEY_LOCAL_MACHINE, Paths.Uninstall, KEY_ALL_ACCESS | View, Rights.Get());
     if (Error == ERROR_SUCCESS)
         Error = RegCopyTreeW(Properties.Get(), NULL, Entry.Get());
-    for (PCWSTR Name : { L"LocalPackage", L"ProductID", L"RegCompany", L"RegOwner" })
+    for (PCWSTR Name : { L"LocalPackage", L"ProductID", L"RegCompany", L"RegOwner", L"UpgradeCode" })
     {
         if (Error == ERROR_SUCCESS)
             Error = RegDeleteValueW(Entry.Get(), Name);
@@ -851,48 +882,40 @@ static LONG WriteUninstallEntry(const Key &Properties, const ProductPaths &Paths
     return Error;
 }
 
-static LONG SetUpgradeCode(const GUID &UpgradeCode, const ProductPaths &Paths)
+static LONG SetUpgradeCode(PCWSTR Code, const ProductPaths &Paths)
 {
-    WCHAR Squashed[33], Path[160];
     Security Rights(KEY_SDDL);
+    WCHAR Path[160];
     Key Upgrade;
     LONG Error;
 
-    if (IsNullGuid(UpgradeCode))
+    if (!*Code)
         return ERROR_SUCCESS;
     if (!Rights.IsValid())
         return ERROR_NOT_ENOUGH_MEMORY;
-    SquashGuid(UpgradeCode, Squashed);
-    StringCchPrintfW(Path, _countof(Path), UPGRADE_KEY L"\\%ls", Squashed);
+    StringCchPrintfW(Path, _countof(Path), UPGRADE_KEY L"\\%ls", Code);
     Error = Upgrade.Create(HKEY_LOCAL_MACHINE, Path, KEY_ALL_ACCESS | KEY_WOW64_64KEY, Rights.Get());
     return Error == ERROR_SUCCESS ? Upgrade.SetString(Paths.Squashed, L"") : Error;
 }
 
-static void RemoveUpgradeCodes(const ProductPaths &Paths)
+/* The code stays while another user has the same product with it */
+static void RemoveUpgradeCode(PCWSTR Code, const ProductPaths &Paths, const Caller &Who)
 {
-    WCHAR Name[64];
-    Key Codes, Code;
-    DWORD Length, Values, Index = 0;
+    Key Codes, Upgrade;
+    DWORD Values;
 
-    if (Codes.Open(HKEY_LOCAL_MACHINE, UPGRADE_KEY, KEY_ALL_ACCESS | KEY_WOW64_64KEY) != ERROR_SUCCESS)
-        return;
-    for (;;)
+    if (!*Code || IsProductOfUsers(Paths.Squashed, Who.Sid, NULL, Code) ||
+        Codes.Open(HKEY_LOCAL_MACHINE, UPGRADE_KEY, KEY_ALL_ACCESS | KEY_WOW64_64KEY) != ERROR_SUCCESS ||
+        Upgrade.Open(Codes.Get(), Code, KEY_ALL_ACCESS | KEY_WOW64_64KEY) != ERROR_SUCCESS)
     {
-        Length = _countof(Name);
-        if (RegEnumKeyExW(Codes.Get(), Index++, Name, &Length, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
-            return;
-        if (Code.Open(Codes.Get(), Name, KEY_ALL_ACCESS | KEY_WOW64_64KEY) != ERROR_SUCCESS ||
-            RegDeleteValueW(Code.Get(), Paths.Squashed) != ERROR_SUCCESS)
-        {
-            continue;
-        }
-        if (RegQueryInfoKeyW(Code.Get(), NULL, NULL, NULL, NULL, NULL, NULL, &Values, NULL, NULL, NULL, NULL) ==
-            ERROR_SUCCESS && Values == 0)
-        {
-            Code.Close();
-            if (RegDeleteTreeW(Codes.Get(), Name) == ERROR_SUCCESS)
-                Index--;
-        }
+        return;
+    }
+    RegDeleteValueW(Upgrade.Get(), Paths.Squashed);
+    if (RegQueryInfoKeyW(Upgrade.Get(), NULL, NULL, NULL, NULL, NULL, NULL, &Values, NULL, NULL, NULL, NULL) ==
+        ERROR_SUCCESS && Values == 0)
+    {
+        Upgrade.Close();
+        RegDeleteTreeW(Codes.Get(), Code);
     }
 }
 
@@ -929,10 +952,10 @@ static LONG RegisterProduct(const MSIUSER_PRODUCT &Product, const Caller &Who, c
                             PCWSTR Package, ULONGLONG TextSize)
 {
     const REGSAM View = Product.Platform == MsiUserPlatformX86 ? KEY_WOW64_32KEY : KEY_WOW64_64KEY;
-    WCHAR Products[256], OldPackage[MAX_PATH] = L"";
+    WCHAR Products[256], OldPackage[MAX_PATH] = L"", Code[64] = L"", OldCode[64] = L"";
     Security Rights(KEY_SDDL);
     Key User, Staged, Previous, Entry;
-    bool Replaces, OfMachine, Moved = false;
+    bool Replaces, OfMachine, HadEntry, Moved = false;
     LONG Error;
 
     if (!Rights.IsValid())
@@ -940,7 +963,8 @@ static LONG RegisterProduct(const MSIUSER_PRODUCT &Product, const Caller &Who, c
     if (IsLeftToMachine(Paths))
         return ERROR_ACCESS_DENIED;
     OfMachine = IsProductOfMachine(Paths.Squashed);
-    if (!OfMachine && OpenUninstallKey(Paths, View, Entry) != ERROR_FILE_NOT_FOUND &&
+    HadEntry = OpenUninstallKey(Paths, View, Entry) != ERROR_FILE_NOT_FOUND;
+    if (!OfMachine && HadEntry &&
         (!IsProductOfUsers(Paths.Squashed, NULL) || !IsOwnUninstallEntry(Paths, View)))
     {
         return ERROR_ALREADY_EXISTS;
@@ -955,8 +979,15 @@ static LONG RegisterProduct(const MSIUSER_PRODUCT &Product, const Caller &Who, c
     if (Error != ERROR_SUCCESS)
         return Error;
     if (Previous.Open(User.Get(), L"InstallProperties", KEY_READ | KEY_WOW64_64KEY) == ERROR_SUCCESS)
+    {
         Previous.GetString(L"LocalPackage", OldPackage, _countof(OldPackage));
+        Previous.GetString(L"UpgradeCode", OldCode, _countof(OldCode));
+    }
     Previous.Close();
+    if (OfMachine)
+        StringCchCopyW(Code, _countof(Code), OldCode);
+    else if (!IsNullGuid(Product.UpgradeCode))
+        SquashGuid(Product.UpgradeCode, Code);
 
     RegDeleteTreeW(User.Get(), L"InstallProperties.new");
     RegDeleteTreeW(User.Get(), L"InstallProperties.old");
@@ -965,8 +996,8 @@ static LONG RegisterProduct(const MSIUSER_PRODUCT &Product, const Caller &Who, c
         Error = WriteProductValues(Staged, Product, Paths);
     if (Error == ERROR_SUCCESS)
         Error = Staged.SetString(L"LocalPackage", Package);
-    if (Error == ERROR_SUCCESS && !OfMachine)
-        Error = SetUpgradeCode(Product.UpgradeCode, Paths);
+    if (Error == ERROR_SUCCESS)
+        Error = Staged.SetString(L"UpgradeCode", Code);
     Staged.Close();
     if (Error == ERROR_SUCCESS && Replaces)
     {
@@ -980,10 +1011,14 @@ static LONG RegisterProduct(const MSIUSER_PRODUCT &Product, const Caller &Who, c
     if (Error == ERROR_SUCCESS && !OfMachine)
         Error = WriteUninstallEntry(Staged, Paths, View);
     Staged.Close();
+    if (Error == ERROR_SUCCESS)
+        Error = SetUpgradeCode(Code, Paths);
 
     if (Error == ERROR_SUCCESS)
     {
         RegDeleteTreeW(User.Get(), L"InstallProperties.old");
+        if (_wcsicmp(OldCode, Code))
+            RemoveUpgradeCode(OldCode, Paths, Who);
         if (_wcsicmp(OldPackage, Package))
             DeletePackageCopy(OldPackage, Who);
         return ERROR_SUCCESS;
@@ -1001,14 +1036,14 @@ static LONG RegisterProduct(const MSIUSER_PRODUCT &Product, const Caller &Who, c
     }
     if (OfMachine)
         return Error;
-    if (Previous.Open(User.Get(), L"InstallProperties", KEY_READ | KEY_WOW64_64KEY) == ERROR_SUCCESS)
+    if (HadEntry && (Previous.Open(User.Get(), L"InstallProperties", KEY_READ | KEY_WOW64_64KEY) == ERROR_SUCCESS ||
+                     IsProductOfUsers(Paths.Squashed, Who.Sid, &Previous)) && Previous.Get())
     {
         WriteUninstallEntry(Previous, Paths, View);
     }
-    else if (!IsProductOfUsers(Paths.Squashed, NULL))
+    else if (!HadEntry)
     {
         DeleteTree(UNINSTALL_KEY, Paths.Guid, View);
-        RemoveUpgradeCodes(Paths);
     }
     return Error;
 }
@@ -1120,7 +1155,7 @@ static void RemoveComponents(const ProductPaths &Paths, const Caller &Who)
 
 static LONG RemoveProduct(const ProductPaths &Paths, const Caller &Who)
 {
-    WCHAR Products[256], Package[MAX_PATH] = L"";
+    WCHAR Products[256], Package[MAX_PATH] = L"", Code[64] = L"";
     Key User, Properties;
     LONG Error;
 
@@ -1131,7 +1166,10 @@ static LONG RemoveProduct(const ProductPaths &Paths, const Caller &Who)
     if (Error != ERROR_SUCCESS)
         return Error;
     if (Properties.Open(User.Get(), L"InstallProperties", KEY_READ | KEY_WOW64_64KEY) == ERROR_SUCCESS)
+    {
         Properties.GetString(L"LocalPackage", Package, _countof(Package));
+        Properties.GetString(L"UpgradeCode", Code, _countof(Code));
+    }
     Properties.Close();
     User.Close();
 
@@ -1143,8 +1181,9 @@ static LONG RemoveProduct(const ProductPaths &Paths, const Caller &Who)
             if (IsOwnUninstallEntry(Paths, View))
                 DeleteTree(UNINSTALL_KEY, Paths.Guid, View);
         }
-        RemoveUpgradeCodes(Paths);
     }
+    if (!IsProductOfMachine(Paths.Squashed))
+        RemoveUpgradeCode(Code, Paths, Who);
 
     StringCchPrintfW(Products, _countof(Products), USERDATA_KEY L"\\%ls\\Products", Who.Sid);
     Error = DeleteTree(Products, Paths.Squashed, KEY_WOW64_64KEY);
@@ -1236,7 +1275,7 @@ extern "C" DWORD __stdcall RMsiUserSetFeatures(handle_t hBinding, GUID *ProductC
     {
         Text Name(Features[i].Name), Value(Features[i].Components);
 
-        if (!Name.Get() || !*Name.Get() || !Value.Get())
+        if (!Name.Get() || !*Name.Get() || Features[i].Name.Length > MaxValueName || !Value.Get())
             return ERROR_INVALID_PARAMETER;
         Size += (Features[i].Name.Length + Features[i].Components.Length + 1) * sizeof(WCHAR);
     }
@@ -1295,6 +1334,7 @@ static void CleanUp()
     HANDLE Find;
     struct Named { Named *Next; WCHAR Path[MAX_PATH]; } *Known = NULL, *Entry;
     bool Complete = true;
+    LONG Error;
 
     if (!GetInstallerFolder(Folder, _countof(Folder)))
         return;
@@ -1304,16 +1344,28 @@ static void CleanUp()
     for (DWORD i = 0; Users.Get(); i++)
     {
         Length = _countof(Sid);
-        if (RegEnumKeyExW(Users.Get(), i, Sid, &Length, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+        Error = RegEnumKeyExW(Users.Get(), i, Sid, &Length, NULL, NULL, NULL, NULL);
+        if (Error != ERROR_SUCCESS)
+        {
+            Complete = Complete && Error == ERROR_NO_MORE_ITEMS;
             break;
+        }
         StringCchPrintfW(Path, _countof(Path), L"%ls\\Products", Sid);
-        if (Products.Open(Users.Get(), Path, KEY_ALL_ACCESS | KEY_WOW64_64KEY) != ERROR_SUCCESS)
+        Error = Products.Open(Users.Get(), Path, KEY_ALL_ACCESS | KEY_WOW64_64KEY);
+        if (Error != ERROR_SUCCESS)
+        {
+            Complete = Complete && Error == ERROR_FILE_NOT_FOUND;
             continue;
+        }
         for (DWORD j = 0;; j++)
         {
             Length = _countof(Name);
-            if (RegEnumKeyExW(Products.Get(), j, Name, &Length, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+            Error = RegEnumKeyExW(Products.Get(), j, Name, &Length, NULL, NULL, NULL, NULL);
+            if (Error != ERROR_SUCCESS)
+            {
+                Complete = Complete && Error == ERROR_NO_MORE_ITEMS;
                 break;
+            }
             if (Product.Open(Products.Get(), Name, KEY_ALL_ACCESS | KEY_WOW64_64KEY) != ERROR_SUCCESS)
             {
                 Complete = false;
@@ -1322,8 +1374,8 @@ static void CleanUp()
             if (Properties.Open(Product.Get(), L"InstallProperties", KEY_READ | KEY_WOW64_64KEY) != ERROR_SUCCESS)
             {
                 RegRenameKey(Product.Get(), L"InstallProperties.old", L"InstallProperties");
-                if (Properties.Open(Product.Get(), L"InstallProperties", KEY_READ | KEY_WOW64_64KEY) != ERROR_SUCCESS)
-                    Properties.Close();
+                Error = Properties.Open(Product.Get(), L"InstallProperties", KEY_READ | KEY_WOW64_64KEY);
+                Complete = Complete && (Error == ERROR_SUCCESS || Error == ERROR_FILE_NOT_FOUND);
             }
             RegDeleteTreeW(Product.Get(), L"InstallProperties.new");
             if (!Properties.Get())
