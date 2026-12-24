@@ -470,7 +470,7 @@ static bool IsProductOfMachine(PCWSTR Squashed)
     return Product.Open(HKEY_LOCAL_MACHINE, Path, KEY_READ | KEY_WOW64_64KEY) != ERROR_FILE_NOT_FOUND;
 }
 
-/* Except: a user who does not count, or NULL. Code: not a product with a different upgrade code */
+/* Except: a user who does not count, or NULL. Code: only products with this upgrade code */
 static bool IsProductOfUsers(PCWSTR Squashed, PCWSTR Except, Key *Properties = NULL, PCWSTR Code = NULL)
 {
     WCHAR Sid[MaxSidText], Path[256], Value[64];
@@ -493,7 +493,7 @@ static bool IsProductOfUsers(PCWSTR Squashed, PCWSTR Except, Key *Properties = N
         StringCchPrintfW(Path, _countof(Path), L"%ls\\Products\\%ls\\InstallProperties", Sid, Squashed);
         if (Product.Open(Users.Get(), Path, KEY_READ | KEY_WOW64_64KEY) != ERROR_SUCCESS)
             continue;
-        if (Code && Product.GetString(L"UpgradeCode", Value, _countof(Value)) && _wcsicmp(Value, Code))
+        if (Code && (!Product.GetString(L"UpgradeCode", Value, _countof(Value)) || _wcsicmp(Value, Code)))
             continue;
         if (Properties)
             Properties->Open(Users.Get(), Path, KEY_READ | KEY_WOW64_64KEY);
@@ -874,8 +874,9 @@ static LONG WriteUninstallEntry(const Key &Properties, const ProductPaths &Paths
         Error = RegCopyTreeW(Properties.Get(), NULL, Entry.Get());
     for (PCWSTR Name : { L"LocalPackage", L"ProductID", L"RegCompany", L"RegOwner", L"UpgradeCode" })
     {
-        if (Error == ERROR_SUCCESS)
-            Error = RegDeleteValueW(Entry.Get(), Name);
+        if (Error != ERROR_SUCCESS)
+            break;
+        Error = RegDeleteValueW(Entry.Get(), Name);
         if (Error == ERROR_FILE_NOT_FOUND)
             Error = ERROR_SUCCESS;
     }
@@ -1326,9 +1327,100 @@ extern "C" DWORD __stdcall RMsiUserRemoveProduct(handle_t hBinding, GUID *Produc
     return RemoveProduct(Paths, Who);
 }
 
+class CodesOfProducts
+{
+public:
+    CodesOfProducts() : m_First(NULL), m_IsRead(false), m_IsComplete(false) {}
+    ~CodesOfProducts()
+    {
+        while (m_First)
+        {
+            Code *Next = m_First->Next;
+            HeapFree(GetProcessHeap(), 0, m_First);
+            m_First = Next;
+        }
+    }
+    CodesOfProducts(const CodesOfProducts &) = delete;
+    CodesOfProducts &operator=(const CodesOfProducts &) = delete;
+    /* An empty string without a code, NULL when the codes cannot be read */
+    PCWSTR Find(PCWSTR Product)
+    {
+        if (!m_IsRead)
+            m_IsComplete = Read();
+        m_IsRead = true;
+        for (const Code *Entry = m_First; Entry; Entry = Entry->Next)
+        {
+            if (!_wcsicmp(Entry->Product, Product))
+                return Entry->Name;
+        }
+        return m_IsComplete ? L"" : NULL;
+    }
+
+private:
+    struct Code { Code *Next; WCHAR Name[40], Product[40]; } *m_First;
+    bool m_IsRead, m_IsComplete;
+
+    bool Read()
+    {
+        WCHAR Name[40], Product[40];
+        Code **Last = &m_First;
+        Key Codes, Upgrade;
+        DWORD Length;
+        LONG Error;
+
+        Error = Codes.Open(HKEY_LOCAL_MACHINE, UPGRADE_KEY, KEY_READ | KEY_WOW64_64KEY);
+        if (Error != ERROR_SUCCESS)
+            return Error == ERROR_FILE_NOT_FOUND;
+        for (DWORD i = 0;; i++)
+        {
+            Length = _countof(Name);
+            Error = RegEnumKeyExW(Codes.Get(), i, Name, &Length, NULL, NULL, NULL, NULL);
+            if (Error == ERROR_MORE_DATA)
+                continue;
+            if (Error != ERROR_SUCCESS)
+                return Error == ERROR_NO_MORE_ITEMS;
+            if (Upgrade.Open(Codes.Get(), Name, KEY_READ | KEY_WOW64_64KEY) != ERROR_SUCCESS)
+                return false;
+            for (DWORD j = 0;; j++)
+            {
+                Length = _countof(Product);
+                Error = RegEnumValueW(Upgrade.Get(), j, Product, &Length, NULL, NULL, NULL, NULL);
+                if (Error == ERROR_MORE_DATA)
+                    continue;
+                if (Error == ERROR_NO_MORE_ITEMS)
+                    break;
+                if (Error != ERROR_SUCCESS)
+                    return false;
+                *Last = static_cast<Code *>(HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(Code)));
+                if (!*Last)
+                    return false;
+                StringCchCopyW((*Last)->Name, _countof((*Last)->Name), Name);
+                StringCchCopyW((*Last)->Product, _countof((*Last)->Product), Product);
+                Last = &(*Last)->Next;
+            }
+        }
+    }
+};
+
+/* Products that an older msi.dll registered have no such value */
+static void AddUpgradeCode(const Key &Product, PCWSTR Squashed, CodesOfProducts &Codes)
+{
+    Key Properties;
+    PCWSTR Code;
+
+    if (Properties.Open(Product.Get(), L"InstallProperties", KEY_READ | KEY_SET_VALUE | KEY_WOW64_64KEY) == ERROR_SUCCESS &&
+        RegQueryValueExW(Properties.Get(), L"UpgradeCode", NULL, NULL, NULL, NULL) == ERROR_FILE_NOT_FOUND)
+    {
+        Code = Codes.Find(Squashed);
+        if (Code)
+            Properties.SetString(L"UpgradeCode", Code);
+    }
+}
+
 /* Ends what a stopped service left: half-written properties and copies that no product names */
 static void CleanUp()
 {
+    CodesOfProducts Codes;
     WCHAR Sid[MaxSidText], Name[64], Path[256], Package[MAX_PATH], Folder[MAX_PATH];
     WIN32_FIND_DATAW Data;
     Key Users, Products, Product, Properties;
@@ -1383,6 +1475,8 @@ static void CleanUp()
             if (!Properties.Get())
                 continue;
             RegDeleteTreeW(Product.Get(), L"InstallProperties.old");
+            if (_wcsicmp(Sid, MACHINE_SID))
+                AddUpgradeCode(Product, Name, Codes);
             if (!Properties.GetString(L"LocalPackage", Package, _countof(Package)))
                 continue;
             Entry = static_cast<Named *>(HeapAlloc(GetProcessHeap(), 0, sizeof(*Entry)));
