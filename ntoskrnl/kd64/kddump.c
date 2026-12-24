@@ -119,6 +119,8 @@ static VOID KdpSetDedicatedCrashDumpActive(_In_ BOOLEAN Active)
 /* Progress is reported in 100 / KDP_DUMP_PROGRESS_STEPS percent increments. */
 #define KDP_DUMP_PROGRESS_STEPS 20
 #define KDP_DUMP_DATA_PROGRESS_STEPS (KDP_DUMP_PROGRESS_STEPS - 1)
+/* Neighbouring pages go to the storage driver in one request of at most this many */
+#define KDP_DUMP_RUN_PAGES 16
 
 static PCSTR KdpGetCrashDumpFailureReason(_In_ NTSTATUS Status)
 {
@@ -297,7 +299,7 @@ static NTSTATUS KdpTranslateDumpOffset(_In_ ULONG64 FileOffset, _In_ ULONG Lengt
     OffsetInCluster = FileOffset % KdpCrashDumpState.ClusterSize;
 
     /*
-     * The writer walks the dump forward one page at a time, so resume from
+     * The writer walks the dump forward, so resume from
      * the extent that satisfied the previous request. Only a rewind (the
      * header rewrite at offset 0) restarts the scan.
      */
@@ -1633,15 +1635,24 @@ NTSTATUS NTAPI KdpWriteCrashDump(VOID)
 
         for (Bit = 0; Bit < KdpCrashDumpState.PageBitmap.SizeOfBitMap; Bit++)
         {
+            ULONG RunPages = 1;
+
             if (!RtlCheckBit(&KdpCrashDumpState.PageBitmap, Bit))
                 continue;
 
+            while ((RunPages < KDP_DUMP_RUN_PAGES) && (Bit + RunPages < KdpCrashDumpState.PageBitmap.SizeOfBitMap) &&
+                   RtlCheckBit(&KdpCrashDumpState.PageBitmap, Bit + RunPages))
+            {
+                RunPages++;
+            }
+
             PhysicalAddress.QuadPart = (ULONG64)Bit << PAGE_SHIFT;
-            Status = KdpWriteStoragePhysical(PhysicalAddress, PAGE_SIZE, &FileOffset);
+            Status = KdpWriteStoragePhysical(PhysicalAddress, RunPages << PAGE_SHIFT, &FileOffset);
             if (!NT_SUCCESS(Status))
                 goto Exit;
 
-            PagesWritten++;
+            Bit += RunPages - 1;
+            PagesWritten += RunPages;
             while ((Step <= KDP_DUMP_DATA_PROGRESS_STEPS) && (PagesWritten >= ProgressPages[Step - 1]))
             {
                 ULONG Percent = Step * (100 / KDP_DUMP_PROGRESS_STEPS);
@@ -1659,7 +1670,7 @@ NTSTATUS NTAPI KdpWriteCrashDump(VOID)
 
         while (Remaining)
         {
-            Length = (ULONG)min(Remaining, PAGE_SIZE);
+            Length = (ULONG)min(Remaining, KDP_DUMP_RUN_PAGES * PAGE_SIZE);
             Status = KdpWriteStoragePhysical(PhysicalAddress, Length, &FileOffset);
             if (!NT_SUCCESS(Status))
                 goto Exit;

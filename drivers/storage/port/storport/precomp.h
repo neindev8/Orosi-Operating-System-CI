@@ -397,6 +397,8 @@ typedef struct _PORT_DUMP_CONTEXT
     PVOID SrbExtension;
     PVOID DataBuffer;
     PHYSICAL_ADDRESS DataAddress;
+    ULONG DataLength;
+    BOOLEAN SinglePages;
     volatile LONG Completed;
     NTSTATUS Status;
     ULONG BytesPerSector;
@@ -404,6 +406,7 @@ typedef struct _PORT_DUMP_CONTEXT
 } PORT_DUMP_CONTEXT, *PPORT_DUMP_CONTEXT;
 
 #define PORT_DUMP_UNIT_ATTENTION_RETRIES 4
+#define PORT_DUMP_TRANSFER_LENGTH 0x10000
 
 /* pdo.c */
 
