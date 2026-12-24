@@ -86,7 +86,9 @@ WdmAudInitWorkerRoutine(
     if (DeviceCount != DeviceExtension->SysAudioDeviceCount)
     {
         /* init mmixer library */
+        KeWaitForSingleObject(&DeviceExtension->MixerLock, Executive, KernelMode, FALSE, NULL);
         Status = WdmAudMixerInitialize(DeviceObject);
+        KeReleaseMutex(&DeviceExtension->MixerLock, FALSE);
         DPRINT("WDMAUD: MMixerInitialize Status %x WaveIn %lu WaveOut %lu Mixer %lu\n",
                 Status,
                 WdmAudGetWaveInDeviceCount(),
@@ -191,6 +193,7 @@ WdmaudAddDevice(
 
     /* initialize spinlock */
     KeInitializeSpinLock(&DeviceExtension->Lock);
+    KeInitializeMutex(&DeviceExtension->MixerLock, 0);
 
     /* initialization completion event */
     KeInitializeEvent(&DeviceExtension->InitializationCompletionEvent, NotificationEvent, FALSE);
@@ -309,7 +312,9 @@ WdmAudClose(
     IN  PDEVICE_OBJECT DeviceObject,
     IN  PIRP Irp)
 {
-    /* nothing to do complete request */
+    PFILE_OBJECT FileObject = IoGetCurrentIrpStackLocation(Irp)->FileObject;
+    PWDMAUD_CLIENT Client = FileObject->FsContext;
+
 #if KS_IMPLEMENTED
     Status = KsDereferenceSoftwareBusObject(DeviceExtension->DeviceHeader);
 
@@ -319,6 +324,19 @@ WdmAudClose(
             Status = IoUnregisterPlugPlayNotification(DeviceExtension->SysAudioNotification);
     }
 #endif
+
+    /* Requests that were running during the cleanup are complete now. */
+    if (Client)
+    {
+        FileObject->FsContext = NULL;
+        WdmAudCloseHandles(Client);
+
+        while (!IsListEmpty(&Client->MixerEventList))
+            FreeItem(CONTAINING_RECORD(RemoveHeadList(&Client->MixerEventList), EVENT_ENTRY, Entry));
+
+        ObDereferenceObject(Client->Process);
+        FreeItem(Client);
+    }
 
     Irp->IoStatus.Status = STATUS_SUCCESS;
     Irp->IoStatus.Information = 0;
@@ -337,7 +355,6 @@ WdmAudCleanup(
     PIO_STACK_LOCATION IoStack;
     PWDMAUD_CLIENT pClient;
     PWDMAUD_DEVICE_EXTENSION DeviceExtension;
-    ULONG Index;
     KIRQL OldIrql;
 
     /* get device extension */
@@ -364,30 +381,7 @@ WdmAudCleanup(
     /* release lock */
     KeReleaseSpinLock(&DeviceExtension->Lock, OldIrql);
 
-    /* check if all audio pins have been closed */
-    for (Index = 0; Index < pClient->NumPins; Index++)
-    {
-       DPRINT("Index %u Pin %p Type %x\n", Index, pClient->hPins[Index].Handle, pClient->hPins[Index].Type);
-       if (pClient->hPins[Index].Type == MIXER_DEVICE_TYPE)
-       {
-           WdmAudCloseMixer(pClient, Index);
-       }
-       else if (pClient->hPins[Index].Handle)
-       {
-           /* found an still open audio pin */
-           ZwClose(pClient->hPins[Index].Handle);
-       }
-    }
-
-    /* free pin array */
-    if (pClient->hPins)
-        FreeItem(pClient->hPins);
-
-    /* free client context struct */
-    FreeItem(pClient);
-
-    /* clear old client pointer */
-    IoStack->FileObject->FsContext = NULL;
+    WdmAudCloseHandles(pClient);
 
     /* complete request */
     Irp->IoStatus.Status = STATUS_SUCCESS;

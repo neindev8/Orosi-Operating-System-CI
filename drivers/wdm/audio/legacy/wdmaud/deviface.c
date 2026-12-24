@@ -230,6 +230,10 @@ WdmAudOpenSysaudio(
     /* initialize mixer event list */
     InitializeListHead(&Client->MixerEventList);
 
+    Client->DeviceExtension = DeviceExtension;
+    Client->Process = PsGetCurrentProcess();
+    ObReferenceObject(Client->Process);
+
     /* store result */
     *pClient = Client;
 

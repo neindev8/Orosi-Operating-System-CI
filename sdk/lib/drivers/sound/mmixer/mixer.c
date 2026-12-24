@@ -406,7 +406,7 @@ MMixerGetLineControls(
         /* copy line control(s) */
         Entry = MixerLineSrc->ControlsList.Flink;
         Index = 0;
-        while(Entry != &MixerLineSrc->ControlsList)
+        while(Entry != &MixerLineSrc->ControlsList && Index < MixerLineControls->cControls)
         {
             /* get mixer control */
             MixerControl = (LPMIXERCONTROL_EXT)CONTAINING_RECORD(Entry, MIXERCONTROL_EXT, Entry);

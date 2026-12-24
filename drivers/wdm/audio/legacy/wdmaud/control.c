@@ -105,7 +105,7 @@ WdmAudMixerLine32ToNative(
     _In_ const WDMAUD_MIXERLINEW32 *Source)
 {
     RtlZeroMemory(Target, sizeof(*Target));
-    Target->cbStruct = Source->cbStruct;
+    Target->cbStruct = Source->cbStruct == sizeof(*Source) ? sizeof(*Target) : 0;
     Target->dwDestination = Source->dwDestination;
     Target->dwSource = Source->dwSource;
     Target->dwLineID = Source->dwLineID;
@@ -133,7 +133,7 @@ WdmAudMixerLineNativeTo32(
     _In_ const MIXERLINEW *Source)
 {
     RtlZeroMemory(Target, sizeof(*Target));
-    Target->cbStruct = Source->cbStruct;
+    Target->cbStruct = sizeof(*Target);
     Target->dwDestination = Source->dwDestination;
     Target->dwSource = Source->dwSource;
     Target->dwLineID = Source->dwLineID;
@@ -162,6 +162,7 @@ WdmAudMixerLineControls32ToNative(
 {
     RtlZeroMemory(Target, sizeof(*Target));
     RtlCopyMemory(Target, Source, FIELD_OFFSET(WDMAUD_MIXERLINECONTROLSW32, pamxctrl));
+    Target->cbStruct = Source->cbStruct == sizeof(*Source) ? sizeof(*Target) : 0;
     Target->pamxctrl = (LPMIXERCONTROLW)(ULONG_PTR)Source->pamxctrl;
 }
 
@@ -172,6 +173,7 @@ WdmAudMixerLineControlsNativeTo32(
 {
     RtlZeroMemory(Target, sizeof(*Target));
     RtlCopyMemory(Target, Source, FIELD_OFFSET(WDMAUD_MIXERLINECONTROLSW32, pamxctrl));
+    Target->cbStruct = sizeof(*Target);
     Target->pamxctrl = (ULONG)(ULONG_PTR)Source->pamxctrl;
 }
 
@@ -181,7 +183,7 @@ WdmAudMixerControlDetails32ToNative(
     _In_ const WDMAUD_MIXERCONTROLDETAILS32 *Source)
 {
     RtlZeroMemory(Target, sizeof(*Target));
-    Target->cbStruct = Source->cbStruct;
+    Target->cbStruct = Source->cbStruct == sizeof(*Source) ? sizeof(*Target) : 0;
     Target->dwControlID = Source->dwControlID;
     Target->cChannels = Source->cChannels;
     Target->hwndOwner = (HWND)LongToHandle((LONG)Source->OwnerOrMultipleItems);
@@ -195,7 +197,7 @@ WdmAudMixerControlDetailsNativeTo32(
     _In_ const MIXERCONTROLDETAILS *Source)
 {
     RtlZeroMemory(Target, sizeof(*Target));
-    Target->cbStruct = Source->cbStruct;
+    Target->cbStruct = sizeof(*Target);
     Target->dwControlID = Source->dwControlID;
     Target->cChannels = Source->cChannels;
     Target->OwnerOrMultipleItems = HandleToUlong(Source->hwndOwner);
@@ -400,17 +402,8 @@ WdmAudControlDeviceState(
     KSPROPERTY Property;
     KSSTATE State;
     NTSTATUS Status;
-    ULONG BytesReturned;
-    PFILE_OBJECT FileObject;
 
     DPRINT("WdmAudControlDeviceState\n");
-
-    Status = ObReferenceObjectByHandle(DeviceInfo->hDevice, GENERIC_READ | GENERIC_WRITE, *IoFileObjectType, KernelMode, (PVOID*)&FileObject, NULL);
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("Error: invalid device handle provided %p Type %x\n", DeviceInfo->hDevice, DeviceInfo->DeviceType);
-        return SetIrpIoStatus(Irp, STATUS_UNSUCCESSFUL, 0);
-    }
 
     Property.Set = KSPROPSETID_Connection;
     Property.Id = KSPROPERTY_CONNECTION_STATE;
@@ -418,9 +411,7 @@ WdmAudControlDeviceState(
 
     State = DeviceInfo->u.State;
 
-    Status = KsSynchronousIoControlDevice(FileObject, KernelMode, IOCTL_KS_PROPERTY, (PVOID)&Property, sizeof(KSPROPERTY), (PVOID)&State, sizeof(KSSTATE), &BytesReturned);
-
-    ObDereferenceObject(FileObject);
+    Status = WdmAudControlPin(ClientInfo, DeviceInfo->hDevice, IOCTL_KS_PROPERTY, &Property, sizeof(Property), &State, sizeof(State));
 
     DPRINT("WdmAudControlDeviceState Status %x\n", Status);
     return SetIrpIoStatus(Irp, Status, sizeof(WDMAUD_DEVICE_INFO));
@@ -464,27 +455,17 @@ WdmAudIoctlClose(
     IN  PWDMAUD_DEVICE_INFO DeviceInfo,
     IN  PWDMAUD_CLIENT ClientInfo)
 {
-    ULONG Index;
+    WDMAUD_HANDLE Handle;
+    NTSTATUS Status;
 
-    for(Index = 0; Index < ClientInfo->NumPins; Index++)
-    {
-        if (ClientInfo->hPins[Index].Handle == DeviceInfo->hDevice && ClientInfo->hPins[Index].Type != MIXER_DEVICE_TYPE)
-        {
-            DPRINT1("Closing device %p\n", DeviceInfo->hDevice);
-            ZwClose(DeviceInfo->hDevice);
-            ClientInfo->hPins[Index].Handle = NULL;
-            SetIrpIoStatus(Irp, STATUS_SUCCESS, sizeof(WDMAUD_DEVICE_INFO));
-            return STATUS_SUCCESS;
-        }
-        else if (ClientInfo->hPins[Index].Handle == DeviceInfo->hDevice && ClientInfo->hPins[Index].Type == MIXER_DEVICE_TYPE)
-        {
-            DPRINT1("Closing mixer %p\n", DeviceInfo->hDevice);
-            return WdmAudControlCloseMixer(Irp, ClientInfo, Index);
-        }
-    }
+    if (!WdmAudRemoveHandle(ClientInfo, DeviceInfo->hDevice, &Handle))
+        Status = STATUS_INVALID_PARAMETER;
+    else if (!WdmAudCloseHandle(ClientInfo, &Handle))
+        Status = STATUS_UNSUCCESSFUL;
+    else
+        Status = STATUS_SUCCESS;
 
-    SetIrpIoStatus(Irp, STATUS_INVALID_PARAMETER, sizeof(WDMAUD_DEVICE_INFO));
-    return STATUS_INVALID_PARAMETER;
+    return SetIrpIoStatus(Irp, Status, sizeof(WDMAUD_DEVICE_INFO));
 }
 
 NTSTATUS
@@ -495,35 +476,22 @@ WdmAudFrameSize(
     IN  PWDMAUD_DEVICE_INFO DeviceInfo,
     IN  PWDMAUD_CLIENT ClientInfo)
 {
-    PFILE_OBJECT FileObject;
     KSPROPERTY Property;
-    ULONG BytesReturned;
-    KSALLOCATOR_FRAMING Framing;
+    KSALLOCATOR_FRAMING Framing = {0};
     NTSTATUS Status;
-
-    /* Get sysaudio pin file object */
-    Status = ObReferenceObjectByHandle(DeviceInfo->hDevice, GENERIC_WRITE, *IoFileObjectType, KernelMode, (PVOID*)&FileObject, NULL);
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("Invalid buffer handle %p\n", DeviceInfo->hDevice);
-        return SetIrpIoStatus(Irp, Status, 0);
-    }
 
     /* Setup get framing request */
     Property.Id = KSPROPERTY_CONNECTION_ALLOCATORFRAMING;
     Property.Flags = KSPROPERTY_TYPE_GET;
     Property.Set = KSPROPSETID_Connection;
 
-    Status = KsSynchronousIoControlDevice(FileObject, KernelMode, IOCTL_KS_PROPERTY, (PVOID)&Property, sizeof(KSPROPERTY), (PVOID)&Framing, sizeof(KSALLOCATOR_FRAMING), &BytesReturned);
+    Status = WdmAudControlPin(ClientInfo, DeviceInfo->hDevice, IOCTL_KS_PROPERTY, &Property, sizeof(Property), &Framing, sizeof(Framing));
     /* Did we succeed */
     if (NT_SUCCESS(Status))
     {
         /* Store framesize */
         DeviceInfo->u.FrameSize = Framing.FrameSize;
     }
-
-    /* Release file object */
-    ObDereferenceObject(FileObject);
 
     return SetIrpIoStatus(Irp, Status, sizeof(WDMAUD_DEVICE_INFO));
 
@@ -592,28 +560,16 @@ NTAPI
 WdmAudResetStream(
     IN  PDEVICE_OBJECT DeviceObject,
     IN  PIRP Irp,
-    IN  PWDMAUD_DEVICE_INFO DeviceInfo)
+    IN  PWDMAUD_DEVICE_INFO DeviceInfo,
+    IN  PWDMAUD_CLIENT ClientInfo)
 {
-    KSRESET ResetStream;
+    KSRESET ResetStream = DeviceInfo->u.ResetStream;
     NTSTATUS Status;
-    ULONG BytesReturned;
-    PFILE_OBJECT FileObject;
 
-    DPRINT("WdmAudResetStream\n");
+    if (ResetStream != KSRESET_BEGIN && ResetStream != KSRESET_END)
+        return SetIrpIoStatus(Irp, STATUS_INVALID_PARAMETER, 0);
 
-    Status = ObReferenceObjectByHandle(DeviceInfo->hDevice, GENERIC_READ | GENERIC_WRITE, *IoFileObjectType, KernelMode, (PVOID*)&FileObject, NULL);
-    if (!NT_SUCCESS(Status))
-    {
-        DPRINT1("Error: invalid device handle provided %p Type %x\n", DeviceInfo->hDevice, DeviceInfo->DeviceType);
-        return SetIrpIoStatus(Irp, STATUS_UNSUCCESSFUL, 0);
-    }
-
-    ResetStream = DeviceInfo->u.ResetStream;
-    ASSERT(ResetStream == KSRESET_BEGIN || ResetStream == KSRESET_END);
-
-    Status = KsSynchronousIoControlDevice(FileObject, KernelMode, IOCTL_KS_RESET_STATE, (PVOID)&ResetStream, sizeof(KSRESET), NULL, 0, &BytesReturned);
-
-    ObDereferenceObject(FileObject);
+    Status = WdmAudControlPin(ClientInfo, DeviceInfo->hDevice, IOCTL_KS_RESET_STATE, &ResetStream, sizeof(ResetStream), NULL, 0);
 
     DPRINT("WdmAudResetStream Status %x\n", Status);
     return SetIrpIoStatus(Irp, Status, sizeof(WDMAUD_DEVICE_INFO));
@@ -626,36 +582,18 @@ WdmAudDuplicatePinHandle(
     IN PWDMAUD_DEVICE_INFO DeviceInfo,
     IN PWDMAUD_CLIENT ClientInfo)
 {
-    OBJECT_HANDLE_INFORMATION HandleInformation;
+    ACCESS_MASK GrantedAccess;
     PFILE_OBJECT FileObject;
     NTSTATUS Status;
-    ULONG Index;
 
-    for (Index = 0; Index < ClientInfo->NumPins; ++Index)
-    {
-        if (ClientInfo->hPins[Index].Handle == DeviceInfo->hDevice &&
-            ClientInfo->hPins[Index].Type != MIXER_DEVICE_TYPE)
-        {
-            break;
-        }
-    }
-
-    if (Index == ClientInfo->NumPins)
-        return SetIrpIoStatus(Irp, STATUS_INVALID_HANDLE, 0);
-
-    Status = ObReferenceObjectByHandle(DeviceInfo->hDevice,
-                                       0,
-                                       *IoFileObjectType,
-                                       KernelMode,
-                                       (PVOID *)&FileObject,
-                                       &HandleInformation);
+    Status = WdmAudReferencePin(ClientInfo, DeviceInfo->hDevice, &FileObject, &GrantedAccess);
     if (!NT_SUCCESS(Status))
         return SetIrpIoStatus(Irp, Status, 0);
 
     Status = ObOpenObjectByPointer(FileObject,
                                    0,
                                    NULL,
-                                   HandleInformation.GrantedAccess,
+                                   GrantedAccess,
                                    *IoFileObjectType,
                                    KernelMode,
                                    &DeviceInfo->u.hUserDevice);
@@ -701,7 +639,7 @@ WdmAudDeviceControlDispatch(
         case IOCTL_GET_MIXER_EVENT:
             return WdmAudGetMixerEvent(DeviceObject, Irp, DeviceInfo, ClientInfo);
         case IOCTL_RESET_STREAM:
-            return WdmAudResetStream(DeviceObject, Irp, DeviceInfo);
+            return WdmAudResetStream(DeviceObject, Irp, DeviceInfo, ClientInfo);
         case IOCTL_DUPLICATE_WDMAUD_PIN:
             return WdmAudDuplicatePinHandle(Irp, DeviceInfo, ClientInfo);
         case IOCTL_GETPREFERRED_WAVE_FORMAT:
@@ -713,7 +651,7 @@ WdmAudDeviceControlDispatch(
         case IOCTL_GETWAVECONNECTOR:
             return WdmAudGetWaveConnector(Irp, DeviceInfo);
         case IOCTL_GETPOS:
-            return WdmAudGetPosition(DeviceObject, Irp, DeviceInfo);
+            return WdmAudGetPosition(DeviceObject, Irp, DeviceInfo, ClientInfo);
         case IOCTL_GETDEVID:
         case IOCTL_GETVOLUME:
         case IOCTL_SETVOLUME:
@@ -953,6 +891,16 @@ WdmAudReadWrite(
     PWDMAUD_DEVICE_INFO NativeDeviceInfo;
 #endif
 
+    IoStack = IoGetCurrentIrpStackLocation(Irp);
+    Length = IoStack->Parameters.Write.Length;
+#if defined(_WIN64)
+    IsWow64 = IoIs32bitProcess(Irp);
+    if (!Irp->MdlAddress || Length < (IsWow64 ? sizeof(WDMAUD_DEVICE_INFO32) : sizeof(WDMAUD_DEVICE_INFO)))
+#else
+    if (!Irp->MdlAddress || Length < sizeof(WDMAUD_DEVICE_INFO))
+#endif
+        return SetIrpIoStatus(Irp, STATUS_INVALID_BUFFER_SIZE, 0);
+
     /* allocate completion context */
     Context = AllocateItem(NonPagedPool, sizeof(WDMAUD_COMPLETION_CONTEXT));
 
@@ -966,17 +914,11 @@ WdmAudReadWrite(
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    /* get current irp stack location */
-    IoStack = IoGetCurrentIrpStackLocation(Irp);
-
     /* store the input buffer in UserBuffer - as KsProbeStreamIrp operates on IRP_MJ_DEVICE_CONTROL */
     Irp->UserBuffer = MmGetMdlVirtualAddress(Irp->MdlAddress);
 
     /* sanity check */
     ASSERT(Irp->UserBuffer);
-
-    /* get the length of the request length */
-    Length = IoStack->Parameters.Write.Length;
 
     /* setup context */
     Context->Length = Length;
@@ -988,16 +930,9 @@ WdmAudReadWrite(
     Mdl = Irp->MdlAddress;
 
 #if defined(_WIN64)
-    IsWow64 = IoIs32bitProcess(Irp);
     Context->IsWow64 = IsWow64;
     if (IsWow64)
     {
-        if (Length < sizeof(WDMAUD_DEVICE_INFO32))
-        {
-            FreeItem(Context);
-            return SetIrpIoStatus(Irp, STATUS_INVALID_BUFFER_SIZE, 0);
-        }
-
         DeviceInfo32 = (PWDMAUD_DEVICE_INFO32)
             MmGetSystemAddressForMdlSafe(Mdl, NormalPagePriority);
         if (DeviceInfo32 == NULL)
@@ -1059,7 +994,7 @@ WdmAudReadWrite(
     ASSERT(DeviceInfo);
 
     /* now get sysaudio file object */
-    Status = ObReferenceObjectByHandle(DeviceInfo->hDevice, GENERIC_WRITE, *IoFileObjectType, KernelMode, (PVOID*)&FileObject, NULL);
+    Status = WdmAudReferencePin(IoGetCurrentIrpStackLocation(Irp)->FileObject->FsContext, DeviceInfo->hDevice, &FileObject, NULL);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("Invalid pin handle %p\n", DeviceInfo->hDevice);

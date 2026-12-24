@@ -24,6 +24,8 @@ typedef struct
  */
 #define WDMAUD_DEFER_IRP_COMPLETION ((PVOID)(ULONG_PTR)1)
 
+#define WDMAUD_MAX_MIXER_ITEMS 1024
+
 
 typedef struct
 {
@@ -33,17 +35,9 @@ typedef struct
     ULONG FilterId;
     ULONG PinId;
     PRKEVENT NotifyEvent;
+    PFILE_OBJECT FileObject;
+    ACCESS_MASK GrantedAccess;
 }WDMAUD_HANDLE, *PWDMAUD_HANDLE;
-
-typedef struct
-{
-    LIST_ENTRY Entry;
-    HANDLE hProcess;
-    ULONG NumPins;
-    WDMAUD_HANDLE * hPins;
-
-    LIST_ENTRY MixerEventList;
-}WDMAUD_CLIENT, *PWDMAUD_CLIENT;
 
 typedef struct
 {
@@ -67,6 +61,7 @@ typedef struct
     BOOL DeviceInterfaceSupport;
 
     KSPIN_LOCK Lock;
+    KMUTEX MixerLock;
     ULONG NumSysAudioDevices;
     LIST_ENTRY SysAudioDeviceList;
     HANDLE hSysAudio;
@@ -80,6 +75,17 @@ typedef struct
 
     PDEVICE_OBJECT NextDeviceObject;
 }WDMAUD_DEVICE_EXTENSION, *PWDMAUD_DEVICE_EXTENSION;
+
+typedef struct
+{
+    LIST_ENTRY Entry;
+    PWDMAUD_DEVICE_EXTENSION DeviceExtension;
+    PEPROCESS Process;
+    ULONG NumPins;
+    WDMAUD_HANDLE * hPins;
+
+    LIST_ENTRY MixerEventList;
+}WDMAUD_CLIENT, *PWDMAUD_CLIENT;
 
 typedef struct
 {
@@ -139,16 +145,10 @@ WdmAudControlOpenMixer(
     IN  PWDMAUD_DEVICE_INFO DeviceInfo,
     IN  PWDMAUD_CLIENT ClientInfo);
 
-NTSTATUS
-WdmAudControlCloseMixer(
-    IN  PIRP Irp,
-    IN  PWDMAUD_CLIENT ClientInfo,
-    IN  ULONG Index);
-
 BOOLEAN
 WdmAudCloseMixer(
     IN PWDMAUD_CLIENT ClientInfo,
-    IN ULONG Index);
+    IN PWDMAUD_HANDLE Handle);
 
 NTSTATUS
 WdmAudControlOpenWave(
@@ -231,7 +231,8 @@ NTAPI
 WdmAudGetPosition(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ PIRP Irp,
-    _In_ PWDMAUD_DEVICE_INFO DeviceInfo);
+    _In_ PWDMAUD_DEVICE_INFO DeviceInfo,
+    _In_ PWDMAUD_CLIENT ClientInfo);
 
 NTSTATUS
 NTAPI
@@ -291,12 +292,41 @@ WdmAudWaveInitialize(
     IN PDEVICE_OBJECT DeviceObject);
 
 NTSTATUS
-InsertPinHandle(
-    IN  PWDMAUD_CLIENT ClientInfo,
-    IN  ULONG FilterId,
-    IN  ULONG PinId,
-    IN  SOUND_DEVICE_TYPE DeviceType,
-    IN  HANDLE PinHandle);
+WdmAudInsertHandle(
+    _Inout_ PWDMAUD_CLIENT ClientInfo,
+    _In_ const WDMAUD_HANDLE *NewHandle);
+
+BOOLEAN
+WdmAudRemoveHandle(
+    _Inout_ PWDMAUD_CLIENT ClientInfo,
+    _In_ HANDLE Handle,
+    _Out_ PWDMAUD_HANDLE Removed);
+
+NTSTATUS
+WdmAudReferencePin(
+    _In_ PWDMAUD_CLIENT ClientInfo,
+    _In_ HANDLE Handle,
+    _Out_ PFILE_OBJECT *FileObject,
+    _Out_opt_ PACCESS_MASK GrantedAccess);
+
+NTSTATUS
+WdmAudControlPin(
+    _In_ PWDMAUD_CLIENT ClientInfo,
+    _In_ HANDLE Handle,
+    _In_ ULONG IoControlCode,
+    _In_reads_bytes_(InputSize) PVOID Input,
+    _In_ ULONG InputSize,
+    _Out_writes_bytes_opt_(OutputSize) PVOID Output,
+    _In_ ULONG OutputSize);
+
+BOOLEAN
+WdmAudCloseHandle(
+    _In_ PWDMAUD_CLIENT ClientInfo,
+    _In_ PWDMAUD_HANDLE Handle);
+
+VOID
+WdmAudCloseHandles(
+    _Inout_ PWDMAUD_CLIENT ClientInfo);
 
 NTSTATUS
 GetSysAudioDevicePnpName(
