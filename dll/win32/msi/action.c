@@ -5323,6 +5323,9 @@ static UINT ACTION_RegisterProduct(MSIPACKAGE *package)
     if (!msi_get_property_int( package->db, L"ProductToBeRegistered", 0 ) && !check_publish(package))
         return ERROR_SUCCESS;
 
+    if (!package->need_rollback && !msi_get_property_int(package->db, L"Installed", 0))
+        msi_schedule_action(package, SCRIPT_ROLLBACK, L"UnpublishProduct");
+
     if (msi_registers_through_service(package))
         return msi_service_register_product(package) ? ERROR_INSTALL_FAILURE : ERROR_SUCCESS;
 
