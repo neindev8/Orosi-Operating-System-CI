@@ -31,6 +31,9 @@
 #define SEQUENCE(action, number) \
     L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('" action L"', " number L")"
 
+#define CONDITION(action, condition, number) \
+    L"INSERT INTO `InstallExecuteSequence` (`Action`, `Condition`, `Sequence`) VALUES ('" action L"', '" condition L"', " number L")"
+
 static const PCWSTR Queries[] =
 {
     L"CREATE TABLE `Property` (`Property` CHAR(72) NOT NULL, `Value` CHAR(0) NOT NULL PRIMARY KEY `Property`)",
@@ -69,6 +72,11 @@ static const PCWSTR Queries[] =
     SEQUENCE(L"PublishFeatures", L"440"),
     SEQUENCE(L"PublishProduct", L"450"),
     SEQUENCE(L"InstallFinalize", L"600"),
+    L"CREATE TABLE `CustomAction` (`Action` CHAR(72) NOT NULL, `Type` SHORT NOT NULL, `Source` CHAR(72), `Target` CHAR(255) PRIMARY KEY `Action`)",
+    L"INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`) VALUES ('stop1', 1058, 'TARGETDIR', '[SystemFolder]cmd.exe /c exit 1')",
+    L"INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`) VALUES ('stop2', 1058, 'TARGETDIR', '[SystemFolder]cmd.exe /c exit 1')",
+    CONDITION(L"stop1", L"STOP=1", L"436"),
+    CONDITION(L"stop2", L"STOP=2", L"461"),
 };
 
 static WCHAR UserSid[128];
@@ -283,6 +291,43 @@ static void test_package(HANDLE token, PCWSTR package, PCWSTR properties, REGSAM
         MsiInstallProductW(package, L"REMOVE=ALL");
 }
 
+static UINT count_packages(void)
+{
+    WCHAR path[MAX_PATH];
+    WIN32_FIND_DATAW data;
+    HANDLE find;
+    UINT count = 0;
+
+    GetSystemWindowsDirectoryW(path, ARRAYSIZE(path));
+    StringCbCatW(path, sizeof(path), L"\\Installer\\*.msi");
+    find = FindFirstFileW(path, &data);
+    if (find == INVALID_HANDLE_VALUE)
+        return 0;
+    do
+        count++;
+    while (FindNextFileW(find, &data));
+    FindClose(find);
+    return count;
+}
+
+/* STOP=1: after RegisterProduct, STOP=2: after PublishProduct. token: NULL for the caller */
+static void test_rollback(HANDLE token, PCWSTR package, PCWSTR properties, REGSAM view)
+{
+    WCHAR path[512];
+    UINT i, r, count = count_packages();
+
+    r = token ? run_as(token, package, properties) : MsiInstallProductW(package, properties);
+    ok(r == ERROR_INSTALL_FAILURE, "'%ls': %u\n", properties, r);
+    ok(MsiQueryProductStateW(PRODUCT) == INSTALLSTATE_UNKNOWN, "'%ls': the product is there\n", properties);
+    check_present(token, properties, view, FALSE, L"");
+    StringCbPrintfW(path, sizeof(path), INSTALLER_KEY L"UserData\\%ls\\Products\\" SQUASHED, UserSid);
+    ok(!key_exists(HKEY_LOCAL_MACHINE, path, KEY_WOW64_64KEY), "'%ls': data of the user\n", properties);
+    ok(!key_exists(HKEY_CURRENT_USER, L"Software\\msi_apitest peruser", 0), "'%ls': key of the package\n", properties);
+    for (i = 0; i < 50 && count_packages() > count; i++)
+        Sleep(100);
+    ok(count_packages() == count, "'%ls': %u packages, before %u\n", properties, count_packages(), count);
+}
+
 static BOOL make_other_product(PCWSTR package)
 {
     MSIHANDLE db, view, info;
@@ -368,6 +413,18 @@ START_TEST(peruser)
     {
         test_package(token, package, L"ACTION=INSTALL", KEY_WOW64_32KEY);
         test_package(token, package, L"ALLUSERS=2 MSIINSTALLPERUSER=1", KEY_WOW64_32KEY);
+        test_rollback(NULL, package, L"STOP=1", KEY_WOW64_32KEY);
+        test_rollback(NULL, package, L"STOP=2", KEY_WOW64_32KEY);
+        /* Windows 11 undoes the registration with the rights of the user, which fails */
+        if (is_reactos())
+        {
+            test_rollback(token, package, L"STOP=1", KEY_WOW64_32KEY);
+            test_rollback(token, package, L"STOP=2", KEY_WOW64_32KEY);
+        }
+        else
+        {
+            skip("Windows Installer\n");
+        }
         r = run_as(token, package, L"ALLUSERS=2");
         ok(r == ERROR_INSTALL_FAILURE, "ALLUSERS=2: %u\n", r);
         ok(MsiQueryProductStateW(PRODUCT) == INSTALLSTATE_UNKNOWN, "ALLUSERS=2: the product is there\n");

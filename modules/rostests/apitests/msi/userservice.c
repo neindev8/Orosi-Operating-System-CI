@@ -17,6 +17,8 @@
 #define ENTRY_GUID     L"{6E1B2A54-0B7E-4C5B-9C61-2D3A1F7C1230}"
 #define ENTRY_SQUASHED L"45A2B1E6E7B0B5C4C916D2A3F1C72103"
 #define COMP_SQUASHED  L"45A2B1E6E7B0B5C4C916D2A3F1C72113"
+#define CODE_TAIL      L"E7B0B5C4C916D2A3F1C72103"
+#define UPGRADE_CODES  L"Software\\Microsoft\\Windows\\CurrentVersion\\Installer\\UpgradeCodes\\"
 #define UNINSTALL      L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\"
 #define USERDATA       L"Software\\Microsoft\\Windows\\CurrentVersion\\Installer\\UserData\\"
 #define VIEW64         (KEY_READ | KEY_WOW64_64KEY)
@@ -407,7 +409,7 @@ static void test_values(HANDLE user)
 static void test_registration(HANDLE user)
 {
     static const WCHAR permanent[] = L"00000000000000000000000000000000";
-    WCHAR first[MAX_PATH], second[MAX_PATH], value[MAX_PATH];
+    WCHAR first[MAX_PATH], second[MAX_PATH], value[MAX_PATH], name[257];
     HANDLE file;
     HKEY key;
     DWORD r;
@@ -432,6 +434,13 @@ static void test_registration(HANDLE user)
     ok(get_value(user_path(L"Components\\" COMP_SQUASHED), permanent, KEY_WOW64_64KEY, value), "No permanent mark\n");
     ok(!get_value(UNINSTALL ENTRY_GUID, L"LocalPackage", KEY_WOW64_32KEY, value), "LocalPackage in the uninstall entry\n");
 
+    for (r = 0; r < 256; r++)
+        name[r] = L'x';
+    name[256] = 0;
+    ok((r = set_feature(name, L"")) == ERROR_INVALID_PARAMETER, "Feature with 256 characters: %lu\n", r);
+    name[255] = 0;
+    ok(!(r = set_feature(name, L"")), "Feature with 255 characters: %lu\n", r);
+
     ok(!(r = register_path(Package)), "Register again: %lu\n", r);
     get_value(user_path(L"Products\\" ENTRY_SQUASHED L"\\InstallProperties"), L"LocalPackage", KEY_WOW64_64KEY, second);
     ok(GetFileAttributesW(second) != INVALID_FILE_ATTRIBUTES, "'%ls' is missing\n", second);
@@ -451,6 +460,149 @@ static void test_registration(HANDLE user)
     ok(get_value(user_path(L"Components\\" COMP_SQUASHED), permanent, KEY_WOW64_64KEY, value), "The permanent component is gone\n");
     ok(!get_value(user_path(L"Components\\" COMP_SQUASHED), ENTRY_SQUASHED, KEY_WOW64_64KEY, value), "The component is still there\n");
     delete_key(user_path(L"Components\\" COMP_SQUASHED), KEY_WOW64_64KEY);
+}
+
+/* Without rights for anybody */
+static BOOL create_closed_key(PCWSTR path)
+{
+    SECURITY_ATTRIBUTES attributes = { sizeof(attributes) };
+    HKEY key;
+    LONG r;
+
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P", SDDL_REVISION_1, &attributes.lpSecurityDescriptor, NULL))
+        return FALSE;
+    r = RegCreateKeyExW(HKEY_LOCAL_MACHINE, path, 0, NULL, 0, READ_CONTROL | KEY_WOW64_64KEY, &attributes, &key, NULL);
+    LocalFree(attributes.lpSecurityDescriptor);
+    if (!r)
+        RegCloseKey(key);
+    return !r;
+}
+
+static void delete_closed_key(PCWSTR path)
+{
+    PSECURITY_DESCRIPTOR descriptor;
+    HKEY key;
+
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;KA;;;BA)", SDDL_REVISION_1, &descriptor, NULL))
+        return;
+    if (!RegOpenKeyExW(HKEY_LOCAL_MACHINE, path, 0, WRITE_DAC | KEY_WOW64_64KEY, &key))
+    {
+        RegSetKeySecurity(key, DACL_SECURITY_INFORMATION, descriptor);
+        RegCloseKey(key);
+    }
+    LocalFree(descriptor);
+    delete_key(path, KEY_WOW64_64KEY);
+}
+
+static DWORD register_code(UINT number, PCWSTR version)
+{
+    MSIUSER_PRODUCT product;
+
+    init_product(&product, Package);
+    set_text(&product.DisplayVersion, version);
+    if (number)
+    {
+        product.UpgradeCode = Product;
+        product.UpgradeCode.Data1 = 0x7E000000 + number;
+    }
+    return register_product(&product);
+}
+
+static BOOL has_code(UINT number)
+{
+    WCHAR path[512], value[MAX_PATH];
+
+    StringCbPrintfW(path, sizeof(path), UPGRADE_CODES L"%01u00000E7" CODE_TAIL, number);
+    return get_value(path, ENTRY_SQUASHED, KEY_WOW64_64KEY, value);
+}
+
+static void test_upgrade_codes(HANDLE user)
+{
+    static const WCHAR other[] = USERDATA L"S-1-5-21-1-2-3-1000\\Products\\" ENTRY_SQUASHED;
+    static const PCWSTR names[] = { L"ProductID", L"RegCompany", L"RegOwner", L"LocalPackage" };
+    WCHAR path[512], value[MAX_PATH];
+    DWORD r;
+    UINT i;
+
+    SetThreadToken(NULL, user);
+    ok(!(r = register_code(1, L"1.0")), "First code: %lu\n", r);
+    ok(has_code(1), "The first code is missing\n");
+    ok(!(r = register_code(2, L"1.0")), "Second code: %lu\n", r);
+    ok(!has_code(1), "The first code is still there\n");
+    ok(has_code(2), "The second code is missing\n");
+    RevertToSelf();
+
+    ok(create_closed_key(UPGRADE_CODES L"300000E7" CODE_TAIL), "No closed key\n");
+    SetThreadToken(NULL, user);
+    ok((r = register_code(3, L"3.0")) == ERROR_ACCESS_DENIED, "Third code: %lu\n", r);
+    ok(has_code(2), "The second code is gone\n");
+    ok(get_value(user_path(L"Products\\" ENTRY_SQUASHED L"\\InstallProperties"), L"DisplayVersion", KEY_WOW64_64KEY, value) &&
+       !wcscmp(value, L"1.0"), "Version of the product: '%ls'\n", value);
+    ok(get_value(UNINSTALL ENTRY_GUID, L"DisplayVersion", KEY_WOW64_32KEY, value) && !wcscmp(value, L"1.0"),
+       "Version of the uninstall entry: '%ls'\n", value);
+    ok(!(r = register_code(0, L"1.0")), "No code: %lu\n", r);
+    ok(!has_code(2), "The second code is still there\n");
+    ok(!(r = register_code(2, L"1.0")), "Second code: %lu\n", r);
+    RevertToSelf();
+
+    /* another user has the same product with the same code */
+    StringCbPrintfW(path, sizeof(path), L"%ls\\InstallProperties", other);
+    set_value(path, L"DisplayVersion", KEY_WOW64_64KEY, L"2.0");
+    set_value(path, L"UpgradeCode", KEY_WOW64_64KEY, L"200000E7" CODE_TAIL);
+    for (i = 0; i < ARRAYSIZE(names); i++)
+        set_value(path, names[i], KEY_WOW64_64KEY, L"");
+    SetThreadToken(NULL, user);
+    ok(!(r = register_code(1, L"1.0")), "First code: %lu\n", r);
+    ok(has_code(1) && has_code(2), "A code is missing: %d %d\n", has_code(1), has_code(2));
+    ok(!(r = remove_product(&Product)), "Remove: %lu\n", r);
+    ok(!has_code(1) && has_code(2), "Codes after the removal: %d %d\n", has_code(1), has_code(2));
+    ok((r = register_code(3, L"3.0")) == ERROR_ACCESS_DENIED, "Third code: %lu\n", r);
+    ok(get_value(UNINSTALL ENTRY_GUID, L"DisplayVersion", KEY_WOW64_32KEY, value) && !wcscmp(value, L"2.0"),
+       "Uninstall entry of the other user: '%ls'\n", value);
+    RevertToSelf();
+    ok(!key_exists(user_path(L"Products\\" ENTRY_SQUASHED), VIEW64), "The product is registered\n");
+    delete_key(other, KEY_WOW64_64KEY);
+    delete_key(USERDATA L"S-1-5-21-1-2-3-1000", KEY_WOW64_64KEY);
+    delete_key(UNINSTALL ENTRY_GUID, KEY_WOW64_32KEY);
+
+    SetThreadToken(NULL, user);
+    ok((r = register_code(3, L"3.0")) == ERROR_ACCESS_DENIED, "Third code: %lu\n", r);
+    RevertToSelf();
+    ok(!key_exists(UNINSTALL ENTRY_GUID, KEY_READ | KEY_WOW64_32KEY), "An uninstall entry is there\n");
+    delete_closed_key(UPGRADE_CODES L"300000E7" CODE_TAIL);
+    delete_key(UPGRADE_CODES L"200000E7" CODE_TAIL, KEY_WOW64_64KEY);
+}
+
+/* The first package on a new system */
+static void test_no_folder(HANDLE user)
+{
+    WCHAR folder[MAX_PATH], moved[MAX_PATH];
+    HANDLE file;
+    DWORD r;
+
+    GetSystemWindowsDirectoryW(folder, ARRAYSIZE(folder));
+    StringCbCatW(folder, sizeof(folder), L"\\Installer");
+    StringCbPrintfW(moved, sizeof(moved), L"%ls.msi_apitest", folder);
+    if (!MoveFileW(folder, moved) && GetLastError() != ERROR_FILE_NOT_FOUND)
+    {
+        skip("The folder is in use: %lu\n", GetLastError());
+        return;
+    }
+    SetThreadToken(NULL, user);
+    ok(!(r = register_path(Package)), "Register: %lu\n", r);
+    ok(GetFileAttributesW(folder) != INVALID_FILE_ATTRIBUTES, "The folder is missing\n");
+    StringCbCatW(folder, sizeof(folder), L"\\a");
+    file = CreateFileW(folder, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    ok(file == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED, "The user can write to the folder\n");
+    if (file != INVALID_HANDLE_VALUE)
+        CloseHandle(file);
+    ok(!(r = remove_product(&Product)), "Remove: %lu\n", r);
+    RevertToSelf();
+    DeleteFileW(folder);
+    folder[lstrlenW(folder) - 2] = 0;
+    ok(RemoveDirectoryW(folder), "The folder is not empty: %lu\n", GetLastError());
+    if (GetFileAttributesW(moved) != INVALID_FILE_ATTRIBUTES)
+        ok(MoveFileW(moved, folder), "The old folder is not back: %lu\n", GetLastError());
 }
 
 static void test_others(HANDLE user)
@@ -663,12 +815,78 @@ static void test_interrupted(HANDLE user)
     DeleteFileW(other);
 }
 
+static DWORD call_endpoint(BOOL checked)
+{
+    RPC_SECURITY_QOS qos = { RPC_C_SECURITY_QOS_VERSION, 0, RPC_C_QOS_IDENTITY_DYNAMIC, RPC_C_IMP_LEVEL_IDENTIFY };
+    DWORD r = connect_service();
+
+    if (!r && !checked)
+        r = RpcBindingSetAuthInfoExW(Binding, NULL, RPC_C_AUTHN_LEVEL_NONE, RPC_C_AUTHN_WINNT, NULL, 0, &qos);
+    if (!r)
+        r = remove_product(&Product);
+    disconnect();
+    return r;
+}
+
+static void open_endpoint(void)
+{
+    WCHAR protocol[] = L"ncalrpc", endpoint[] = MSIUSER_ENDPOINT;
+
+    if (!RpcServerUseProtseqEpW(protocol, RPC_C_PROTSEQ_MAX_REQS_DEFAULT, endpoint, NULL) &&
+        !RpcServerListen(1, RPC_C_LISTEN_MAX_CALLS_DEFAULT, TRUE))
+        Sleep(60000);
+    ExitProcess(0);
+}
+
+/* A program of a user has the endpoint before the service */
+static void test_endpoint(HANDLE user)
+{
+    WCHAR command[MAX_PATH + 32], module[MAX_PATH];
+    STARTUPINFOW startup = { sizeof(startup) };
+    PROCESS_INFORMATION process;
+    HANDLE primary = NULL;
+    DWORD r = 0;
+    UINT i;
+
+    disconnect();
+    if (!stop_service())
+    {
+        skip("The service does not stop\n");
+        return;
+    }
+    GetModuleFileNameW(NULL, module, ARRAYSIZE(module));
+    StringCbPrintfW(command, sizeof(command), L"\"%ls\" userservice endpoint", module);
+    if (!DuplicateTokenEx(user, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenPrimary, &primary) ||
+        !CreateProcessAsUserW(primary, NULL, command, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process))
+    {
+        skip("No process of the user: %lu\n", GetLastError());
+        CloseHandle(primary);
+        return;
+    }
+    for (i = 0; i < 100 && (r = call_endpoint(FALSE)) == RPC_S_SERVER_UNAVAILABLE; i++)
+        Sleep(100);
+    ok(r == RPC_S_UNKNOWN_IF, "The other program answers %lu\n", r);
+    r = call_endpoint(TRUE);
+    ok(r != ERROR_SUCCESS && r != RPC_S_UNKNOWN_IF && r != RPC_S_SERVER_UNAVAILABLE, "The other program is accepted: %lu\n", r);
+    trace("With the check of the owner: %lu\n", r);
+    TerminateProcess(process.hProcess, 0);
+    WaitForSingleObject(process.hProcess, 5000);
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    CloseHandle(primary);
+    ok(start_service(), "The service does not start\n");
+}
+
 START_TEST(userservice)
 {
     HANDLE self, user, file;
     BYTE admins[SECURITY_MAX_SID_SIZE];
     DWORD r, size = sizeof(admins);
     BOOL member = FALSE;
+    PWSTR command = GetCommandLineW();
+
+    if (wcslen(command) > 9 && !wcscmp(command + wcslen(command) - 9, L" endpoint"))
+        open_endpoint();
 
     CreateWellKnownSid(WinBuiltinAdministratorsSid, NULL, admins, &size);
     if (!CheckTokenMembership(NULL, admins, &member) || !member)
@@ -691,8 +909,7 @@ START_TEST(userservice)
     if (!r)
         r = remove_product(&Product);
     disconnect();
-    if (r == RPC_S_SERVER_UNAVAILABLE && (GetVersion() & 0xFF) >= 10 &&
-        !key_exists(L"SYSTEM\\CurrentControlSet\\Services\\MSIServer\\Security", KEY_READ))
+    if (r == RPC_S_SERVER_UNAVAILABLE && !is_reactos())
     {
         skip("Another installer service\n");
         return;
@@ -709,10 +926,13 @@ START_TEST(userservice)
     test_callers(self, user);
     test_values(user);
     test_registration(user);
+    test_upgrade_codes(user);
+    test_no_folder(user);
     test_others(user);
     test_large(user);
     test_limits(user);
     test_interrupted(user);
+    test_endpoint(user);
     disconnect();
     DeleteFileW(Package);
     CloseHandle(user);
