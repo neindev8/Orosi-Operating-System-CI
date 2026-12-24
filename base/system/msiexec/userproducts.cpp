@@ -5,7 +5,6 @@
  * COPYRIGHT:   Copyright 2026 Leeway Open Software
  */
 
-#include <initializer_list>
 #include <windows.h>
 #include <sddl.h>
 #include <strsafe.h>
@@ -35,6 +34,10 @@ static const DWORD MaxOpenCopies = 8;
 static const DWORD MaxValueName = 255;
 static const ULONGLONG MaxUserText = 32ULL << 20;
 static const UINT MaxRequestSize = 1 << 20;
+
+static const WCHAR Verbs[] = { L'I', L'X' };
+static const PCWSTR InternalValues[] = { L"LocalPackage", L"ProductID", L"RegCompany", L"RegOwner", L"UpgradeCode" };
+static const REGSAM Views[] = { KEY_WOW64_64KEY, KEY_WOW64_32KEY };
 
 static CRITICAL_SECTION RegistrationLock;
 
@@ -849,7 +852,7 @@ static bool IsOwnUninstallEntry(const ProductPaths &Paths, REGSAM View)
         return !Entry.GetString(L"UninstallString", Value, _countof(Value));
     if (!Entry.GetString(L"UninstallString", Value, _countof(Value)))
         return false;
-    for (WCHAR Verb : { L'I', L'X' })
+    for (WCHAR Verb : Verbs)
     {
         StringCchPrintfW(Expected, _countof(Expected), L"MsiExec.exe /%lc%ls", Verb, Paths.Guid);
         if (!_wcsicmp(Value, Expected))
@@ -872,7 +875,7 @@ static LONG WriteUninstallEntry(const Key &Properties, const ProductPaths &Paths
     Error = Entry.Create(HKEY_LOCAL_MACHINE, Paths.Uninstall, KEY_ALL_ACCESS | View, Rights.Get());
     if (Error == ERROR_SUCCESS)
         Error = RegCopyTreeW(Properties.Get(), NULL, Entry.Get());
-    for (PCWSTR Name : { L"LocalPackage", L"ProductID", L"RegCompany", L"RegOwner", L"UpgradeCode" })
+    for (PCWSTR Name : InternalValues)
     {
         if (Error != ERROR_SUCCESS)
             break;
@@ -1179,7 +1182,7 @@ static LONG RemoveProduct(const ProductPaths &Paths, const Caller &Who)
     /* The entry goes first: an entry without a product would refuse the next registration */
     if (!IsProductOfMachine(Paths.Squashed) && !IsProductOfUsers(Paths.Squashed, Who.Sid))
     {
-        for (REGSAM View : { KEY_WOW64_64KEY, KEY_WOW64_32KEY })
+        for (REGSAM View : Views)
         {
             if (IsOwnUninstallEntry(Paths, View))
                 DeleteTree(UNINSTALL_KEY, Paths.Guid, View);
