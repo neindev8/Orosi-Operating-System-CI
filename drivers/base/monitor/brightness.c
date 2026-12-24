@@ -865,24 +865,25 @@ MonitorPowerUpWorker(
 {
     PMONITOR_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
     PMONITOR_BRIGHTNESS Brightness = DeviceExtension->Brightness;
-    NTSTATUS Status;
-    BOOLEAN Changed;
+    NTSTATUS Status = STATUS_SUCCESS;
+    BOOLEAN Changed = FALSE;
     UCHAR Level;
 
     if (Brightness)
     {
         KeWaitForSingleObject(&Brightness->Lock, Executive, KernelMode, FALSE, NULL);
-        InterlockedExchange(&DeviceExtension->PanelOff, FALSE);
-        /* The panel can come back with another level, so write it even when it did not change */
         Level = Brightness->OnDc ? Brightness->Dc : Brightness->Ac;
-        Status = MonitorBrightnessWriteLocked(DeviceExtension, Brightness, Level);
-        Changed = NT_SUCCESS(Status) && Level != Brightness->Current;
-        if (Changed)
-            Brightness->Current = Level;
+        /* The panel can come back with another level, so write it even when it did not change */
+        if (!DeviceExtension->PanelOff)
+        {
+            Status = MonitorBrightnessWriteLocked(DeviceExtension, Brightness, Level);
+            Changed = NT_SUCCESS(Status) && Level != Brightness->Current;
+            if (Changed)
+                Brightness->Current = Level;
+            DPRINT1("Panel is on again, brightness %u%%: 0x%08lx\n", Level, Status);
+        }
         KeReleaseMutex(&Brightness->Lock, FALSE);
 
-        if (!NT_SUCCESS(Status))
-            DPRINT1("Could not restore the panel brightness: 0x%08lx\n", Status);
         if (Changed)
             MonitorBrightnessChanged(DeviceExtension, Level);
     }
@@ -904,15 +905,12 @@ MonitorBrightnessPowerUp(
 {
     PIO_WORKITEM WorkItem;
 
+    InterlockedExchange(&DeviceExtension->PanelOff, FALSE);
     if (!DeviceExtension->Brightness)
-    {
-        InterlockedExchange(&DeviceExtension->PanelOff, FALSE);
         return;
-    }
     WorkItem = IoAllocateWorkItem(DeviceExtension->DeviceObject);
     if (!WorkItem || !NT_SUCCESS(IoAcquireRemoveLock(&DeviceExtension->RemoveLock, WorkItem)))
     {
-        InterlockedExchange(&DeviceExtension->PanelOff, FALSE);
         if (WorkItem)
             IoFreeWorkItem(WorkItem);
         return;
