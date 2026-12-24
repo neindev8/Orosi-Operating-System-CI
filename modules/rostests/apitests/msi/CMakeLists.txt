@@ -1,5 +1,9 @@
 
-add_executable(msi_apitest basicui.c exeaction.c filesource.c folders.c installdir.c installend.c msgbox.c readaccess.c reboot.c removepatches.c rollback.c testlist.c uiphase.c)
+include_directories(${REACTOS_SOURCE_DIR}/sdk/include/reactos/idl)
+add_rpc_files(client ${REACTOS_SOURCE_DIR}/sdk/include/reactos/idl/msiuser.idl)
+
+add_executable(msi_apitest basicui.c exeaction.c filesource.c folders.c installdir.c installend.c msgbox.c peruser.c readaccess.c reboot.c removepatches.c rollback.c testlist.c uiphase.c userservice.c ${CMAKE_CURRENT_BINARY_DIR}/msiuser_c.c)
 set_module_type(msi_apitest win32cui)
-add_importlibs(msi_apitest msi advapi32 shell32 user32 msvcrt kernel32)
+target_link_libraries(msi_apitest ${PSEH_LIB})
+add_importlibs(msi_apitest msi advapi32 rpcrt4 shell32 user32 ntdll msvcrt kernel32)
 add_rostests_file(TARGET msi_apitest)
