@@ -57,7 +57,7 @@ BOOL is_wow64;
 
 UINT msi_locate_product(LPCWSTR szProduct, MSIINSTALLCONTEXT *context)
 {
-    HKEY hkey = NULL;
+    HKEY hkey = NULL, props;
 
     *context = MSIINSTALLCONTEXT_NONE;
     if (!szProduct) return ERROR_UNKNOWN_PRODUCT;
@@ -65,13 +65,25 @@ UINT msi_locate_product(LPCWSTR szProduct, MSIINSTALLCONTEXT *context)
     if (MSIREG_OpenProductKey(szProduct, NULL, MSIINSTALLCONTEXT_USERMANAGED,
                               &hkey, FALSE) == ERROR_SUCCESS)
         *context = MSIINSTALLCONTEXT_USERMANAGED;
-    else if (MSIREG_OpenProductKey(szProduct, NULL,
-                                   MSIINSTALLCONTEXT_USERUNMANAGED,
-                                   &hkey, FALSE) == ERROR_SUCCESS)
-        *context = MSIINSTALLCONTEXT_USERUNMANAGED;
-    else if (MSIREG_OpenProductKey(szProduct, NULL, MSIINSTALLCONTEXT_MACHINE,
-                                   &hkey, FALSE) == ERROR_SUCCESS)
-        *context = MSIINSTALLCONTEXT_MACHINE;
+    else
+    {
+        HKEY machine;
+
+        if (MSIREG_OpenProductKey(szProduct, NULL, MSIINSTALLCONTEXT_USERUNMANAGED,
+                                  &hkey, FALSE) == ERROR_SUCCESS)
+            *context = MSIINSTALLCONTEXT_USERUNMANAGED;
+
+        /* any program of the user can write that key, it does not hide the product of the machine */
+        if (*context != MSIINSTALLCONTEXT_NONE &&
+            MSIREG_OpenInstallProps(szProduct, MSIINSTALLCONTEXT_USERUNMANAGED, NULL, &props, FALSE) == ERROR_SUCCESS)
+            RegCloseKey(props);
+        else if (MSIREG_OpenProductKey(szProduct, NULL, MSIINSTALLCONTEXT_MACHINE,
+                                       &machine, FALSE) == ERROR_SUCCESS)
+        {
+            RegCloseKey(machine);
+            *context = MSIINSTALLCONTEXT_MACHINE;
+        }
+    }
 
     RegCloseKey(hkey);
 
