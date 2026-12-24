@@ -25,6 +25,7 @@
 
 #include "wine/debug.h"
 #include "msiexec_internal.h"
+#include "userproducts.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(msiexec);
 
@@ -122,6 +123,8 @@ static BOOL StartServiceThread(void)
 
 static void WINAPI ServiceMain(DWORD argc, LPSTR *argv)
 {
+    DWORD error;
+
     hstatus = RegisterServiceCtrlHandlerA("MSIServer", ServiceCtrlHandler);
     if (!hstatus)
     {
@@ -147,8 +150,14 @@ static void WINAPI ServiceMain(DWORD argc, LPSTR *argv)
         return;
     }
 
+    error = StartUserProductServer();
+    if (error)
+        report_error("Failed to start the RPC server: %lu\n", error);
+
     UpdateSCMStatus(SERVICE_RUNNING, NO_ERROR, 0);
     WaitForSingleObject(thread, INFINITE);
+    if (!error)
+        StopUserProductServer();
     UpdateSCMStatus(SERVICE_STOPPED, NO_ERROR, 0);
 }
 

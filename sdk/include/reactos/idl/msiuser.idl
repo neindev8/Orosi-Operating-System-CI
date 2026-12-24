@@ -1,0 +1,121 @@
+/*
+ * Windows Installer service: products that a user installs for themselves
+ *
+ * The wire format is Orosi's own. The user is always the caller of the function.
+ */
+
+#include <ms-dtyp.idl>
+
+cpp_quote("#define MSIUSER_ENDPOINT L\"OrosiMsiUser\"")
+cpp_quote("#define MSIUSER_MAX_STRING 1024")
+cpp_quote("#define MSIUSER_MAX_PATH 32767")
+cpp_quote("#define MSIUSER_MAX_BATCH 256")
+
+/* Length counts characters, without a terminator */
+typedef struct _MSIUSER_STRING
+{
+    [range(0, 1024)] DWORD Length;
+    [size_is(Length)] WCHAR *Buffer;
+} MSIUSER_STRING;
+
+typedef struct _MSIUSER_PATH
+{
+    [range(0, 32767)] DWORD Length;
+    [size_is(Length)] WCHAR *Buffer;
+} MSIUSER_PATH;
+
+typedef enum _MSIUSER_PLATFORM
+{
+    MsiUserPlatformX86 = 0,
+    MsiUserPlatformX64 = 1
+} MSIUSER_PLATFORM;
+
+cpp_quote("#define MSIUSER_NO_REMOVE 0x1")
+cpp_quote("#define MSIUSER_NO_REPAIR 0x2")
+cpp_quote("#define MSIUSER_NO_MODIFY 0x4")
+cpp_quote("#define MSIUSER_SYSTEM_COMPONENT 0x8")
+cpp_quote("#define MSIUSER_FLAGS 0xF")
+
+typedef struct _MSIUSER_PRODUCT
+{
+    GUID ProductCode;
+    GUID UpgradeCode;           /* all zero: none */
+    MSIUSER_PLATFORM Platform;
+    DWORD Flags;                /* MSIUSER_* */
+    DWORD Language;
+    DWORD Version;
+    MSIUSER_STRING DisplayName;
+    MSIUSER_STRING DisplayVersion;
+    MSIUSER_STRING Publisher;
+    MSIUSER_STRING Comments;
+    MSIUSER_STRING Contact;
+    MSIUSER_STRING HelpLink;
+    MSIUSER_STRING HelpTelephone;
+    MSIUSER_STRING InstallLocation;
+    MSIUSER_STRING InstallSource;
+    MSIUSER_STRING Readme;
+    MSIUSER_STRING Size;
+    MSIUSER_STRING UrlInfoAbout;
+    MSIUSER_STRING UrlUpdateInfo;
+    MSIUSER_STRING AuthorizedCdfPrefix;
+    MSIUSER_STRING ProductId;
+    MSIUSER_STRING RegOwner;
+    MSIUSER_STRING RegCompany;
+    MSIUSER_PATH Package;       /* the service copies it */
+} MSIUSER_PRODUCT;
+
+cpp_quote("#define MSIUSER_COMPONENT_REMOVE 0x1")
+cpp_quote("#define MSIUSER_COMPONENT_PERMANENT 0x2")
+
+typedef struct _MSIUSER_COMPONENT
+{
+    GUID ComponentId;
+    DWORD Flags;                /* MSIUSER_COMPONENT_* */
+    MSIUSER_PATH KeyPath;
+} MSIUSER_COMPONENT;
+
+typedef struct _MSIUSER_FEATURE
+{
+    MSIUSER_STRING Name;
+    MSIUSER_PATH Components;
+} MSIUSER_FEATURE;
+
+[
+    uuid(b1f0c2a6-6d1e-4f0b-9b52-0e6c7a4d8f31),
+    version(1.0),
+    pointer_default(unique)
+]
+interface IMsiUser
+{
+    /* Function 0: writes everything about the product, or nothing */
+    DWORD
+    __stdcall
+    RMsiUserRegisterProduct(
+        [in] handle_t hBinding,
+        [in, ref] MSIUSER_PRODUCT *Product);
+
+    /* Function 1 */
+    DWORD
+    __stdcall
+    RMsiUserSetComponents(
+        [in] handle_t hBinding,
+        [in, ref] GUID *ProductCode,
+        [in, range(1, 256)] DWORD Count,
+        [in, ref, size_is(Count)] MSIUSER_COMPONENT *Components);
+
+    /* Function 2 */
+    DWORD
+    __stdcall
+    RMsiUserSetFeatures(
+        [in] handle_t hBinding,
+        [in, ref] GUID *ProductCode,
+        [in, range(1, 256)] DWORD Count,
+        [in, ref, size_is(Count)] MSIUSER_FEATURE *Features);
+
+    /* Function 3: also removes the copy of the package and the remaining components */
+    DWORD
+    __stdcall
+    RMsiUserRemoveProduct(
+        [in] handle_t hBinding,
+        [in, ref] GUID *ProductCode);
+}
