@@ -169,6 +169,17 @@ static BOOL set_value(PCWSTR path, PCWSTR name, REGSAM view, PCWSTR value)
     return !r;
 }
 
+static BOOL set_number(PCWSTR path, PCWSTR name, REGSAM view, DWORD value)
+{
+    HKEY key;
+    LONG r;
+
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, path, 0, NULL, 0, KEY_WRITE | view, NULL, &key, NULL)) return FALSE;
+    r = RegSetValueExW(key, name, 0, REG_DWORD, (const BYTE *)&value, sizeof(value));
+    RegCloseKey(key);
+    return !r;
+}
+
 static void delete_key(PCWSTR path, REGSAM view)
 {
     HKEY key;
@@ -549,6 +560,7 @@ static void test_upgrade_codes(HANDLE user)
     StringCbPrintfW(path, sizeof(path), L"%ls\\InstallProperties", other);
     set_value(path, L"DisplayVersion", KEY_WOW64_64KEY, L"2.0");
     set_value(path, L"UninstallString", KEY_WOW64_64KEY, L"MsiExec.exe /X" ENTRY_GUID);
+    set_number(path, L"WindowsInstaller", KEY_WOW64_64KEY, 1);
     set_value(path, L"UpgradeCode", KEY_WOW64_64KEY, L"200000E7" CODE_TAIL);
     for (i = 0; i < ARRAYSIZE(names); i++)
         set_value(path, names[i], KEY_WOW64_64KEY, L"");
@@ -567,6 +579,7 @@ static void test_upgrade_codes(HANDLE user)
     delete_key(other, KEY_WOW64_64KEY);
     set_value(path, L"DisplayVersion", KEY_WOW64_64KEY, L"4.0");
     set_value(path, L"UninstallString", KEY_WOW64_64KEY, L"MsiExec.exe /X" ENTRY_GUID);
+    set_number(path, L"WindowsInstaller", KEY_WOW64_64KEY, 1);
     SetThreadToken(NULL, user);
     ok((r = register_code(3, L"3.0")) == ERROR_ACCESS_DENIED, "Third code: %lu\n", r);
     ok(get_value(UNINSTALL ENTRY_GUID, L"DisplayVersion", KEY_WOW64_32KEY, value) && !wcscmp(value, L"4.0"),
@@ -582,6 +595,28 @@ static void test_upgrade_codes(HANDLE user)
     ok(!key_exists(UNINSTALL ENTRY_GUID, KEY_READ | KEY_WOW64_32KEY), "An uninstall entry is there\n");
     delete_closed_key(UPGRADE_CODES L"300000E7" CODE_TAIL);
     delete_key(UPGRADE_CODES L"200000E7" CODE_TAIL, KEY_WOW64_64KEY);
+}
+
+static void test_no_remove(HANDLE user)
+{
+    MSIUSER_PRODUCT product;
+    WCHAR value[MAX_PATH];
+    DWORD r;
+
+    init_product(&product, Package);
+    product.Flags = MSIUSER_NO_REMOVE;
+    SetThreadToken(NULL, user);
+    ok(!(r = register_product(&product)), "Register: %lu\n", r);
+    ok(!get_value(UNINSTALL ENTRY_GUID, L"UninstallString", KEY_WOW64_32KEY, value), "Removal command: '%ls'\n", value);
+    ok(!(r = register_product(&product)), "Register again: %lu\n", r);
+    RevertToSelf();
+
+    set_value(UNINSTALL ENTRY_GUID, L"UninstallString", KEY_WOW64_32KEY, L"MsiExec.exe /X" ENTRY_GUID);
+    SetThreadToken(NULL, user);
+    ok((r = register_product(&product)) == ERROR_ALREADY_EXISTS, "NoRemove with a removal command: %lu\n", r);
+    ok(!(r = remove_product(&Product)), "Remove: %lu\n", r);
+    RevertToSelf();
+    delete_key(UNINSTALL ENTRY_GUID, KEY_WOW64_32KEY);
 }
 
 /* The first package on a new system */
@@ -975,6 +1010,7 @@ START_TEST(userservice)
     test_values(user);
     test_registration(user);
     test_upgrade_codes(user);
+    test_no_remove(user);
     test_no_folder(user);
     test_others(user);
     test_large(user);
