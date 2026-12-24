@@ -215,7 +215,7 @@ static BOOL HCR_RegGetDefaultIconW(HKEY hkey, LPWSTR szDest, DWORD len, int* pic
 {
     DWORD dwType, size = len * sizeof(WCHAR);
     WCHAR sTemp[MAX_PATH];
-    WCHAR sNum[5];
+    WCHAR sNum[12];
 
     if (!RegQueryValueExW(hkey, NULL, 0, &dwType, (LPBYTE)szDest, &size))
     {
@@ -224,7 +224,7 @@ static BOOL HCR_RegGetDefaultIconW(HKEY hkey, LPWSTR szDest, DWORD len, int* pic
         ExpandEnvironmentStringsW(szDest, sTemp, MAX_PATH);
         lstrcpynW(szDest, sTemp, len);
       }
-      if (ParseFieldW (szDest, 2, sNum, 5))
+      if (ParseFieldW (szDest, 2, sNum, 12))
           *picon_idx = wcstol(sNum, NULL, 10);
       else
           *picon_idx=0; /* sometimes the icon number is missing */
@@ -239,7 +239,7 @@ static BOOL HCR_RegGetDefaultIconA(HKEY hkey, LPSTR szDest, DWORD len, int* pico
 {
 	DWORD dwType;
 	char sTemp[MAX_PATH];
-	char  sNum[5];
+	char  sNum[12];
 
 	if (!RegQueryValueExA(hkey, NULL, 0, &dwType, (LPBYTE)szDest, &len))
 	{
@@ -248,7 +248,7 @@ static BOOL HCR_RegGetDefaultIconA(HKEY hkey, LPSTR szDest, DWORD len, int* pico
 	    ExpandEnvironmentStringsA(szDest, sTemp, MAX_PATH);
 	    lstrcpynA(szDest, sTemp, len);
 	  }
-	  if (ParseFieldA (szDest, 2, sNum, 5))
+	  if (ParseFieldA (szDest, 2, sNum, 12))
              *picon_idx=atoi(sNum);
           else
              *picon_idx=0; /* sometimes the icon number is missing */
@@ -727,7 +727,7 @@ static BOOL HCR_RegGetIconW(HKEY hkey, LPWSTR szDest, LPCWSTR szName, DWORD len,
 {
     DWORD dwType, size = len * sizeof(WCHAR);
     WCHAR sTemp[MAX_PATH];
-    WCHAR sNum[5];
+    WCHAR sNum[12];
 
     if (!RegQueryValueExW(hkey, szName, 0, &dwType, (LPBYTE)szDest, &size))
     {
@@ -751,7 +751,7 @@ static BOOL HCR_RegGetIconA(HKEY hkey, LPSTR szDest, LPCSTR szName, DWORD len, i
 {
 	DWORD dwType;
 	char sTemp[MAX_PATH];
-	char  sNum[5];
+	char  sNum[12];
 
 	if (!RegQueryValueExA(hkey, szName, 0, &dwType, (LPBYTE)szDest, &len))
 	{
@@ -760,7 +760,7 @@ static BOOL HCR_RegGetIconA(HKEY hkey, LPSTR szDest, LPCSTR szName, DWORD len, i
 	    ExpandEnvironmentStringsA(szDest, sTemp, MAX_PATH);
 	    lstrcpynA(szDest, sTemp, len);
 	  }
-	  if (ParseFieldA (szDest, 2, sNum, 5))
+	  if (ParseFieldA (szDest, 2, sNum, 12))
              *picon_idx=atoi(sNum);
           else
              *picon_idx=0; /* sometimes the icon number is missing */

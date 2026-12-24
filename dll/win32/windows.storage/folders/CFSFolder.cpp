@@ -459,8 +459,8 @@ HRESULT CFSExtractIcon_CreateInstance(IShellFolder * psf, LPCITEMIDLIST pidl, RE
         DWORD dwSize = sizeof(wTemp);
         if (hkey && !SHQueryValueExW(hkey, NULL, NULL, NULL, wTemp, &dwSize))
         {
-            WCHAR sNum[5];
-            if (ParseFieldW (wTemp, 2, sNum, 5))
+            WCHAR sNum[12];
+            if (ParseFieldW (wTemp, 2, sNum, 12))
                 icon_idx = _wtoi(sNum);
             else
                 icon_idx = 0; /* sometimes the icon number is missing */
@@ -2583,9 +2583,9 @@ ResolveAssocIcon(LPCWSTR pExtension, LONG generation, ASSOC_ICON *pEntry)
     dwSize = sizeof(pEntry->File);
     if (hkey && !SHQueryValueExW(hkey, NULL, NULL, NULL, pEntry->File, &dwSize))
     {
-        WCHAR sNum[5];
+        WCHAR sNum[12];
 
-        pEntry->Index = ParseFieldW(pEntry->File, 2, sNum, 5) ? _wtoi(sNum) : 0;
+        pEntry->Index = ParseFieldW(pEntry->File, 2, sNum, 12) ? _wtoi(sNum) : 0;
         ParseFieldW(pEntry->File, 1, pEntry->File, _countof(pEntry->File));
         PathUnquoteSpacesW(pEntry->File);
         pEntry->Kind = wcscmp(L"%1", pEntry->File) == 0 ? AssocIconPerInstance : AssocIconPerClass;
