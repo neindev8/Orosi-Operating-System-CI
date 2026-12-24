@@ -80,6 +80,7 @@
 #include "folders/CControlPanelFolder.h"
 #include "folders/CPersonalizationFolder.h"
 #include "folders/CNetCenterFolder.h"
+#include "folders/CProgramsFolder.h"
 #include "folders/CFirewallFolder.h"
 #include "folders/CMyDocsFolder.h"
 #include "folders/CNetFolder.h"

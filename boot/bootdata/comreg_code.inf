@@ -2510,12 +2510,11 @@ HKCR,"CLSID\{7b81be6a-ce2b-4676-a29e-eb907a5126c5}","InfoTip",0x00000000,"Uninst
 HKCR,"CLSID\{7b81be6a-ce2b-4676-a29e-eb907a5126c5}","LocalizedString",0x00000000,"Programs and Features"
 HKCR,"CLSID\{7b81be6a-ce2b-4676-a29e-eb907a5126c5}\DefaultIcon",,0x00000010
 HKCR,"CLSID\{7b81be6a-ce2b-4676-a29e-eb907a5126c5}\DefaultIcon","",0x00020000,"%%SystemRoot%%\system32\appwiz.cpl,-1500"
-HKCR,"CLSID\{7b81be6a-ce2b-4676-a29e-eb907a5126c5}\Shell",,0x00000010
-HKCR,"CLSID\{7b81be6a-ce2b-4676-a29e-eb907a5126c5}\Shell\Open",,0x00000010
-HKCR,"CLSID\{7b81be6a-ce2b-4676-a29e-eb907a5126c5}\Shell\Open\Command",,0x00000010
-HKCR,"CLSID\{7b81be6a-ce2b-4676-a29e-eb907a5126c5}\Shell\Open\Command","",0x00020000,"%%SystemRoot%%\system32\rundll32.exe shell32.dll,Control_RunDLL appwiz.cpl"
+HKCR,"CLSID\{7b81be6a-ce2b-4676-a29e-eb907a5126c5}\InprocServer32",,0x00000010
+HKCR,"CLSID\{7b81be6a-ce2b-4676-a29e-eb907a5126c5}\InprocServer32","",0x00020000,"%%SystemRoot%%\system32\shell32.dll"
+HKCR,"CLSID\{7b81be6a-ce2b-4676-a29e-eb907a5126c5}\InprocServer32","ThreadingModel",0x00000000,"Apartment"
 HKCR,"CLSID\{7b81be6a-ce2b-4676-a29e-eb907a5126c5}\ShellFolder",,0x00000010
-HKCR,"CLSID\{7b81be6a-ce2b-4676-a29e-eb907a5126c5}\ShellFolder","Attributes",0x00010001,0x00000000
+HKCR,"CLSID\{7b81be6a-ce2b-4676-a29e-eb907a5126c5}\ShellFolder","Attributes",0x00010001,0x28000004
 HKCR,"CLSID\{7BA4C740-9E81-11CF-99D3-00AA004AE837}",,0x00000010
 HKCR,"CLSID\{7BA4C740-9E81-11CF-99D3-00AA004AE837}","",0x00000000,"ReactOS SendTo Object Service"
 HKCR,"CLSID\{7BA4C740-9E81-11CF-99D3-00AA004AE837}","flags",0x00010001,0x00000001

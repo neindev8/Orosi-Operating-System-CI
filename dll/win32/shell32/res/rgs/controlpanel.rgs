@@ -523,16 +523,13 @@ HKCR
 			val InfoTip = s 'Uninstall or change programs on your computer.'
 			val LocalizedString = s 'Programs and Features'
 			DefaultIcon = e '%%SystemRoot%%\system32\appwiz.cpl,-1500'
-			Shell
+			InprocServer32 = s '%MODULE%'
 			{
-				Open
-				{
-					Command = e '%%SystemRoot%%\system32\rundll32.exe shell32.dll,Control_RunDLL appwiz.cpl'
-				}
+				val ThreadingModel = s 'Apartment'
 			}
 			ShellFolder
 			{
-				val Attributes = d '0'
+				val Attributes = d '671088644'
 			}
 		}
 	}
