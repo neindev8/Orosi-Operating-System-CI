@@ -446,6 +446,8 @@ DWORD WINAPI load_thread(void* parameter)
 
 void refresh(Page& page)
 {
+    if (page.stop.stop_requested())
+        return;
     if (page.loading)
     {
         page.refresh_again = true;
