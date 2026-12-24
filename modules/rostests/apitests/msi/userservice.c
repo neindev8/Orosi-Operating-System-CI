@@ -561,6 +561,18 @@ static void test_upgrade_codes(HANDLE user)
        "Uninstall entry of the other user: '%ls'\n", value);
     RevertToSelf();
     ok(!key_exists(user_path(L"Products\\" ENTRY_SQUASHED), VIEW64), "The product is registered\n");
+
+    /* the other user has installed it without the service */
+    delete_key(other, KEY_WOW64_64KEY);
+    set_value(path, L"DisplayVersion", KEY_WOW64_64KEY, L"4.0");
+    SetThreadToken(NULL, user);
+    ok((r = register_code(3, L"3.0")) == ERROR_ACCESS_DENIED, "Third code: %lu\n", r);
+    ok(get_value(UNINSTALL ENTRY_GUID, L"DisplayVersion", KEY_WOW64_32KEY, value) && !wcscmp(value, L"4.0"),
+       "Uninstall entry of the other user: '%ls'\n", value);
+    ok(!(r = register_code(2, L"1.0")), "Second code: %lu\n", r);
+    ok(!(r = remove_product(&Product)), "Remove: %lu\n", r);
+    ok(has_code(2), "The code of the other user is gone\n");
+    RevertToSelf();
     delete_key(other, KEY_WOW64_64KEY);
     delete_key(USERDATA L"S-1-5-21-1-2-3-1000", KEY_WOW64_64KEY);
     delete_key(UNINSTALL ENTRY_GUID, KEY_WOW64_32KEY);

@@ -387,6 +387,22 @@ static void test_shared_upgrade_code(PCWSTR package)
     ok(r == ERROR_SUCCESS, "Removal of the first product: %u\n", r);
 }
 
+static void test_elevated_first(HANDLE token, PCWSTR package)
+{
+    WCHAR value[MAX_PATH];
+    UINT r;
+
+    r = MsiInstallProductW(package, L"ACTION=INSTALL");
+    ok(r == ERROR_SUCCESS, "Install: %u\n", r);
+    ok(get_string(INSTALLER_KEY L"UpgradeCodes\\" UPGRADE_SQUASHED, SQUASHED, KEY_WOW64_64KEY, value, sizeof(value)),
+       "The product has no upgrade code\n");
+    r = run_as(token, package, L"REMOVE=ALL");
+    ok(r == ERROR_SUCCESS, "Removal: %u\n", r);
+    ok(MsiQueryProductStateW(PRODUCT) == INSTALLSTATE_UNKNOWN, "The product is there\n");
+    ok(!get_string(INSTALLER_KEY L"UpgradeCodes\\" UPGRADE_SQUASHED, SQUASHED, KEY_WOW64_64KEY, value, sizeof(value)),
+       "The product still has its upgrade code\n");
+}
+
 static void test_user_before_machine(HANDLE token, PCWSTR package)
 {
     static const WCHAR machine_product[] = L"Software\\Classes\\Installer\\Products\\" SQUASHED;
@@ -456,6 +472,7 @@ START_TEST(peruser)
         {
             skip("Windows Installer\n");
         }
+        test_elevated_first(token, package);
         test_user_before_machine(token, package);
         r = run_as(token, package, L"ALLUSERS=2");
         ok(r == ERROR_INSTALL_FAILURE, "ALLUSERS=2: %u\n", r);
