@@ -13,7 +13,7 @@ EXTERN_C const CLSID CLSID_ProgramsAndFeatures =
 /* Sent to the page with a MSG of the browser; TRUE when the page used it */
 #define WM_PF_KEY (WM_APP + 0x40)
 
-typedef HWND (WINAPI *PFN_CREATE_PROGRAMS_VIEW)(HWND hwndParent, const RECT *prc);
+typedef HWND (WINAPI *PFN_CREATE_PROGRAMS_VIEW)(HWND hwndParent, const RECT *prc, IShellBrowser *psb);
 
 class CProgramsView :
     public CComObjectRootEx<CComMultiThreadModelNoCS>,
@@ -95,7 +95,7 @@ public:
             (PFN_CREATE_PROGRAMS_VIEW)GetProcAddress(s_hAppwiz, "ProgramsAndFeaturesCreateView") : NULL;
         if (!pfnCreate)
             return E_FAIL;
-        m_hwnd = pfnCreate(hParent, &rc);
+        m_hwnd = pfnCreate(hParent, &rc, psb);
         if (!m_hwnd)
             return E_FAIL;
         *phWnd = m_hwnd;

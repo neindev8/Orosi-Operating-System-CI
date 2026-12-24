@@ -16,6 +16,7 @@
 
 #include <commctrl.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <shlwapi.h>
 #include <windowsx.h>
 
@@ -34,6 +35,7 @@ namespace {
 
 constexpr wchar_t window_class[] = L"OrosiProgramsAndFeatures";
 constexpr UINT WM_INVENTORY = WM_APP + 1;
+constexpr UINT WM_PF_HOME = WM_APP + 2;
 constexpr int column_count = 5;
 
 enum : int
@@ -97,6 +99,7 @@ struct Page
     bool refresh_again = false;
     bool destroyed = false;
     int depth = 0;
+    IShellBrowser* browser = nullptr; /* set when the page is a view of an Explorer window */
     Page() = default;
     Page(const Page&) = delete;
     ~Page()
@@ -110,6 +113,8 @@ struct Page
         DeleteObject(font);
         DeleteObject(bold);
         DeleteObject(big);
+        if (browser)
+            browser->Release();
     }
 
     int scale(int value) const { return MulDiv(value, dpi, 96); }
@@ -862,7 +867,13 @@ LRESULT on_notify(Page& page, NMHDR* header)
     else if (header->code == NM_CLICK || header->code == NM_RETURN)
     {
         if (header->idFrom == ctl_home)
-            ShellExecuteW(page.window, nullptr, L"control.exe", nullptr, nullptr, SW_SHOWNORMAL);
+        {
+            /* Posted: browsing destroys this view and with it the link being handled */
+            if (page.browser)
+                PostMessageW(page.window, WM_PF_HOME, 0, 0);
+            else
+                ShellExecuteW(page.window, nullptr, L"control.exe", nullptr, nullptr, SW_SHOWNORMAL);
+        }
         else if (header->idFrom == ctl_features)
             ShellExecuteW(page.window, nullptr, L"OptionalFeatures.exe", nullptr, nullptr, SW_SHOWNORMAL);
         else if (header->idFrom == ctl_details)
@@ -991,6 +1002,18 @@ LRESULT CALLBACK view_proc(HWND window, UINT message, WPARAM wparam, LPARAM lpar
         MSG& key = *reinterpret_cast<MSG*>(lparam);
         result = page_key(*page, key) || (IsChild(window, key.hwnd) && IsDialogMessageW(window, &key));
     }
+    else if (message == WM_PF_HOME)
+    {
+        PIDLIST_ABSOLUTE pidl = nullptr;
+        IShellBrowser* browser = page->browser;
+        if (browser && SUCCEEDED(SHGetSpecialFolderLocation(window, CSIDL_CONTROLS, &pidl)))
+        {
+            browser->AddRef();
+            browser->BrowseObject(pidl, SBSP_SAMEBROWSER | SBSP_ABSOLUTE);
+            browser->Release();
+            ILFree(pidl);
+        }
+    }
     else if (message != WM_GETMINMAXINFO && message != WM_CLOSE && message != WM_ACTIVATE)
     {
         result = window_proc(window, message, wparam, lparam);
@@ -1009,7 +1032,7 @@ LRESULT CALLBACK view_proc(HWND window, UINT message, WPARAM wparam, LPARAM lpar
     return result;
 }
 
-HWND create_view(HINSTANCE instance, HWND parent, const RECT& rect)
+HWND create_view(HINSTANCE instance, HWND parent, const RECT& rect, IShellBrowser* browser)
 {
     INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_LISTVIEW_CLASSES | ICC_LINK_CLASS | ICC_STANDARD_CLASSES};
     InitCommonControlsEx(&controls);
@@ -1030,6 +1053,9 @@ HWND create_view(HINSTANCE instance, HWND parent, const RECT& rect)
     if (!RegisterClassExW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
         return nullptr;
 
+    page->browser = browser;
+    if (browser)
+        browser->AddRef();
     Page* raw = page.release(); /* view_proc frees it */
     HWND window = CreateWindowExW(WS_EX_CONTROLPARENT, view_class, nullptr,
                                   WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, rect.left, rect.top,
@@ -1119,11 +1145,11 @@ extern "C" void ShowProgramsAndFeatures(HINSTANCE instance)
 }
 
 /* The page as a child of an Explorer window (shell32, the Programs and Features folder) */
-extern "C" HWND WINAPI ProgramsAndFeaturesCreateView(HWND parent, const RECT* rect)
+extern "C" HWND WINAPI ProgramsAndFeaturesCreateView(HWND parent, const RECT* rect, IShellBrowser* browser)
 {
     try
     {
-        return create_view(hApplet, parent, *rect);
+        return create_view(hApplet, parent, *rect, browser);
     }
     catch (...)
     {
