@@ -961,7 +961,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
 }
 
 constexpr wchar_t view_class[] = L"OrosiProgramsAndFeaturesView";
-constexpr UINT WM_PF_KEY = WM_APP + 0x40;
+constexpr UINT WM_PF_EDITKEY = WM_APP + 3;
 
 /* The keys both hosts share; true when the message is used up */
 bool page_key(Page& page, MSG& message)
@@ -999,10 +999,14 @@ LRESULT CALLBACK view_proc(HWND window, UINT message, WPARAM wparam, LPARAM lpar
 
     ++page->depth;
     LRESULT result = 0;
-    if (message == WM_PF_KEY)
+    if (message == WM_PF_EDITKEY)
     {
-        MSG& key = *reinterpret_cast<MSG*>(lparam);
-        result = page_key(*page, key) || (IsChild(window, key.hwnd) && IsDialogMessageW(window, &key));
+        if (wparam == VK_F5)
+            refresh(*page);
+        else if (wparam == VK_ESCAPE)
+            SetDlgItemTextW(window, ctl_search, L"");
+        else if (wparam == VK_TAB)
+            SetFocus(GetNextDlgTabItem(window, page->item(ctl_search), GetKeyState(VK_SHIFT) < 0));
     }
     else if (message == WM_PF_HOME)
     {
@@ -1032,6 +1036,21 @@ LRESULT CALLBACK view_proc(HWND window, UINT message, WPARAM wparam, LPARAM lpar
     if (--page->depth == 0 && page->destroyed)
         delete page;
     return result;
+}
+
+/* Explorer dispatches an edit control's keys without asking the view */
+LRESULT CALLBACK search_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR id, DWORD_PTR)
+{
+    if (message == WM_KEYDOWN && (wparam == VK_TAB || wparam == VK_ESCAPE || wparam == VK_F5))
+    {
+        SendMessageW(GetParent(window), WM_PF_EDITKEY, wparam, 0);
+        return 0;
+    }
+    if (message == WM_CHAR && (wparam == VK_TAB || wparam == VK_ESCAPE))
+        return 0;
+    if (message == WM_NCDESTROY)
+        RemoveWindowSubclass(window, search_proc, id);
+    return DefSubclassProc(window, message, wparam, lparam);
 }
 
 HWND create_view(HINSTANCE instance, HWND parent, const RECT& rect, IShellBrowser* browser)
@@ -1064,6 +1083,7 @@ HWND create_view(HINSTANCE instance, HWND parent, const RECT& rect, IShellBrowse
                                   rect.right - rect.left, rect.bottom - rect.top, parent, nullptr, instance, raw);
     if (window)
     {
+        SetWindowSubclass(raw->item(ctl_search), search_proc, 0, 0);
         update_commands(*raw);
         refresh(*raw);
     }
@@ -1157,4 +1177,29 @@ extern "C" HWND WINAPI ProgramsAndFeaturesCreateView(HWND parent, const RECT* re
     {
         return nullptr;
     }
+}
+
+/* A key from the hosting browser; TRUE when the page used it */
+extern "C" BOOL WINAPI ProgramsAndFeaturesTranslateKey(HWND view, MSG* message)
+{
+    wchar_t name[ARRAYSIZE(view_class) + 1];
+    if (!message || GetWindowThreadProcessId(view, nullptr) != GetCurrentThreadId() ||
+        !GetClassNameW(view, name, ARRAYSIZE(name)) || wcscmp(name, view_class))
+        return FALSE;
+    Page* page = reinterpret_cast<Page*>(GetWindowLongPtrW(view, GWLP_USERDATA));
+    if (!page)
+        return FALSE;
+
+    ++page->depth;
+    BOOL used = FALSE;
+    try
+    {
+        used = page_key(*page, *message) || (IsChild(view, message->hwnd) && IsDialogMessageW(view, message));
+    }
+    catch (...)
+    {
+    }
+    if (--page->depth == 0 && page->destroyed)
+        delete page;
+    return used;
 }

@@ -10,10 +10,8 @@
 EXTERN_C const CLSID CLSID_ProgramsAndFeatures =
     { 0x7b81be6a, 0xce2b, 0x4676, { 0xa2, 0x9e, 0xeb, 0x90, 0x7a, 0x51, 0x26, 0xc5 } };
 
-/* Sent to the page with a MSG of the browser; TRUE when the page used it */
-#define WM_PF_KEY (WM_APP + 0x40)
-
 typedef HWND (WINAPI *PFN_CREATE_PROGRAMS_VIEW)(HWND hwndParent, const RECT *prc, IShellBrowser *psb);
+typedef BOOL (WINAPI *PFN_PROGRAMS_VIEW_KEY)(HWND hwndView, MSG *pmsg);
 
 class CProgramsView :
     public CComObjectRootEx<CComMultiThreadModelNoCS>,
@@ -22,9 +20,10 @@ class CProgramsView :
 private:
     HWND m_hwnd;
     FOLDERSETTINGS m_fs;
+    PFN_PROGRAMS_VIEW_KEY m_pfnKey;
 
 public:
-    CProgramsView() : m_hwnd(NULL)
+    CProgramsView() : m_hwnd(NULL), m_pfnKey(NULL)
     {
         ZeroMemory(&m_fs, sizeof(m_fs));
     }
@@ -43,7 +42,7 @@ public:
     STDMETHOD(TranslateAccelerator)(MSG *pmsg) override
     {
         if (m_hwnd && pmsg && (pmsg->hwnd == m_hwnd || ::IsChild(m_hwnd, pmsg->hwnd)) &&
-            ::SendMessageW(m_hwnd, WM_PF_KEY, 0, (LPARAM)pmsg))
+            m_pfnKey(m_hwnd, pmsg))
         {
             return S_OK;
         }
@@ -61,7 +60,7 @@ public:
         if (m_hwnd)
         {
             MSG msg = { m_hwnd, WM_KEYDOWN, VK_F5 };
-            ::SendMessageW(m_hwnd, WM_PF_KEY, 0, (LPARAM)&msg);
+            m_pfnKey(m_hwnd, &msg);
         }
         return S_OK;
     }
@@ -93,7 +92,9 @@ public:
         }
         PFN_CREATE_PROGRAMS_VIEW pfnCreate = s_hAppwiz ?
             (PFN_CREATE_PROGRAMS_VIEW)GetProcAddress(s_hAppwiz, "ProgramsAndFeaturesCreateView") : NULL;
-        if (!pfnCreate)
+        m_pfnKey = s_hAppwiz ?
+            (PFN_PROGRAMS_VIEW_KEY)GetProcAddress(s_hAppwiz, "ProgramsAndFeaturesTranslateKey") : NULL;
+        if (!pfnCreate || !m_pfnKey)
             return E_FAIL;
         m_hwnd = pfnCreate(hParent, &rc, psb);
         if (!m_hwnd)

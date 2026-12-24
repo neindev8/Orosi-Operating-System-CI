@@ -614,6 +614,8 @@ HKCU,"Keyboard Layout\Preload"
 HKLM,"SYSTEM\CurrentControlSet\Services\DiagData"
 HKLM,"SOFTWARE\Orosi\DiagnosticData"
 HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection","AllowTelemetry"
+; The page now opens inside Control Panel, not through this verb
+HKLM,"SOFTWARE\Classes\CLSID\{7b81be6a-ce2b-4676-a29e-eb907a5126c5}\Shell"
 
 ; Files and directories of such a component, named relative to the system root.
 ; A second field of "dir" removes a directory and everything under it.
