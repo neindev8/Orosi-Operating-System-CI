@@ -256,6 +256,11 @@ static void check_folder(PCWSTR properties, PCWSTR name, int csidl, PCWSTR user_
         SHGetFolderPathW(NULL, CSIDL_LOCAL_APPDATA, NULL, 0, expected);
         StringCbCatW(expected, sizeof(expected), user_folder);
     }
+    else if (csidl == CSIDL_PROGRAM_FILES && ExpandEnvironmentStringsW(L"%ProgramW6432%\\", expected, ARRAYSIZE(expected)) &&
+             expected[0] != L'%')
+    {
+        /* a 32-bit program gets the x86 folder for the CSIDL */
+    }
     else
     {
         SHGetFolderPathW(NULL, csidl, NULL, 0, expected);
@@ -382,6 +387,32 @@ static void test_shared_upgrade_code(PCWSTR package)
     ok(r == ERROR_SUCCESS, "Removal of the first product: %u\n", r);
 }
 
+static void test_user_before_machine(HANDLE token, PCWSTR package)
+{
+    static const WCHAR machine_product[] = L"Software\\Classes\\Installer\\Products\\" SQUASHED;
+    HKEY key;
+    LONG res;
+    UINT r;
+
+    r = run_as(token, package, L"ACTION=INSTALL");
+    ok(r == ERROR_SUCCESS, "Install: %u\n", r);
+    res = RegCreateKeyExW(HKEY_LOCAL_MACHINE, machine_product, 0, NULL, 0, KEY_ALL_ACCESS | KEY_WOW64_64KEY, NULL, &key, NULL);
+    ok(!res, "Key of the machine: %ld\n", res);
+    if (!res)
+    {
+        RegSetValueExW(key, L"ProductName", 0, REG_SZ, (const BYTE *)L"machine", sizeof(L"machine"));
+        RegCloseKey(key);
+    }
+    r = run_as(token, package, L"REMOVE=ALL");
+    ok(r == ERROR_SUCCESS, "Removal: %u\n", r);
+    ok(!key_exists(HKEY_CURRENT_USER, USER_PRODUCT, 0), "The product of the user is still there\n");
+    ok(key_exists(HKEY_LOCAL_MACHINE, machine_product, KEY_WOW64_64KEY), "The product of the machine is gone\n");
+    res = RegDeleteKeyExW(HKEY_LOCAL_MACHINE, machine_product, KEY_WOW64_64KEY, 0);
+    ok(!res, "Key of the machine is not removed: %ld\n", res);
+    if (MsiQueryProductStateW(PRODUCT) != INSTALLSTATE_UNKNOWN)
+        MsiConfigureProductW(PRODUCT, 0, INSTALLSTATE_ABSENT);
+}
+
 START_TEST(peruser)
 {
     WCHAR temp[MAX_PATH], package[MAX_PATH];
@@ -425,6 +456,7 @@ START_TEST(peruser)
         {
             skip("Windows Installer\n");
         }
+        test_user_before_machine(token, package);
         r = run_as(token, package, L"ALLUSERS=2");
         ok(r == ERROR_INSTALL_FAILURE, "ALLUSERS=2: %u\n", r);
         ok(MsiQueryProductStateW(PRODUCT) == INSTALLSTATE_UNKNOWN, "ALLUSERS=2: the product is there\n");
