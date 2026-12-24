@@ -469,9 +469,10 @@ static void test_key_without_product(PCWSTR package)
         RegCloseKey(key);
     }
     r = MsiConfigureProductW(PRODUCT, 0, INSTALLSTATE_ABSENT);
-    ok(r == ERROR_SUCCESS, "Removal: %u\n", r);
-    ok(!key_exists(HKEY_LOCAL_MACHINE, L"Software\\Classes\\Installer\\Products\\" SQUASHED, KEY_WOW64_64KEY),
-       "The product of the machine is still there\n");
+    /* on Windows 11 the key hides the product of the machine */
+    ok(r == (is_reactos() ? ERROR_SUCCESS : ERROR_UNKNOWN_PRODUCT), "Removal: %u\n", r);
+    ok(key_exists(HKEY_LOCAL_MACHINE, L"Software\\Classes\\Installer\\Products\\" SQUASHED, KEY_WOW64_64KEY) == !is_reactos(),
+       "The product of the machine\n");
     RegDeleteTreeW(HKEY_CURRENT_USER, USER_PRODUCT);
     if (MsiQueryProductStateW(PRODUCT) != INSTALLSTATE_UNKNOWN)
         MsiConfigureProductW(PRODUCT, 0, INSTALLSTATE_ABSENT);
