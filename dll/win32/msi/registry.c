@@ -346,6 +346,31 @@ UINT MSIREG_DeleteUninstallKey(const WCHAR *product, enum platform platform)
     return r;
 }
 
+/* does the machine or any user still have the product? */
+BOOL msi_product_has_owner(const WCHAR *product)
+{
+    WCHAR squashed_pc[SQUASHED_GUID_SIZE], sid[128], path[256];
+    REGSAM access = KEY_READ | KEY_WOW64_64KEY;
+    BOOL found = FALSE;
+    HKEY users, key;
+    DWORD i, len;
+
+    if (!squash_guid(product, squashed_pc)) return FALSE;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows\\CurrentVersion\\Installer\\UserData",
+                      0, access, &users)) return FALSE;
+    for (i = 0; !found; i++)
+    {
+        len = ARRAY_SIZE(sid);
+        if (RegEnumKeyExW(users, i, sid, &len, NULL, NULL, NULL, NULL)) break;
+        swprintf(path, ARRAY_SIZE(path), L"%s\\Products\\%s\\InstallProperties", sid, squashed_pc);
+        if (RegOpenKeyExW(users, path, 0, access, &key)) continue;
+        RegCloseKey(key);
+        found = TRUE;
+    }
+    RegCloseKey(users);
+    return found;
+}
+
 UINT MSIREG_OpenProductKey(LPCWSTR szProduct, LPCWSTR szUserSid, MSIINSTALLCONTEXT context, HKEY *key, BOOL create)
 {
     HKEY root = HKEY_LOCAL_MACHINE;

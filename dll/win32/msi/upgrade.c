@@ -124,7 +124,9 @@ static UINT ITERATE_FindRelatedProducts(MSIRECORD *rec, LPVOID param)
 
     upgrade_code = MSI_RecordGetString(rec,1);
 
-    rc = MSIREG_OpenUpgradeCodesKey(upgrade_code, &hkey, FALSE);
+    rc = package->Context == MSIINSTALLCONTEXT_MACHINE ?
+         MSIREG_OpenClassesUpgradeCodesKey(upgrade_code, &hkey, FALSE) :
+         MSIREG_OpenUserUpgradeCodesKey(upgrade_code, &hkey, FALSE);
     if (rc != ERROR_SUCCESS)
         return ERROR_SUCCESS;
 
@@ -145,9 +147,11 @@ static UINT ITERATE_FindRelatedProducts(MSIRECORD *rec, LPVOID param)
             TRACE( "looking at index %lu product %s\n", index, debugstr_w(product) );
 
             unsquash_guid(product, productid);
-            if (MSIREG_OpenProductKey(productid, NULL, MSIINSTALLCONTEXT_USERMANAGED, &hukey, FALSE) &&
-                MSIREG_OpenProductKey(productid, NULL, MSIINSTALLCONTEXT_USERUNMANAGED, &hukey, FALSE) &&
-                MSIREG_OpenProductKey(productid, NULL, MSIINSTALLCONTEXT_MACHINE, &hukey, FALSE))
+            if (package->Context == MSIINSTALLCONTEXT_MACHINE)
+                r = MSIREG_OpenProductKey(productid, NULL, MSIINSTALLCONTEXT_MACHINE, &hukey, FALSE);
+            else if ((r = MSIREG_OpenProductKey(productid, NULL, MSIINSTALLCONTEXT_USERMANAGED, &hukey, FALSE)))
+                r = MSIREG_OpenProductKey(productid, NULL, MSIINSTALLCONTEXT_USERUNMANAGED, &hukey, FALSE);
+            if (r)
             {
                 TRACE("product key not found\n");
                 rc = ERROR_SUCCESS;

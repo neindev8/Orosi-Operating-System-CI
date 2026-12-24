@@ -496,12 +496,15 @@ UINT msi_clone_properties( MSIDATABASE *db )
  */
 static UINT set_installed_prop( MSIPACKAGE *package )
 {
+    MSIINSTALLCONTEXT context;
     HKEY hkey;
     UINT r;
 
     if (!package->ProductCode) return ERROR_FUNCTION_FAILED;
 
-    r = MSIREG_OpenUninstallKey( package->ProductCode, package->platform, &hkey, FALSE );
+    r = msi_locate_product( package->ProductCode, &context );
+    if (r == ERROR_SUCCESS)
+        r = MSIREG_OpenInstallProps( package->ProductCode, context, NULL, &hkey, FALSE );
     if (r == ERROR_SUCCESS)
     {
         RegCloseKey( hkey );
@@ -697,6 +700,18 @@ void msi_set_shell_folders( MSIPACKAGE *package )
         PathAddBackslashW( path );
         msi_set_property( package->db, folders[i].property, path, -1 );
     }
+
+    if (machine || !package->allusers_both ||
+        SHGetFolderPathW( NULL, CSIDL_LOCAL_APPDATA, NULL, 0, path ) != S_OK || !PathAppendW( path, L"Programs\\" ))
+    {
+        return;
+    }
+    msi_set_property( package->db, L"ProgramFilesFolder", path, -1 );
+    msi_set_property( package->db, L"ProgramFiles64Folder", path, -1 );
+    if (!PathAppendW( path, L"Common\\" ))
+        return;
+    msi_set_property( package->db, L"CommonFilesFolder", path, -1 );
+    msi_set_property( package->db, L"CommonFiles64Folder", path, -1 );
 }
 #endif
 
@@ -1065,8 +1080,16 @@ void msi_adjust_privilege_properties( MSIPACKAGE *package )
     /* FIXME: this should depend on the user's privileges */
     if (msi_get_property_int( package->db, L"ALLUSERS", 0 ) == 2)
     {
+#ifdef __REACTOS__
+        const WCHAR *allusers = msi_get_property_int( package->db, L"MSIINSTALLPERUSER", 0 ) == 1 ? NULL : L"1";
+
+        TRACE("resetting ALLUSERS property from 2 to %s\n", debugstr_w(allusers));
+        package->allusers_both = 1;
+        msi_set_property( package->db, L"ALLUSERS", allusers, -1 );
+#else
         TRACE("resetting ALLUSERS property from 2 to 1\n");
         msi_set_property( package->db, L"ALLUSERS", L"1", -1 );
+#endif
     }
     msi_set_property( package->db, L"AdminUser", L"1", -1 );
     msi_set_property( package->db, L"Privileged", L"1", -1 );

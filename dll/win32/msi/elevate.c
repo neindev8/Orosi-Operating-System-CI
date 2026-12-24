@@ -40,7 +40,7 @@ static BOOL uac_is_on(void)
     return lua != 0;
 }
 
-static BOOL process_is_administrator(void)
+BOOL msi_process_is_administrator(void)
 {
     SID_IDENTIFIER_AUTHORITY nt = { SECURITY_NT_AUTHORITY };
     TOKEN_ELEVATION_TYPE type = TokenElevationTypeDefault;
@@ -73,7 +73,7 @@ BOOL msi_execute_needs_elevation(MSIPACKAGE *package)
     if (!msi_get_property_int(package->db, L"ALLUSERS", 0))
         return FALSE;
     /* without UAC, "run as" keeps the user's token */
-    return uac_is_on() && !process_is_administrator();
+    return uac_is_on() && !msi_process_is_administrator();
 }
 
 BOOL msi_discard_empty_change(MSIPACKAGE *package)
@@ -84,7 +84,7 @@ BOOL msi_discard_empty_change(MSIPACKAGE *package)
     BOOL repair = reinstall && *reinstall;
 
     free(reinstall);
-    if (repair || package->Context != MSIINSTALLCONTEXT_MACHINE || process_is_administrator())
+    if (repair || package->Context != MSIINSTALLCONTEXT_MACHINE || msi_process_is_administrator())
         return FALSE;
 
     LIST_FOR_EACH_ENTRY(feature, &package->features, MSIFEATURE, entry)
@@ -104,7 +104,7 @@ UINT msi_check_machine_rights(MSIPACKAGE *package, int error)
 {
     MSIRECORD *record;
 
-    if (package->Context != MSIINSTALLCONTEXT_MACHINE || process_is_administrator())
+    if (package->Context != MSIINSTALLCONTEXT_MACHINE || msi_process_is_administrator())
         return ERROR_SUCCESS;
     if ((record = MSI_CreateRecord(1)))
     {
