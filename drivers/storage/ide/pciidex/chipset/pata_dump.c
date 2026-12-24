@@ -38,11 +38,12 @@ PataDumpReadStatus(
 static BOOLEAN
 PataDumpWaitClear(
     _In_ PCHANNEL_DATA_PATA ChanData,
-    _In_ UCHAR Mask)
+    _In_ UCHAR Mask,
+    _In_ ULONG Limit)
 {
     ULONG i;
 
-    for (i = 0; i < ROS_DUMP_POLL_ITERATIONS; i++)
+    for (i = 0; i < Limit; i++)
     {
         if ((PataDumpReadStatus(ChanData) & Mask) == 0)
             return TRUE;
@@ -88,7 +89,7 @@ PataDumpSelectDevice(
               MRES_TF);
     KeStallExecutionProcessor(1);
 
-    if (!PataDumpWaitClear(ChanData, IDE_STATUS_BUSY))
+    if (!PataDumpWaitClear(ChanData, IDE_STATUS_BUSY, ROS_DUMP_POLL_ITERATIONS))
         return STATUS_IO_TIMEOUT;
 
     if (PataDumpReadStatus(ChanData) & IDE_STATUS_ERROR)
@@ -115,7 +116,7 @@ PataDumpPrepare(
     ATA_WRITE(ChanData->Regs.Command, IDE_COMMAND_SET_MULTIPLE, ChanData, MRES_TF);
     KeStallExecutionProcessor(1);
 
-    if (!PataDumpWaitClear(ChanData, IDE_STATUS_BUSY))
+    if (!PataDumpWaitClear(ChanData, IDE_STATUS_BUSY, ROS_DUMP_POLL_ITERATIONS))
         return STATUS_IO_TIMEOUT;
     if (!(PataDumpReadStatus(ChanData) & IDE_STATUS_ERROR))
         DumpContext->SectorsPerDrq = DumpContext->MultiSectorCount;
@@ -206,7 +207,7 @@ PataDumpWrite(
         }
 
         KeStallExecutionProcessor(1);
-        if (!PataDumpWaitClear(ChanData, IDE_STATUS_BUSY))
+        if (!PataDumpWaitClear(ChanData, IDE_STATUS_BUSY, ROS_DUMP_POLL_ITERATIONS))
             return STATUS_IO_TIMEOUT;
 
         if (PataDumpReadStatus(ChanData) & IDE_STATUS_ERROR)
@@ -236,7 +237,7 @@ PataDumpFlush(
               ChanData,
               MRES_TF);
 
-    if (!PataDumpWaitClear(ChanData, IDE_STATUS_BUSY))
+    if (!PataDumpWaitClear(ChanData, IDE_STATUS_BUSY, ROS_DUMP_FLUSH_POLL_ITERATIONS))
         return STATUS_IO_TIMEOUT;
 
     if (PataDumpReadStatus(ChanData) & IDE_STATUS_ERROR)

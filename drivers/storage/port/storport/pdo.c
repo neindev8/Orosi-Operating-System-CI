@@ -408,7 +408,7 @@ static NTSTATUS PortDumpSubmitOnce(_In_ PPORT_DUMP_CONTEXT DumpContext, _In_ UCH
     PFDO_DEVICE_EXTENSION FdoExtension;
     ULONG64 BlockAddress;
     ULONG BlockCount;
-    ULONG Timeout;
+    ULONG Timeout, Limit;
     ULONG Offset, PageLength;
     PVOID Page;
 
@@ -466,7 +466,8 @@ static NTSTATUS PortDumpSubmitOnce(_In_ PPORT_DUMP_CONTEXT DumpContext, _In_ UCH
     if (!MiniportStartIo(&FdoExtension->Miniport, &DumpContext->Srb))
         return STATUS_DEVICE_BUSY;
 
-    for (Timeout = 0; Timeout < ROS_DUMP_POLL_ITERATIONS; Timeout++)
+    Limit = (Function == SRB_FUNCTION_FLUSH) ? ROS_DUMP_FLUSH_POLL_ITERATIONS : ROS_DUMP_POLL_ITERATIONS;
+    for (Timeout = 0; Timeout < Limit; Timeout++)
     {
         PortDumpPollInterrupts(FdoExtension);
         if (InterlockedCompareExchange(&DumpContext->Completed, 0, 0) != 0)

@@ -18,7 +18,7 @@ static NTSTATUS SpiDumpSubmit(_In_ PSCSIPORT_DUMP_CONTEXT DumpContext, _In_ UCHA
     PSCSI_PORT_DEVICE_EXTENSION PortExtension;
     ULONG64 BlockAddress;
     ULONG BlockCount;
-    ULONG Timeout;
+    ULONG Timeout, Limit;
 
     PortExtension = DumpContext->PortExtension;
     if ((Function == SRB_FUNCTION_EXECUTE_SCSI) && (((DiskByteOffset | Length) % DumpContext->BytesPerSector) != 0 || (Length == 0) || (Length > PAGE_SIZE)))
@@ -70,7 +70,8 @@ static NTSTATUS SpiDumpSubmit(_In_ PSCSIPORT_DUMP_CONTEXT DumpContext, _In_ UCHA
         return STATUS_DEVICE_BUSY;
     }
 
-    for (Timeout = 0; Timeout < ROS_DUMP_POLL_ITERATIONS; Timeout++)
+    Limit = (Function == SRB_FUNCTION_FLUSH) ? ROS_DUMP_FLUSH_POLL_ITERATIONS : ROS_DUMP_POLL_ITERATIONS;
+    for (Timeout = 0; Timeout < Limit; Timeout++)
     {
         (VOID)!PortExtension->HwInterrupt(&PortExtension->MiniPortDeviceExtension);
         if (InterlockedCompareExchange(&DumpContext->Completed, 0, 0) != 0)
