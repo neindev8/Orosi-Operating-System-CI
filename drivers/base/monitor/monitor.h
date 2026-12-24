@@ -46,6 +46,7 @@ typedef struct _MONITOR_DEVICE_EXTENSION
     PMONITOR_BRIGHTNESS Brightness;
     ACPI_INTERFACE_STANDARD2 AcpiInterface;
     BOOLEAN AcpiHotkeys;
+    volatile LONG PanelOff;
 } MONITOR_DEVICE_EXTENSION, *PMONITOR_DEVICE_EXTENSION;
 
 extern UNICODE_STRING MonitorRegistryPath;
@@ -70,6 +71,14 @@ MonitorWmiBrightnessChanged(
 
 VOID
 MonitorBrightnessInitialize(VOID);
+
+VOID
+MonitorBrightnessPowerDown(
+    _Inout_ PMONITOR_DEVICE_EXTENSION DeviceExtension);
+
+VOID
+MonitorBrightnessPowerUp(
+    _Inout_ PMONITOR_DEVICE_EXTENSION DeviceExtension);
 
 VOID
 MonitorBrightnessStart(

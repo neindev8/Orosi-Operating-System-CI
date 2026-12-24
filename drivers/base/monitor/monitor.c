@@ -193,11 +193,32 @@ MonitorPnp(
 static
 NTSTATUS
 NTAPI
+MonitorPowerUpCompletion(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp,
+    _In_opt_ PVOID Context)
+{
+    PMONITOR_DEVICE_EXTENSION DeviceExtension = Context;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    if (Irp->PendingReturned)
+        IoMarkIrpPending(Irp);
+    if (NT_SUCCESS(Irp->IoStatus.Status))
+        MonitorBrightnessPowerUp(DeviceExtension);
+    IoReleaseRemoveLock(&DeviceExtension->RemoveLock, Irp);
+    return STATUS_CONTINUE_COMPLETION;
+}
+
+static
+NTSTATUS
+NTAPI
 MonitorPower(
     _In_ PDEVICE_OBJECT DeviceObject,
     _Inout_ PIRP Irp)
 {
     PMONITOR_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
     NTSTATUS Status;
 
     Status = IoAcquireRemoveLock(&DeviceExtension->RemoveLock, Irp);
@@ -207,6 +228,16 @@ MonitorPower(
         return MonitorCompleteRequest(Irp, Status, 0);
     }
     PoStartNextPowerIrp(Irp);
+    if (Stack->MinorFunction == IRP_MN_SET_POWER && Stack->Parameters.Power.Type == DevicePowerState)
+    {
+        if (Stack->Parameters.Power.State.DeviceState == PowerDeviceD0)
+        {
+            IoCopyCurrentIrpStackLocationToNext(Irp);
+            IoSetCompletionRoutine(Irp, MonitorPowerUpCompletion, DeviceExtension, TRUE, TRUE, TRUE);
+            return PoCallDriver(DeviceExtension->LowerDevice, Irp);
+        }
+        MonitorBrightnessPowerDown(DeviceExtension);
+    }
     IoSkipCurrentIrpStackLocation(Irp);
     Status = PoCallDriver(DeviceExtension->LowerDevice, Irp);
     IoReleaseRemoveLock(&DeviceExtension->RemoveLock, Irp);
