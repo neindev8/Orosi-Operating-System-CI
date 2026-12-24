@@ -5262,23 +5262,26 @@ static DWORD WINAPI
 TfyBrightnessWatchThread(LPVOID lpParameter)
 {
     int nKnown = (int)InterlockedCompareExchange(&g_TfyBrightness, 0, 0);
-    int nSave = -1;
-    BOOL bSaveOnBattery = FALSE;
+    int nSave[2] = { -1, -1 }; /* mains, battery */
 
     UNREFERENCED_PARAMETER(lpParameter);
 
     for (;;)
     {
         DWORD dwWait = WaitForMultipleObjects(g_cTfyBrightnessEvents, g_hTfyBrightnessEvents, FALSE,
-                                              nSave >= 0 ? 500 : INFINITE);
+                                              (nSave[0] >= 0 || nSave[1] >= 0) ? 500 : INFINITE);
         BOOL bKnown;
         int nPercent;
         BOOL bShow;
 
         if (dwWait == WAIT_TIMEOUT)
         {
-            TfyBrightnessSave(nSave, bSaveOnBattery);
-            nSave = -1;
+            for (int i = 0; i < 2; i++)
+            {
+                if (nSave[i] >= 0)
+                    TfyBrightnessSave(nSave[i], i != 0);
+                nSave[i] = -1;
+            }
             continue;
         }
         if (dwWait >= WAIT_OBJECT_0 + g_cTfyBrightnessEvents)
@@ -5295,8 +5298,7 @@ TfyBrightnessWatchThread(LPVOID lpParameter)
         bShow = (nPercent != nKnown) &&
                 (GetTickCount() - (DWORD)InterlockedCompareExchange(&g_TfyBrightnessSelfTick, 0, 0)) > 1000;
         nKnown = nPercent;
-        nSave = nPercent;
-        bSaveOnBattery = TfyOnBattery();
+        nSave[TfyOnBattery() ? 1 : 0] = nPercent;
         PostMessageW(g_hwndTfyBrightnessSink, TFY_WM_BRIGHTNESSCHANGED, bShow, nPercent);
     }
 }
