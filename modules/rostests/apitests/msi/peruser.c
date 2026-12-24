@@ -429,6 +429,30 @@ static void test_user_before_machine(HANDLE token, PCWSTR package)
         MsiConfigureProductW(PRODUCT, 0, INSTALLSTATE_ABSENT);
 }
 
+static void test_key_without_product(PCWSTR package)
+{
+    HKEY key;
+    LONG res;
+    UINT r;
+
+    r = MsiInstallProductW(package, L"ALLUSERS=1");
+    ok(r == ERROR_SUCCESS, "Install: %u\n", r);
+    res = RegCreateKeyExW(HKEY_CURRENT_USER, USER_PRODUCT, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &key, NULL);
+    ok(!res, "Key of the user: %ld\n", res);
+    if (!res)
+    {
+        RegSetValueExW(key, L"ProductName", 0, REG_SZ, (const BYTE *)L"user", sizeof(L"user"));
+        RegCloseKey(key);
+    }
+    r = MsiConfigureProductW(PRODUCT, 0, INSTALLSTATE_ABSENT);
+    ok(r == ERROR_SUCCESS, "Removal: %u\n", r);
+    ok(!key_exists(HKEY_LOCAL_MACHINE, L"Software\\Classes\\Installer\\Products\\" SQUASHED, KEY_WOW64_64KEY),
+       "The product of the machine is still there\n");
+    RegDeleteTreeW(HKEY_CURRENT_USER, USER_PRODUCT);
+    if (MsiQueryProductStateW(PRODUCT) != INSTALLSTATE_UNKNOWN)
+        MsiConfigureProductW(PRODUCT, 0, INSTALLSTATE_ABSENT);
+}
+
 START_TEST(peruser)
 {
     WCHAR temp[MAX_PATH], package[MAX_PATH];
@@ -474,6 +498,7 @@ START_TEST(peruser)
         }
         test_elevated_first(token, package);
         test_user_before_machine(token, package);
+        test_key_without_product(package);
         r = run_as(token, package, L"ALLUSERS=2");
         ok(r == ERROR_INSTALL_FAILURE, "ALLUSERS=2: %u\n", r);
         ok(MsiQueryProductStateW(PRODUCT) == INSTALLSTATE_UNKNOWN, "ALLUSERS=2: the product is there\n");
