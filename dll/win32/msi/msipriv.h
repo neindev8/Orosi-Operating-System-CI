@@ -475,6 +475,7 @@ typedef struct tagMSIPACKAGE
     msi_dialog *dialog;
 #ifdef __REACTOS__
     struct basic_ui *basic_ui;
+    HKEY classes_root[2]; /* of the user, of the machine */
 #endif
     LPWSTR next_dialog;
     float center_x;
@@ -1174,6 +1175,7 @@ extern void msi_elevated_disconnect(MSIPACKAGE *package);
 extern INT msi_elevated_message(MSIPACKAGE *package, INSTALLMESSAGE type, MSIRECORD *record);
 extern BOOL msi_discard_empty_change(MSIPACKAGE *package);
 extern UINT msi_check_machine_rights(MSIPACKAGE *package, int error);
+extern HKEY msi_get_classes_root(MSIPACKAGE *package);
 extern const WCHAR *msi_get_root_key(MSIPACKAGE *package, INT root, HKEY *root_key);
 extern REGSAM msi_get_registry_view(const MSICOMPONENT *comp);
 extern void msi_save_state(MSIPACKAGE *package);

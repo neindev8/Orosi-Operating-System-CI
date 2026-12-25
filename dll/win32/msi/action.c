@@ -2657,6 +2657,17 @@ static BYTE *parse_value( MSIPACKAGE *package, const WCHAR *value, DWORD len, DW
 #ifdef __REACTOS__
 #define get_root_key msi_get_root_key
 #define get_registry_view msi_get_registry_view
+HKEY msi_get_classes_root( MSIPACKAGE *package )
+{
+    BOOL machine = package->Context == MSIINSTALLCONTEXT_MACHINE;
+    HKEY *key = &package->classes_root[machine];
+
+    if (!*key && RegCreateKeyExW( machine ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER, L"Software\\Classes", 0, NULL, 0,
+                                  MAXIMUM_ALLOWED | KEY_WOW64_64KEY, NULL, key, NULL ))
+        *key = NULL;
+    return *key;
+}
+
 const WCHAR *get_root_key( MSIPACKAGE *package, INT root, HKEY *root_key )
 #else
 static const WCHAR *get_root_key( MSIPACKAGE *package, INT root, HKEY *root_key )
@@ -2679,7 +2690,11 @@ static const WCHAR *get_root_key( MSIPACKAGE *package, INT root, HKEY *root_key 
         }
         break;
     case 0:
+#ifdef __REACTOS__
+        *root_key = msi_get_classes_root( package );
+#else
         *root_key = HKEY_CLASSES_ROOT;
+#endif
         ret = L"HKEY_CLASSES_ROOT\\";
         break;
     case 1:

@@ -14,6 +14,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <strsafe.h>
+#include "peruser.h"
 
 #define PRODUCT  L"{6E1B2A54-0B7E-4C5B-9C61-2D3A1F7C1224}"
 #define SQUASHED L"45A2B1E6E7B0B5C4C916D2A3F1C72142"
@@ -119,7 +120,7 @@ static BOOL create_package(PCWSTR path, PCWSTR template)
     return res;
 }
 
-static HANDLE create_standard_token(void)
+HANDLE create_standard_token(void)
 {
     BYTE buffer[SECURITY_MAX_SID_SIZE], user[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
     DWORD size = sizeof(buffer);
@@ -145,7 +146,7 @@ static HANDLE create_standard_token(void)
     return restricted;
 }
 
-static UINT run_as(HANDLE token, PCWSTR package, PCWSTR properties)
+UINT run_as(HANDLE token, PCWSTR package, PCWSTR properties)
 {
     WCHAR self[MAX_PATH], command[3 * MAX_PATH];
     STARTUPINFOW startup = { sizeof(startup) };
