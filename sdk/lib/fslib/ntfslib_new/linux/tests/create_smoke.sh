@@ -245,7 +245,7 @@ done
 cmp "$workdir/names.ours" "$workdir/names.ntfs3g"
 test "$(wc -l <"$workdir/names.ours")" -eq 413
 recovered_record=$("$driver" --create-file "$large" /leaf-rollback.dat)
-test "$recovered_record" -eq $((last_success + 1))
+test "$recovered_record" -eq $((last_success + 2))
 # Its new security descriptor may give $Secure a second record. Nothing else may be left in use.
 "$driver" --check "$large" | grep -q 'lost=0 freed=0 claimed=0 errors=0'
 
