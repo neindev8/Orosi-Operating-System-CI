@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     BufferedRecv.c
+    AsyncSelectOrder.c
     BusyLoopback.c
     CloseCompletion.c
     GetAddrInfoExW_async.c

@@ -2191,11 +2191,8 @@ MsafdCompleteConnect(
             Socket->SharedData->ConnectTime = GetCurrentTimeInSeconds();
         }
 
-        /* Re-enable Async Event */
-        SockReenableAsyncSelectEvent(Socket, FD_WRITE);
-
-        /* FIXME: THIS IS NOT RIGHT!!! HACK HACK HACK! */
-        SockReenableAsyncSelectEvent(Socket, FD_CONNECT);
+        /* One call for both: the program must see FD_CONNECT before FD_WRITE */
+        SockReenableAsyncSelectEvent(Socket, FD_CONNECT | FD_WRITE);
 
         if (IoStatusBlock->Status == STATUS_SUCCESS && (Socket->HelperEvents & WSH_NOTIFY_CONNECT))
         {
@@ -2351,7 +2348,7 @@ WSPConnect(SOCKET Handle,
     * at the end of this function right after the Async Thread disables it.
     * This should only happen at the *next* WSPConnect
     */
-    if (Socket->SharedData->AsyncEvents & FD_CONNECT)
+    if (Socket->SharedData->AsyncEvents & (FD_CONNECT | FD_WRITE))
     {
         Socket->SharedData->AsyncDisabledEvents |= FD_CONNECT | FD_WRITE;
     }
@@ -2490,11 +2487,8 @@ Leave:
 
     if (!CompletionHandled)
     {
-        /* Re-enable Async Event */
-        SockReenableAsyncSelectEvent(Socket, FD_WRITE);
-
-        /* FIXME: THIS IS NOT RIGHT!!! HACK HACK HACK! */
-        SockReenableAsyncSelectEvent(Socket, FD_CONNECT);
+        /* One call for both: the program must see FD_CONNECT before FD_WRITE */
+        SockReenableAsyncSelectEvent(Socket, FD_CONNECT | FD_WRITE);
 
         if (Status == STATUS_SUCCESS && (Socket->HelperEvents & WSH_NOTIFY_CONNECT))
         {
@@ -2609,7 +2603,7 @@ WSPConnectEx(
      * at the end of this function right after the Async Thread disables it.
      * This should only happen at the *next* WSPConnect.
      */
-    if (Socket->SharedData->AsyncEvents & FD_CONNECT)
+    if (Socket->SharedData->AsyncEvents & (FD_CONNECT | FD_WRITE))
     {
         Socket->SharedData->AsyncDisabledEvents |= (FD_CONNECT | FD_WRITE);
     }
@@ -3694,11 +3688,8 @@ MsafdUpdateConnectionContext(
         Socket->TdiAddressHandle = HandleData.TdiAddressHandle;
         Socket->SharedData->ConnectTime = SharedData.ConnectTime;
 
-        /* Re-enable Async Event */
-        SockReenableAsyncSelectEvent(Socket, FD_WRITE);
-
-        /* FIXME: THIS IS NOT RIGHT!!! HACK HACK HACK! */
-        SockReenableAsyncSelectEvent(Socket, FD_CONNECT);
+        /* One call for both: the program must see FD_CONNECT before FD_WRITE */
+        SockReenableAsyncSelectEvent(Socket, FD_CONNECT | FD_WRITE);
 
         Socket->HelperData->WSHNotify(Socket->HelperContext,
                                       Socket->Handle,
@@ -5151,6 +5142,12 @@ BOOLEAN SockGetAsyncSelectHelperAfdHandle(VOID)
 VOID SockAsyncSelectCompletionRoutine(PVOID Context, PIO_STATUS_BLOCK IoStatusBlock)
 {
 
+    /* Windows posts FD_CONNECT before every other event of a new connection */
+    static const ULONG Order[] =
+    {
+        AFD_EVENT_CONNECT, AFD_EVENT_CONNECT_FAIL, AFD_EVENT_RECEIVE, AFD_EVENT_OOB_RECEIVE,
+        AFD_EVENT_SEND, AFD_EVENT_ABORT, AFD_EVENT_DISCONNECT, AFD_EVENT_CLOSE, AFD_EVENT_ACCEPT
+    };
     PASYNC_DATA AsyncData = Context;
     PSOCKET_INFORMATION Socket;
     ULONG x;
@@ -5173,9 +5170,9 @@ VOID SockAsyncSelectCompletionRoutine(PVOID Context, PIO_STATUS_BLOCK IoStatusBl
         return;
     }
 
-    for (x = 1; x; x<<=1)
+    for (x = 0; x < _countof(Order); x++)
     {
-        switch (AsyncData->AsyncSelectInfo.Handles[0].Events & x)
+        switch (AsyncData->AsyncSelectInfo.Handles[0].Events & Order[x])
         {
             case AFD_EVENT_RECEIVE:
                 if (0 != (Socket->SharedData->AsyncEvents & FD_READ) &&
@@ -5222,12 +5219,19 @@ VOID SockAsyncSelectCompletionRoutine(PVOID Context, PIO_STATUS_BLOCK IoStatusBl
                 if (0 != (Socket->SharedData->AsyncEvents & FD_CONNECT) &&
                     0 == (Socket->SharedData->AsyncDisabledEvents & FD_CONNECT))
                 {
+                    INT Errno = NO_ERROR;
+
+                    /* The status can belong to another event of the same poll */
+                    if (Order[x] == AFD_EVENT_CONNECT_FAIL)
+                        Errno = TranslateNtStatusError(AsyncData->AsyncSelectInfo.Handles[0].Status);
+                    if (Errno)
+                        Socket->SharedData->SocketLastError = Errno;
                     InterlockedOr(&Socket->SharedData->AsyncDisabledEvents, FD_CONNECT);
                     /* Make the Notification */
                     (Upcalls.lpWPUPostMessage)(Socket->SharedData->hWnd,
                         Socket->SharedData->wMsg,
                         Socket->Handle,
-                        WSAMAKESELECTREPLY(FD_CONNECT, 0));
+                        WSAMAKESELECTREPLY(FD_CONNECT, Errno));
                 }
                 break;
 
@@ -5255,7 +5259,7 @@ VOID SockAsyncSelectCompletionRoutine(PVOID Context, PIO_STATUS_BLOCK IoStatusBl
                     (Upcalls.lpWPUPostMessage)(Socket->SharedData->hWnd,
                                                Socket->SharedData->wMsg,
                                                Socket->Handle,
-                                               WSAMAKESELECTREPLY(FD_CLOSE, 0));
+                                               WSAMAKESELECTREPLY(FD_CLOSE, Order[x] == AFD_EVENT_ABORT ? WSAECONNABORTED : 0));
                 }
                  break;
             /* FIXME: Support QOS */
