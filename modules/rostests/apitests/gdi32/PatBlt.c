@@ -153,6 +153,49 @@ void Test_BrushOrigin()
     ok_long(gpulTargetBits[18], 0);
 }
 
+/* A rop without a pattern paints even when a null brush is selected, one with a pattern does nothing */
+static void Test_NullBrush(void)
+{
+    static const struct { DWORD Rop; ULONG Expected; } Tests[] =
+    {
+        { BLACKNESS, 0x00000000 },
+        { 0x00050000, 0x12345678 },
+        { 0x000A0000, 0x12345678 },
+        { 0x000F0000, 0x12345678 },
+        { 0x00500000, 0x12345678 },
+        { DSTINVERT, 0xEDCBA987 },
+        { PATINVERT, 0x12345678 },
+        { 0x005F0000, 0x12345678 },
+        { 0x00A00000, 0x12345678 },
+        { 0x00A50000, 0x12345678 },
+        { 0x00AA0000, 0x12345678 },
+        { 0x00AF0000, 0x12345678 },
+        { PATCOPY, 0x12345678 },
+        { 0x00F50000, 0x12345678 },
+        { 0x00FA0000, 0x12345678 },
+        { WHITENESS, 0xFFFFFFFF },
+    };
+    HGDIOBJ hbrOld = SelectObject(hdcTarget, GetStockObject(NULL_BRUSH));
+    ULONG i;
+
+    for (i = 0; i < _countof(Tests); i++)
+    {
+        gpulTargetBits[0] = 0x12345678;
+        ok_int(PatBlt(hdcTarget, 0, 0, 1, 1, Tests[i].Rop), TRUE);
+        GdiFlush();
+        ok(gpulTargetBits[0] == Tests[i].Expected, "PatBlt rop %08lx: got %08lx, expected %08lx\n",
+           Tests[i].Rop, gpulTargetBits[0], Tests[i].Expected);
+
+        gpulTargetBits[0] = 0x12345678;
+        ok_int(BitBlt(hdcTarget, 0, 0, 1, 1, NULL, 0, 0, Tests[i].Rop), TRUE);
+        GdiFlush();
+        ok(gpulTargetBits[0] == Tests[i].Expected, "BitBlt rop %08lx: got %08lx, expected %08lx\n",
+           Tests[i].Rop, gpulTargetBits[0], Tests[i].Expected);
+    }
+
+    SelectObject(hdcTarget, hbrOld);
+}
+
 START_TEST(PatBlt)
 {
     BITMAPINFO bmi;
@@ -196,4 +239,5 @@ START_TEST(PatBlt)
     Test_PatBlt_Params();
 
     Test_BrushOrigin();
+    Test_NullBrush();
 }

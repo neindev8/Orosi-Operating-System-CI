@@ -1239,7 +1239,8 @@ IntPatBlt(
     pbrush = pebo->pbrush;
     ASSERT(pbrush);
 
-    if (pbrush->flAttrs & BR_IS_NULL)
+    /* A null brush only matters to a rop that uses the pattern */
+    if ((pbrush->flAttrs & BR_IS_NULL) && WIN32_ROP4_USES_PATTERN(dwRop3))
     {
         return TRUE;
     }
