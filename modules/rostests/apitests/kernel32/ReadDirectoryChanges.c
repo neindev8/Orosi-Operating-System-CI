@@ -149,7 +149,7 @@ START_TEST(ReadDirectoryChanges)
     ok(StartRead(Handle, 0, 2048), "Error %lu\n", GetLastError());
     CloseHandle(Handle);
     ok(WaitForSingleObject(Ov[0].hEvent, 2000) == WAIT_OBJECT_0, "The read has not ended\n");
-    ok(Ov[0].Internal == STATUS_NOTIFY_CLEANUP, "Status 0x%lx\n", (ULONG)Ov[0].Internal);
+    ok(Ov[0].Internal == STATUS_NOTIFY_CLEANUP, "Status %Ix\n", Ov[0].Internal);
 
     /* Deleting the watched directory ends the read */
     StringCchPrintfW(Temp, _countof(Temp), L"%s\\sub", Dir);
