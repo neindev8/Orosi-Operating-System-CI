@@ -10,5 +10,5 @@
 double	CDECL	_CIsinh(void)
 {
 	FPU_DOUBLE(x);
-	return sinh(x);
+	CI_RETURN(sinh(x));
 }

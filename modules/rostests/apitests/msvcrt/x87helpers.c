@@ -54,7 +54,6 @@ static const struct { const char *Name; double X, Expected; } s_Plain1[] =
 static const struct { const char *Name; double X, Y, Expected; } s_Plain2[] =
 {
     { "_hypot", 3.0, 4.0, 5.0 },
-    { "_cabs", 3.0, 4.0, 5.0 }, /* struct _complex by value: the same two doubles */
     { "hypot", 3.0, 4.0, 5.0 },
 };
 

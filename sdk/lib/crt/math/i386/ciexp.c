@@ -10,5 +10,5 @@
 double	CDECL	_CIexp(void)
 {
 	FPU_DOUBLE(x);
-	return exp(x);
+	CI_RETURN(exp(x));
 }

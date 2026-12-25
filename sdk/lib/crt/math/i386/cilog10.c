@@ -10,5 +10,5 @@
 double	CDECL	_CIlog10(void)
 {
 	FPU_DOUBLE(x);
-	return log10(x);
+	CI_RETURN(log10(x));
 }

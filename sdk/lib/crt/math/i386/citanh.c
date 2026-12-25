@@ -10,5 +10,5 @@
 double	CDECL	_CItanh(void)
 {
 	FPU_DOUBLE(x);
-	return tanh(x);
+	CI_RETURN(tanh(x));
 }

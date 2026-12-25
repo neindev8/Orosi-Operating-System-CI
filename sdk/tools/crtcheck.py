@@ -42,10 +42,12 @@ STDIO = re.compile(r"""^(
     perror|_wperror|_fgetchar|_fputchar|_fgetwchar|_fputwchar|_fcloseall|_fdopen|_wfdopen|_fsopen|_wfsopen
 )$""", re.X)
 
-# The start of a _CIxxx helper up to its first call or jump: prologue, then only x87 loads and stores.
-CI_HELPER = re.compile(rb"(?:\x8b\xff)?\x55\x8b\xec(?:\x51\x51|\x83\xec.|\x83\xe4.|\x9b|\xdd[\x45\x5d].|\xdd\x1c\x24)+[\xe8\xe9]", re.S)
+# The start of a _CIxxx helper: a prologue, perhaps with the stack cookie, then an x87 value is popped
+# that the function has not loaded itself.
+CI_HELPER = re.compile(rb"(?:\x8b\xff)?\x55\x8b\xec(?:\x83\xe4.)?(?:\x51\x51|\x83\xec.|\x81\xec.{4})"
+                       rb"(?:\xa1.{4}\x33[\xc4\xc5]\x89(?:\x45.|\x44\x24.))?(?:\xdd\x5d.|\xdd\x1c\x24|\xdd\x5c\x24.)", re.S)
 CI_EXPORT = re.compile(r"^(_o_)?_CI[a-z0-9]+$")
-CI_EXPORT_SIZE = 96
+CI_SIZE = 256
 
 IMAGE_FILE_MACHINE_I386 = 0x14C
 IMAGE_SCN_MEM_EXECUTE = 0x20000000
@@ -160,20 +162,22 @@ class Image:
                 continue
             for virtual_address, raw_pointer, raw_size in self.code:
                 if virtual_address <= rva < virtual_address + raw_size:
-                    start = raw_pointer + rva - virtual_address
-                    end = min(start + CI_EXPORT_SIZE, raw_pointer + raw_size) - 4
-                    # Not past the ret: the next function may rightly call this helper
-                    ret = self.data.find(b"\xC3", start, end)
-                    if ret != -1:
-                        end = ret
-                    if any(self.data[at] in (0xE8, 0xE9) and self.call_target(at) == start
-                           for at in range(start, end)):
+                    if self.calls_itself(raw_pointer + rva - virtual_address, raw_pointer + raw_size):
                         found.setdefault(rva, []).append(name)
         for virtual_address, raw_pointer, raw_size in self.code:
-            for match in CI_HELPER.finditer(self.data, raw_pointer, raw_pointer + raw_size - 4):
-                if self.call_target(match.end() - 1) == match.start():
+            for match in CI_HELPER.finditer(self.data, raw_pointer, raw_pointer + raw_size):
+                if self.calls_itself(match.start(), raw_pointer + raw_size):
                     found.setdefault(match.start() - raw_pointer + virtual_address, [])
         return found
+
+    def calls_itself(self, start, section_end):
+        end = min(start + CI_SIZE, section_end) - 4
+        # Not past the ret: the next function may rightly call this helper
+        ret = self.data.find(b"\xC3", start, end)
+        if ret != -1:
+            end = ret
+        return any(self.data[at] in (0xE8, 0xE9) and self.call_target(at) == start
+                   for at in range(start, end))
 
     def call_target(self, at):
         return at + 5 + struct.unpack_from("<i", self.data, at + 1)[0]

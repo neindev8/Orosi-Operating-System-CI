@@ -10,5 +10,5 @@
 double	CDECL	_CIcosh(void)
 {
 	FPU_DOUBLE(x);
-	return cosh(x);
+	CI_RETURN(cosh(x));
 }

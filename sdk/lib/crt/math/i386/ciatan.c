@@ -10,5 +10,5 @@
 double	CDECL	_CIatan(void)
 {
 	FPU_DOUBLE(x);
-	return atan(x);
+	CI_RETURN(atan(x));
 }

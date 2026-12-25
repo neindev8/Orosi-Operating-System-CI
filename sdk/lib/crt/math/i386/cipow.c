@@ -10,5 +10,5 @@
 double	CDECL	_CIpow(void)
 {
 	FPU_DOUBLES(x, y);
-	return pow(x, y);
+	CI_RETURN(pow(x, y));
 }
