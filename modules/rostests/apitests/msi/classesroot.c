@@ -198,20 +198,26 @@ static UINT find_key(PCWSTR name)
     return found;
 }
 
+static BOOL Native32;
+
 static void check_keys(PCSTR step, PCWSTR properties, UINT expected, UINT library, BOOL win64, BOOL user_key)
 {
     UINT i, found, wanted;
+    BOOL separate;
 
     for (i = 0; i < ARRAYSIZE(Keys); i++)
     {
         wanted = expected;
-        if (!wcsncmp(Keys[i], L"CLSID\\", 6))
+        separate = !Native32 && !wcsncmp(Keys[i], L"CLSID\\", 6);
+        if (separate)
             wanted &= win64 ? VIEW64 : VIEW32;
         else if (!wcsncmp(Keys[i], L"TypeLib\\", 8))
             wanted = library;
         else if (!i && user_key)
             wanted |= USER;
         found = find_key(Keys[i]);
+        /* Software\Classes of the user has no separate 32-bit CLSID yet */
+        todo_if(is_reactos() && separate && (wanted & USER))
         ok(found == wanted, "%s '%ls', %s: %ls is at %x, expected %x\n", win64 ? "64-bit" : "32-bit", properties, step,
            Keys[i], found, wanted);
     }
@@ -239,10 +245,13 @@ static void test_install(HANDLE token, PCWSTR package, PCWSTR properties, BOOL w
 START_TEST(classesroot)
 {
     WCHAR temp[MAX_PATH], package[MAX_PATH], library[MAX_PATH];
+    SYSTEM_INFO info;
     HANDLE token;
     HKEY key;
     UINT i;
 
+    GetNativeSystemInfo(&info);
+    Native32 = info.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_INTEL;
     token = create_standard_token();
     if (!token)
     {
@@ -255,7 +264,7 @@ START_TEST(classesroot)
     StringCbPrintfW(library, sizeof(library), L"%lsmsiclass.tlb", temp);
     ok(create_library(library), "No type library\n");
 
-    for (i = 0; i < 2; i++)
+    for (i = 0; i < (Native32 ? 1 : 2); i++)
     {
         if (!create_package(package, i))
         {
