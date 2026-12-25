@@ -456,14 +456,29 @@ ClDbg(const char *fmt, ...)
 {
     char buf[300];
     va_list ap;
-    FILE *f;
+    HANDLE h;
+    DWORD wr;
+    INT len;
     va_start(ap, fmt);
-    vsnprintf(buf, sizeof(buf), fmt, ap);
+    len = wvsprintfA(buf, fmt, ap);
     va_end(ap);
-    f = fopen("C:\\WATCH.LOG", "a");
-    if (f) { fprintf(f, "CL %s\n", buf); fclose(f); }
-    f = fopen("COM1", "a");
-    if (f) { fprintf(f, "CL %s\n", buf); fclose(f); }
+    if (len < 0 || len > (INT)sizeof(buf) - 2)
+        return;
+    buf[len++] = '\n';
+    buf[len] = 0;
+    h = CreateFileW(L"C:\\WATCH.LOG", FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h != INVALID_HANDLE_VALUE)
+    {
+        WriteFile(h, buf, len, &wr, NULL);
+        CloseHandle(h);
+    }
+    h = CreateFileW(L"COM1", GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    if (h != INVALID_HANDLE_VALUE)
+    {
+        WriteFile(h, buf, len, &wr, NULL);
+        CloseHandle(h);
+    }
 }
 
 static
