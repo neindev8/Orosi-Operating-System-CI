@@ -8507,6 +8507,29 @@ static UINT restart_after_install( MSIPACKAGE *package, UINT rc )
  * TOP level entry points
  *****************************************************/
 
+/* an elevated install must not write through a junction put where the user's TEMP is */
+static BOOL log_is_in_folder( HANDLE file, const WCHAR *dir )
+{
+    WCHAR path[MAX_PATH * 2], folder[MAX_PATH];
+    TOKEN_ELEVATION elevation = { 0 };
+    const WCHAR *final = path;
+    HANDLE token;
+    DWORD size, len;
+
+    if (!OpenProcessToken( GetCurrentProcess(), TOKEN_QUERY, &token )) return FALSE;
+    GetTokenInformation( token, TokenElevation, &elevation, sizeof(elevation), &size );
+    CloseHandle( token );
+    if (!elevation.TokenIsElevated) return TRUE;
+
+    len = GetLongPathNameW( dir, folder, ARRAY_SIZE(folder) );
+    if (!len || len >= ARRAY_SIZE(folder)) return FALSE;
+    size = GetFinalPathNameByHandleW( file, path, ARRAY_SIZE(path), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS );
+    if (!size || size >= ARRAY_SIZE(path)) return FALSE;
+    if (!wcsncmp( final, L"\\\\?\\", 4 )) final += 4;
+    /* the folder ends in a backslash and the file is directly in it */
+    return !_wcsnicmp( final, folder, len ) && !wcschr( final + len, '\\' );
+}
+
 /* HKLM policy "Logging": log every install to %TEMP%\MSI*.LOG unless the caller asked for a log */
 static void open_policy_log( MSIPACKAGE *package )
 {
@@ -8515,7 +8538,7 @@ static void open_policy_log( MSIPACKAGE *package )
     {
         INSTALLMESSAGE_FATALEXIT, INSTALLMESSAGE_ERROR, INSTALLMESSAGE_ACTIONSTART, INSTALLMESSAGE_WARNING,
         INSTALLMESSAGE_USER, INSTALLMESSAGE_INITIALIZE, INSTALLMESSAGE_INFO, INSTALLMESSAGE_OUTOFDISKSPACE,
-        INSTALLMESSAGE_PROGRESS, INSTALLMESSAGE_ACTIONDATA
+        INSTALLMESSAGE_INFO, INSTALLMESSAGE_ACTIONDATA
     };
     WCHAR value[32], dir[MAX_PATH], path[MAX_PATH + 16];
     DWORD size = sizeof(value), mode = 0, seed, i;
@@ -8523,7 +8546,7 @@ static void open_policy_log( MSIPACKAGE *package )
 
     if (gszLogFile || package->log_file != INVALID_HANDLE_VALUE) return;
     if (RegGetValueW( HKEY_LOCAL_MACHINE, L"SOFTWARE\\Policies\\Microsoft\\Windows\\Installer", L"Logging",
-                      RRF_RT_REG_SZ, NULL, value, &size )) return;
+                      RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, NULL, value, &size )) return;
 
     for (p = value; *p; p++)
     {
@@ -8538,10 +8561,19 @@ static void open_policy_log( MSIPACKAGE *package )
     for (i = 0; i < 16; i++)
     {
         swprintf( path, ARRAY_SIZE(path), L"%sMSI%05x.LOG", dir, (seed + i) & 0xfffff );
-        package->log_file = CreateFileW( path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
-                                         CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL );
+        package->log_file = CreateFileW( path, GENERIC_WRITE | DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                                         CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL );
         if (package->log_file != INVALID_HANDLE_VALUE)
         {
+            if (!log_is_in_folder( package->log_file, dir ))
+            {
+                FILE_DISPOSITION_INFO remove = { TRUE };
+
+                SetFileInformationByHandle( package->log_file, FileDispositionInfo, &remove, sizeof(remove) );
+                CloseHandle( package->log_file );
+                package->log_file = INVALID_HANDLE_VALUE;
+                return;
+            }
             package->log_mode = mode;
             msi_set_property( package->db, L"MsiLogFileLocation", path, -1 );
             return;
@@ -8553,13 +8585,15 @@ static void open_policy_log( MSIPACKAGE *package )
 /* the package path and the result, which no installer message carries */
 static void log_install_line( MSIPACKAGE *package, const WCHAR *what, UINT result )
 {
-    char line[MAX_PATH * 3 + 32];
+    WCHAR line[MAX_PATH * 2];
+    char bytes[MAX_PATH * 4];
     DWORD written;
     int len;
 
     if (package->log_file == INVALID_HANDLE_VALUE) return;
-    len = snprintf( line, sizeof(line), "MSI: %ls %u\r\n", what, result );
-    if (len > 0 && len < sizeof(line)) WriteFile( package->log_file, line, len, &written, NULL );
+    if (swprintf( line, ARRAY_SIZE(line), L"MSI: %s %u\n", what, result ) < 0) return;
+    len = WideCharToMultiByte( CP_ACP, 0, line, -1, bytes, sizeof(bytes), NULL, NULL );
+    if (len > 1) WriteFile( package->log_file, bytes, len - 1, &written, NULL );
 }
 
 UINT MSI_InstallPackage( MSIPACKAGE *package, LPCWSTR szPackagePath,
@@ -8577,7 +8611,7 @@ UINT MSI_InstallPackage( MSIPACKAGE *package, LPCWSTR szPackagePath,
 #endif
 
     open_policy_log( package );
-    log_install_line( package, szPackagePath ? szPackagePath : L"(installed product), session", GetCurrentProcessId() );
+    log_install_line( package, szPackagePath ? szPackagePath : L"(installed product), process", GetCurrentProcessId() );
 
     if (szPackagePath)
     {

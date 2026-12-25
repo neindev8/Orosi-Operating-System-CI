@@ -2121,6 +2121,16 @@ INT MSI_ProcessMessageVerbatim(MSIPACKAGE *package, INSTALLMESSAGE eMessageType,
     msg = malloc( len );
     WideCharToMultiByte( CP_ACP, 0, message, -1, msg, len, NULL, NULL );
 
+    /* before the handlers: they answer for most messages, and an error box stays open */
+    if (package && package->log_file != INVALID_HANDLE_VALUE &&
+        (!package->log_mode || (package->log_mode & (1u << (eMessageType >> 24)))) &&
+        (eMessageType & 0xff000000) != INSTALLMESSAGE_PROGRESS)
+    {
+        DWORD written;
+        WriteFile( package->log_file, msg, len - 1, &written, NULL );
+        WriteFile( package->log_file, "\n", 1, &written, NULL );
+    }
+
     if (gUIHandlerRecord && (gUIFilterRecord & log_type))
     {
         MSIHANDLE rec = alloc_msihandle(&record->hdr);
@@ -2168,14 +2178,6 @@ INT MSI_ProcessMessageVerbatim(MSIPACKAGE *package, INSTALLMESSAGE eMessageType,
     }
 #endif
 
-    if (!rc && package && package->log_file != INVALID_HANDLE_VALUE &&
-        (!package->log_mode || (package->log_mode & (1u << (eMessageType >> 24)))) &&
-        (eMessageType & 0xff000000) != INSTALLMESSAGE_PROGRESS)
-    {
-        DWORD written;
-        WriteFile( package->log_file, msg, len - 1, &written, NULL );
-        WriteFile( package->log_file, "\n", 1, &written, NULL );
-    }
     free( msg );
     free( message );
 
