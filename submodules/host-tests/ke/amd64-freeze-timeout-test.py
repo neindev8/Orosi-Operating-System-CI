@@ -98,6 +98,7 @@ __attribute__((noreturn)) static void KeBugCheckEx(ULONG code, ULONG64 a, ULONG6
     assert(Failure); ExitReason = 1; longjmp(Exit,1);
 }
 static BOOLEAN KiFreezeFailureRequiresReturn(PKPRCB Prcb);
+static void KiCheckRestartDeadline(void) {}
 static void YieldProcessor(void);
 static KCONTINUE_STATUS KdReportProcessorChange(void) { return ContinueSuccess; }
 static void MiAmd64ProcessTlbRequest(ULONG source) { (void)source; }

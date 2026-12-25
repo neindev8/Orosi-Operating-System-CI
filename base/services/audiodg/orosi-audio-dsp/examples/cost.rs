@@ -9,7 +9,8 @@ use std::time::Instant;
 /// Median and worst time in microseconds for `streams` streams of this format into 48 kHz stereo.
 fn period(streams: usize, rate: u32, channels: usize) -> (f64, f64) {
     let map = Matrix::new(channels, 0, 2, 0).unwrap();
-    let mut state: Vec<_> = (0..streams).map(|_| (Resampler::new(rate, 48000, channels).unwrap(), Gain::new(0.5))).collect();
+    let mut state: Vec<_> = (0..streams).map(|_| (Resampler::new(rate, 48000, channels).unwrap(), Gain::full())).collect();
+    state.iter_mut().for_each(|(_, g)| assert!(g.set([0.5; 8])));
     let (mut a, mut b, mut c, mut acc, mut out) = (vec![0.0; 480 * 50 * channels], vec![0.0; 480 * channels], vec![0.0; 960], vec![0.0; 960], vec![0; 1920]);
     let raw: Vec<u8> = (0..480 * 50 * channels).flat_map(|v| ((v * 77) as i16).to_le_bytes()).collect();
     let mut times: Vec<f64> = (0..300)
@@ -19,9 +20,10 @@ fn period(streams: usize, rate: u32, channels: usize) -> (f64, f64) {
             for (r, g) in &mut state {
                 let n = if rate == 48000 { 480 } else { r.input_needed(480) } * channels;
                 decode(Sample::S16, &raw[..n * 2], &mut a[..n]);
-                let src = if rate == 48000 { &a[..n] } else { r.process(&a[..n], &mut b); &b[..] };
+                let src = if rate == 48000 { &mut a[..n] } else { r.process(&a[..n], &mut b); &mut b[..] };
+                g.apply(src, channels);
                 map.apply(src, &mut c);
-                add(&mut acc, &c, 2, g);
+                add(&mut acc, &c);
             }
             encode(Sample::S16, &acc, &mut out);
             start.elapsed().as_secs_f64() * 1e6

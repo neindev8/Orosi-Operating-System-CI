@@ -428,9 +428,8 @@ VOID
 NTAPI
 ApicInitializeTimer(ULONG Cpu);
 
-VOID
-NTAPI
-HalInitializeProfiling(VOID);
+ULONG
+HalpApicTimerCount(_In_ ULONGLONG Time);
 
 VOID
 NTAPI

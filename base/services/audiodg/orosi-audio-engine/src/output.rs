@@ -152,6 +152,8 @@ pub struct Output<D, P> {
     out: Vec<u8>,
     waiting: u32,
     gaps: u64,
+    /// `written` at the last gap of a device that counts. Until there is more, it is still the same gap.
+    empty_at: Option<u64>,
 }
 
 impl<D: Device, P: Port> Output<D, P> {
@@ -161,7 +163,7 @@ impl<D: Device, P: Port> Output<D, P> {
             return Err(Refused::Unsupported);
         }
         let out = zeroed(mixer.period_frames() as usize * mixer.device().frame_bytes() as usize)?;
-        Ok(Self { device, mixer, track: None, steps, active: 0, out, waiting: 0, gaps: 0 })
+        Ok(Self { device, mixer, track: None, steps, active: 0, out, waiting: 0, gaps: 0, empty_at: None })
     }
 
     pub fn mixer(&mut self) -> &mut Mixer<P> {
@@ -203,22 +205,27 @@ impl<D: Device, P: Port> Output<D, P> {
             return if running { self.begin(clock()) } else { Ok(Next::Sleep) };
         }
         let (p, now) = self.look(&mut clock)?;
+        let written = self.written();
         let Some(track) = &mut self.track else { return Ok(Next::Sleep) };
+        let (queued, before) = (written.saturating_sub(track.played), track.time.unwrap_or(now));
         track.update(p, now)?;
+        // more time has passed than there was sound to play
+        let dry = u128::from(now.saturating_sub(before)) * u128::from(track.rate) > u128::from(queued) * u128::from(track.steps);
         let (played, size) = (track.played, track.size);
         let taken = (u64::from(p.read) + size - u64::from(p.play) % size) % size;
         // a device that has read more than half of the buffer ahead would leave no room at all
         let first = played + taken.min(size / 2);
-        let written = self.written();
         if first > written {
             self.gaps += 1;
             let late = first - written;
             let dropped = late.min(self.waiting.into());
             self.waiting -= dropped as u32;
             self.mixer.skip(late - dropped);
-        } else if p.total.is_some() && played == written {
-            // such a device waits when it has nothing left, so nothing is skipped
+        } else if p.total.is_some() && (played == written || dry) && self.empty_at != Some(written) {
+            // Such a device waits when it has nothing left, so nothing is skipped. After a pause its packets may come back
+            // one by one, and then only the time shows that it had nothing to play.
             self.gaps += 1;
+            self.empty_at = Some(written);
         }
         self.fill(played, now);
         if running {

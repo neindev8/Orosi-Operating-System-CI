@@ -88,6 +88,8 @@ typedef struct _KI_CRASH_DUMP_INFO
     CHAR Path[128];
 } KI_CRASH_DUMP_INFO, *PKI_CRASH_DUMP_INFO;
 
+#define KI_CRASH_RESTART_SOON   MAXULONG
+
 typedef struct _KI_CRASH_REPORT
 {
     ULONG Version;
@@ -121,7 +123,7 @@ typedef struct _KI_CRASH_REPORT
     ULONG64 IncidentHash;
 
     KI_CRASH_DUMP_INFO Dump;
-    ULONG RestartSeconds;
+    ULONG RestartSeconds; /* 0: not known to restart, KI_CRASH_RESTART_SOON: no number */
 } KI_CRASH_REPORT, *PKI_CRASH_REPORT;
 typedef const KI_CRASH_REPORT *PCKI_CRASH_REPORT;
 

@@ -1,4 +1,4 @@
-#include <precomp.h>
+#include "ci.h"
 
 #if defined(_MSC_VER) && !defined(__clang__)
 #pragma function(pow)
@@ -10,5 +10,5 @@
 double	CDECL	_CIpow(void)
 {
 	FPU_DOUBLES(x, y);
-	return pow(x, y);
+	CI_RETURN(pow(x, y));
 }

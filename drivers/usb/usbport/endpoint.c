@@ -881,6 +881,15 @@ MiniportCloseEndpoint(IN PDEVICE_OBJECT FdoDevice,
     Packet->CloseEndpoint(FdoExtension->MiniPortExt,
                           Endpoint + 1,
                           IsDoDisablePeriodic);
+
+    if ((Packet->MiniPortFlags & USB_MINIPORT_FLAGS_CLOSE_STATE) &&
+        Packet->GetEndpointState(FdoExtension->MiniPortExt, Endpoint + 1) == USBPORT_ENDPOINT_UNKNOWN)
+    {
+        /* The miniport has not released the memory of this endpoint */
+        DPRINT1("MiniportCloseEndpoint: the miniport keeps the memory of endpoint %p\n", Endpoint);
+        Endpoint->HeaderBuffer = NULL;
+    }
+
     KeReleaseSpinLock(&FdoExtension->MiniportSpinLock, OldIrql);
 }
 
@@ -2064,6 +2073,20 @@ USBPORT_InvalidateEndpointHandler(IN PDEVICE_OBJECT FdoDevice,
     }
 }
 
+static
+ULONG
+USBPORT_GetIsoFrameCount(IN PUSBPORT_ENDPOINT Endpoint,
+                         IN ULONG NumberOfPackets)
+{
+    PUSBPORT_ENDPOINT_PROPERTIES EndpointProperties = &Endpoint->EndpointProperties;
+
+    if (EndpointProperties->DeviceSpeed != UsbHighSpeed)
+        return NumberOfPackets;
+
+    /* The period of a high-speed endpoint is in microframes */
+    return (NumberOfPackets * EndpointProperties->Period + USB2_MICROFRAMES - 1) / USB2_MICROFRAMES;
+}
+
 ULONG
 NTAPI
 USBPORT_DmaEndpointPaused(IN PDEVICE_OBJECT FdoDevice,
@@ -2122,7 +2145,8 @@ USBPORT_DmaEndpointPaused(IN PDEVICE_OBJECT FdoDevice,
                 Urb = Transfer->Urb;
 
                 Frame = Urb->UrbIsochronousTransfer.StartFrame +
-                        Urb->UrbIsochronousTransfer.NumberOfPackets;
+                        USBPORT_GetIsoFrameCount(Endpoint,
+                                                 Urb->UrbIsochronousTransfer.NumberOfPackets);
 
                 KeAcquireSpinLock(&FdoExtension->MiniportSpinLock, &OldIrql);
                 CurrentFrame = Packet->Get32BitFrameNumber(FdoExtension->MiniPortExt);

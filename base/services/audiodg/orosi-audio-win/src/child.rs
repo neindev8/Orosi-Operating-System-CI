@@ -28,6 +28,9 @@ const PROCESS_ACCESS: &str = "O:SYG:SYD:P(A;;GA;;;SY)(A;;0x101000;;;BA)";
 const DEFAULT_ACCESS: &str = "D:P(A;;GA;;;SY)(A;;RC;;;OW)";
 const LOW_LABEL: &str = "S:(ML;;NW;;;LW)";
 
+/// The exit code of a process that `end` has ended.
+const ENDED: u32 = 0x4F41_5544;
+
 const ERROR_IO_PENDING: u32 = 997;
 const ERROR_INVALID_DATA: u32 = 13;
 
@@ -99,7 +102,15 @@ impl Child {
     /// Ends the process at once.
     pub fn end(&self) {
         // SAFETY: open handle. It fails only if the process has ended already.
-        unsafe { ffi::TerminateProcess(self.process.raw(), 1) };
+        unsafe { ffi::TerminateProcess(self.process.raw(), ENDED) };
+    }
+
+    /// The exit code, if the process has ended by itself.
+    pub fn own_exit(&self) -> Option<u32> {
+        let mut code = 0;
+        // SAFETY: open handle, and `code` lives here.
+        let known = self.has_ended(0) && unsafe { ffi::GetExitCodeProcess(self.process.raw(), &mut code) } != 0;
+        (known && code != ENDED).then_some(code)
     }
 
     pub fn process(&self) -> &Handle {

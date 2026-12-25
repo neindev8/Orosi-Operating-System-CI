@@ -606,6 +606,8 @@ extern "C" {
 #define POLYFILL_LAST	2
 #define DC_BINNAMES	12
 #define DC_BINS	6
+#define DC_COLLATE	22
+#define DC_COLORDEVICE	32
 #define DC_COPIES	18
 #define DC_DRIVER	11
 #define DC_DATATYPE_PRODUCED	21

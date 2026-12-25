@@ -353,14 +353,15 @@ static void STDMETHODCALLTYPE dxgi_device_Trim(IWineDXGIDevice *iface)
 
 static HRESULT STDMETHODCALLTYPE dxgi_device_create_resource(IWineDXGIDevice *iface,
         struct wined3d_resource *wined3d_resource, DXGI_USAGE usage,
-        const DXGI_SHARED_RESOURCE *shared_resource, IUnknown *outer, BOOL needs_surface, void **resource)
+        const DXGI_SHARED_RESOURCE *shared_resource, IUnknown *outer, BOOL needs_surface, BOOL keyed_mutex,
+        void **resource)
 {
     struct dxgi_resource *object;
     HRESULT hr;
 
     TRACE("iface %p, wined3d_resource %p, usage %#x, shared_resource %p, outer %p, needs_surface %d, "
-            "resource %p.\n", iface, wined3d_resource, usage, shared_resource, outer, needs_surface,
-            resource);
+            "keyed_mutex %d, resource %p.\n", iface, wined3d_resource, usage, shared_resource, outer, needs_surface,
+            keyed_mutex, resource);
 
     if (!(object = calloc(1, sizeof(*object))))
     {
@@ -369,7 +370,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_device_create_resource(IWineDXGIDevice *if
     }
 
     if (FAILED(hr = dxgi_resource_init(object, (IDXGIDevice *)iface, outer, needs_surface,
-            wined3d_resource, NULL, 0)))
+            wined3d_resource, NULL, 0, keyed_mutex)))
     {
         WARN("Failed to initialize resource, hr %#lx.\n", hr);
         free(object);

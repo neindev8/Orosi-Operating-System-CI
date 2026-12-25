@@ -7,7 +7,8 @@
 
 use orosi_audio_dsp::format::Sample;
 
-pub const MIN_RATE: u32 = 8_000;
+/// One frame in a period of 10 ms. Windows 11 converts from here too.
+pub const MIN_RATE: u32 = 100;
 pub const MAX_RATE: u32 = 384_000;
 pub const MAX_CHANNELS: u16 = 8;
 /// Size of WAVEFORMATEXTENSIBLE.
@@ -145,6 +146,13 @@ fn u32_at(b: &[u8], at: usize) -> Result<u32, FormatError> {
     Ok(u32::from(u16_at(b, at)?) | u32::from(u16_at(b, at + 2)?) << 16)
 }
 
+/// For a format of which only the known fields were copied: says that nothing follows them.
+pub fn known_fields_only(mut b: [u8; MAX_BYTES]) -> [u8; MAX_BYTES] {
+    const MOST: u16 = MAX_BYTES as u16 - 18;
+    [b[16], b[17]] = u16::from_le_bytes([b[16], b[17]]).min(MOST).to_le_bytes();
+    b
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,7 +179,7 @@ mod tests {
     fn good_formats() {
         for (tag, bits, want) in [(1, 8, Sample::U8), (1, 16, Sample::S16), (1, 24, Sample::S24), (1, 32, Sample::S32(32)), (3, 32, Sample::F32)] {
             for channels in 1..=8 {
-                for rate in [8000, 44100, 384000] {
+                for rate in [100, 44100, 384000] {
                     let mut b = simple(tag, channels, rate, bits);
                     let f = Format::parse(&b).unwrap();
                     assert_eq!((f.sample(), f.channels(), f.rate()), (want, usize::from(channels), rate));
@@ -179,6 +187,21 @@ mod tests {
                     assert_eq!(Format::parse(&b), Ok(f));
                     assert_eq!(Format::parse(&f.to_bytes()), Ok(f));
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_format_with_more_bytes_than_known_is_still_the_same_format() {
+        let good = Format::parse(&simple(3, 2, 48000, 32)).unwrap().to_bytes();
+        for extra in [0, 21, 22, 23, 300, u16::MAX] {
+            let mut b = good;
+            b[16..18].copy_from_slice(&extra.to_le_bytes());
+            let known = known_fields_only(b);
+            assert_eq!(known[16..18], extra.min(22).to_le_bytes(), "{extra}");
+            assert_eq!((&known[..16], &known[18..]), (&good[..16], &good[18..]), "{extra}");
+            if extra >= 22 {
+                assert_eq!(Format::parse(&known), Format::parse(&good), "{extra}");
             }
         }
     }
@@ -223,7 +246,7 @@ mod tests {
             ("9 channels", simple(1, 9, 48000, 16), Channels),
             ("65535 channels", simple(1, 65535, 48000, 16), Channels),
             ("rate 0", simple(1, 2, 0, 16), Rate),
-            ("rate 7999", simple(1, 2, 7999, 16), Rate),
+            ("rate 99", simple(1, 2, 99, 16), Rate),
             ("rate 384001", simple(1, 2, 384001, 16), Rate),
             ("largest rate", simple(1, 2, u32::MAX, 16), Rate),
             ("0 bits", simple(1, 2, 48000, 0), Bits),

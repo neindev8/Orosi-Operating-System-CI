@@ -303,6 +303,7 @@ load_slot_cursor(const struct shared_render_slot *slot, struct slot_cursor *curs
            cursor->write < cursor->capacity && cursor->queued <= cursor->capacity;
 }
 
+/* Only the program that owns the device may do this, or frames are counted twice */
 static void
 discard_pending_chunks_locked(struct local_render_endpoint *endpoint)
 {
@@ -314,7 +315,16 @@ discard_pending_chunks_locked(struct local_render_endpoint *endpoint)
                RENDER_PENDING_CHUNK_CAPACITY * sizeof(*endpoint->pending_chunks));
 
     for (i = 0; i < RENDER_CLIENT_CAPACITY; ++i)
-        endpoint->region->clients[i].pending_frames = 0;
+    {
+        struct shared_render_slot *slot = &endpoint->region->clients[i];
+
+        /* These frames are not in the ring any more, so the clock has to pass them, or it never gets to the end */
+        if (!slot->pending_frames)
+            continue;
+        slot->position += slot->pending_frames;
+        slot->pending_frames = 0;
+        slot->qpc_time = query_performance_time_100ns();
+    }
 }
 
 static void
@@ -972,13 +982,13 @@ render_worker(void *parameter)
         {
             if (FAILED(endpoint->transport_ops.start(endpoint->transport)))
             {
+                stop_and_destroy_transport(endpoint);
                 if (lock_endpoint(endpoint))
                 {
                     if (owner_is_current_process_locked(endpoint))
                         clear_owner_locked(endpoint);
                     unlock_endpoint(endpoint);
                 }
-                stop_and_destroy_transport(endpoint);
                 continue;
             }
             endpoint->transport_started = TRUE;
@@ -1255,11 +1265,28 @@ failed_locked:
     return hr;
 }
 
+static void
+release_local_endpoint(struct local_render_endpoint *endpoint)
+{
+    EnterCriticalSection(&endpoint_list_lock);
+    if (endpoint->reference_count && !--endpoint->reference_count)
+    {
+        struct local_render_endpoint **link = &endpoint_list;
+
+        while (*link && *link != endpoint)
+            link = &(*link)->next;
+        if (*link)
+            *link = endpoint->next;
+        /* Inside the lock, so that a new endpoint of this program never meets the old one */
+        destroy_local_endpoint(endpoint);
+    }
+    LeaveCriticalSection(&endpoint_list_lock);
+}
+
 void
 reactos_shared_render_release(struct reactos_shared_render_client *client)
 {
     struct local_render_endpoint *endpoint;
-    BOOL destroy = FALSE;
 
     if (!client)
         return;
@@ -1275,47 +1302,9 @@ reactos_shared_render_release(struct reactos_shared_render_client *client)
     }
     SetEvent(endpoint->wake_event);
 
-    if (SUCCEEDED(ensure_endpoint_list()))
-    {
-        EnterCriticalSection(&endpoint_list_lock);
-        if (endpoint->reference_count && !--endpoint->reference_count)
-        {
-            struct local_render_endpoint **link = &endpoint_list;
-
-            while (*link && *link != endpoint)
-                link = &(*link)->next;
-            if (*link)
-                *link = endpoint->next;
-            destroy = TRUE;
-        }
-        LeaveCriticalSection(&endpoint_list_lock);
-    }
-
     CloseHandle(client->event);
     free(client);
-    if (destroy)
-        destroy_local_endpoint(endpoint);
-}
-
-static void
-release_local_endpoint(struct local_render_endpoint *endpoint)
-{
-    BOOL destroy = FALSE;
-
-    EnterCriticalSection(&endpoint_list_lock);
-    if (endpoint->reference_count && !--endpoint->reference_count)
-    {
-        struct local_render_endpoint **link = &endpoint_list;
-
-        while (*link && *link != endpoint)
-            link = &(*link)->next;
-        if (*link)
-            *link = endpoint->next;
-        destroy = TRUE;
-    }
-    LeaveCriticalSection(&endpoint_list_lock);
-    if (destroy)
-        destroy_local_endpoint(endpoint);
+    release_local_endpoint(endpoint);
 }
 
 HRESULT

@@ -14,6 +14,7 @@
 #define CAPTURE_IRP_COUNT 8
 #define RENDER_IRP_COUNT 12
 #define MAX_PIN_IRP_COUNT RENDER_IRP_COUNT
+#define RENDER_DRAIN_TIMEOUT_MS 1000
 #define MAXIMUM_ISO_PACKET_COUNT 1024
 
 typedef struct
@@ -1229,6 +1230,30 @@ PinCancelPendingIrps(
     KeReleaseSpinLock(&PinContext->IrpListLock, OldLevel);
 }
 
+/* The sound that the controller already has is played before a pause or a stop */
+static
+VOID
+PinDrainRender(
+    IN PKSPIN Pin,
+    IN PPIN_CONTEXT PinContext)
+{
+    LARGE_INTEGER Timeout;
+
+    /* No frame is taken from the queue after this */
+    KsPinAcquireProcessingMutex(Pin);
+    PinSetStreaming(PinContext, FALSE);
+    KsPinReleaseProcessingMutex(Pin);
+
+    Timeout.QuadPart = -RENDER_DRAIN_TIMEOUT_MS * 10000LL;
+    KeWaitForSingleObject(&PinContext->NoPendingIrpsEvent,
+                          Executive,
+                          KernelMode,
+                          FALSE,
+                          &Timeout);
+
+    PinCancelPendingIrps(PinContext);
+}
+
 static
 VOID
 PinReturnCompletedCaptureIrps(
@@ -2222,6 +2247,10 @@ PinRenderProcess(
         return STATUS_INVALID_PARAMETER;
     }
 
+    /* The frames of a paused pin stay in the queue until it runs again */
+    if (!PinContext->Streaming)
+        return STATUS_PENDING;
+
     UsbAudioSubmitFeedbackRequest(PinContext);
 
     for (;;)
@@ -2635,24 +2664,33 @@ USBAudioPinReset(
     _In_ PKSPIN Pin)
 {
     PPIN_CONTEXT PinContext = Pin->Context;
+    BOOLEAN WasStreaming;
 
-    if (PinContext)
+    if (!PinContext)
+        return;
+
+    if (Pin->DataFlow == KSPIN_DATAFLOW_OUT)
     {
-        KIRQL OldLevel;
+        WasStreaming = PinContext->Streaming;
 
-        /* A reset reclaims every lower-stack transfer before AVStream
-         * releases the corresponding stream frames. */
         PinSetStreaming(PinContext, FALSE);
         PinCancelPendingIrps(PinContext);
-        if (Pin->DataFlow == KSPIN_DATAFLOW_OUT)
-            PinReturnCompletedCaptureIrps(PinContext);
+        PinReturnCompletedCaptureIrps(PinContext);
 
-        KeAcquireSpinLock(&PinContext->IrpListLock, &OldLevel);
+        /* A reset does not change the state: a running pin records into its next frames */
+        if (WasStreaming)
+        {
+            PinSetStreaming(PinContext, TRUE);
+            StartCaptureIsocTransfer(Pin);
+        }
+    }
+    else
+    {
+        /* The sound that is already sent is played; its frames live as long as their clones */
         PinContext->BufferOffset = 0;
         PinContext->BufferLength = 0;
         PinContext->RenderPacketRemainder = 0;
         PinContext->RenderPendingPacketSize = 0;
-        KeReleaseSpinLock(&PinContext->IrpListLock, OldLevel);
     }
 }
 
@@ -2775,14 +2813,18 @@ USBAudioPinSetDeviceState(
         /* Capture pin state transitions */
         if (ToState == KSSTATE_RUN)
         {
+            KsPinAcquireProcessingMutex(Pin);
             PinSetStreaming(PinContext, TRUE);
             Status = StartCaptureIsocTransfer(Pin);
             if (!NT_SUCCESS(Status))
                 PinSetStreaming(PinContext, FALSE);
+            KsPinReleaseProcessingMutex(Pin);
         }
         else if (ToState == KSSTATE_PAUSE || ToState == KSSTATE_STOP)
         {
+            KsPinAcquireProcessingMutex(Pin);
             PinSetStreaming(PinContext, FALSE);
+            KsPinReleaseProcessingMutex(Pin);
             PinCancelPendingIrps(PinContext);
             PinReturnCompletedCaptureIrps(PinContext);
         }
@@ -2792,21 +2834,23 @@ USBAudioPinSetDeviceState(
         /* Render (streaming) pin state transitions */
         if (ToState == KSSTATE_RUN)
         {
-            /* Start streaming — buffer will be consumed in PinRenderProcess */
-            PinContext->BufferOffset = 0;
-            PinContext->BufferLength = 0;
-            PinContext->RenderPacketRemainder = 0;
-            PinContext->RenderPendingPacketSize = 0;
+            KsPinAcquireProcessingMutex(Pin);
             PinSetStreaming(PinContext, TRUE);
+            KsPinReleaseProcessingMutex(Pin);
+            KsPinAttemptProcessing(Pin, TRUE);
         }
-        else if (ToState == KSSTATE_PAUSE || ToState == KSSTATE_STOP)
+        else
         {
-            PinSetStreaming(PinContext, FALSE);
-            PinCancelPendingIrps(PinContext);
-            /* Flush remaining buffer */
-            PinContext->BufferLength = 0;
-            PinContext->RenderPacketRemainder = 0;
-            PinContext->RenderPendingPacketSize = 0;
+            if (FromState == KSSTATE_RUN)
+                PinDrainRender(Pin, PinContext);
+
+            if (ToState == KSSTATE_STOP)
+            {
+                PinContext->BufferOffset = 0;
+                PinContext->BufferLength = 0;
+                PinContext->RenderPacketRemainder = 0;
+                PinContext->RenderPendingPacketSize = 0;
+            }
         }
     }
 

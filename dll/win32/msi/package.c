@@ -360,6 +360,8 @@ static void MSI_FreePackage( MSIOBJECTHDR *arg)
 #ifdef __REACTOS__
     msi_elevated_disconnect( package );
     msi_basic_ui_end( package );
+    RegCloseKey( package->classes_root[0] );
+    RegCloseKey( package->classes_root[1] );
     if (package->property_table_held)
     {
         MSIQUERY *view;

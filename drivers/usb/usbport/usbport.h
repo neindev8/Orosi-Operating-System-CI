@@ -851,7 +851,7 @@ typedef struct _USB2_HC_EXTENSION {
 } USB2_HC_EXTENSION, *PUSB2_HC_EXTENSION;
 
 typedef struct _USB2_REBALANCE {
-  PUSB2_TT_ENDPOINT RebalanceEndpoint[USB2_FRAMES - 2];
+  PUSB2_TT_ENDPOINT RebalanceEndpoint[USB2_FRAMES - 1];
 } USB2_REBALANCE, *PUSB2_REBALANCE;
 
 /* usbport.c */

@@ -890,16 +890,6 @@ USBPORT_RootHubEndpointWorker(IN PUSBPORT_ENDPOINT Endpoint)
         return;
     }
 
-    if (Transfer->Flags & (TRANSFER_FLAG_ABORTED | TRANSFER_FLAG_CANCELED))
-    {
-        RemoveEntryList(&Transfer->TransferLink);
-        InsertTailList(&Endpoint->CancelList, &Transfer->TransferLink);
-
-        KeReleaseSpinLock(&Endpoint->EndpointSpinLock, Endpoint->EndpointOldIrql);
-        USBPORT_FlushCancelList(Endpoint);
-        return;
-    }
-
     if (Transfer->Flags & TRANSFER_FLAG_COMPLETED)
     {
         KeReleaseSpinLock(&Endpoint->EndpointSpinLock, Endpoint->EndpointOldIrql);
@@ -910,6 +900,18 @@ USBPORT_RootHubEndpointWorker(IN PUSBPORT_ENDPOINT Endpoint)
         return;
     }
 
+    if (Transfer->Flags & (TRANSFER_FLAG_ABORTED | TRANSFER_FLAG_CANCELED))
+    {
+        RemoveEntryList(&Transfer->TransferLink);
+        InsertTailList(&Endpoint->CancelList, &Transfer->TransferLink);
+
+        KeReleaseSpinLock(&Endpoint->EndpointSpinLock, Endpoint->EndpointOldIrql);
+        USBPORT_FlushCancelList(Endpoint);
+        return;
+    }
+
+    /* The worker owns this transfer until it holds the lock again. */
+    Transfer->Flags |= TRANSFER_FLAG_SUBMITED;
     KeReleaseSpinLock(&Endpoint->EndpointSpinLock, Endpoint->EndpointOldIrql);
 
     if (Endpoint->EndpointProperties.TransferType == USBPORT_TRANSFER_TYPE_CONTROL)
@@ -917,14 +919,20 @@ USBPORT_RootHubEndpointWorker(IN PUSBPORT_ENDPOINT Endpoint)
     else
         RHStatus = USBPORT_RootHubSCE(Transfer);
 
-    if (RHStatus != RH_STATUS_NO_CHANGES)
+    KeAcquireSpinLock(&Endpoint->EndpointSpinLock, &Endpoint->EndpointOldIrql);
+
+    if (Transfer->Flags & (TRANSFER_FLAG_ABORTED | TRANSFER_FLAG_CANCELED))
+    {
+        RemoveEntryList(&Transfer->TransferLink);
+        InsertTailList(&Endpoint->CancelList, &Transfer->TransferLink);
+    }
+    else if (RHStatus != RH_STATUS_NO_CHANGES)
     {
         if (RHStatus == RH_STATUS_SUCCESS)
             USBDStatus = USBD_STATUS_SUCCESS;
         else
             USBDStatus = USBD_STATUS_STALL_PID;
 
-        KeAcquireSpinLock(&Endpoint->EndpointSpinLock, &Endpoint->EndpointOldIrql);
         USBPORT_QueueDoneTransfer(Transfer, USBDStatus, TRUE);
         KeReleaseSpinLock(&Endpoint->EndpointSpinLock, Endpoint->EndpointOldIrql);
 
@@ -933,6 +941,12 @@ USBPORT_RootHubEndpointWorker(IN PUSBPORT_ENDPOINT Endpoint)
         USBPORT_FlushCancelList(Endpoint);
         return;
     }
+    else
+    {
+        Transfer->Flags &= ~TRANSFER_FLAG_SUBMITED;
+    }
+
+    KeReleaseSpinLock(&Endpoint->EndpointSpinLock, Endpoint->EndpointOldIrql);
 
     USBPORT_FlushCancelList(Endpoint);
 }

@@ -1,4 +1,4 @@
-#include <precomp.h>
+#include "ci.h"
 
 #if defined(_MSC_VER) && !defined(__clang__)
 #pragma function(tan)
@@ -10,5 +10,5 @@
 double	CDECL	_CItan(void)
 {
 	FPU_DOUBLE(x);
-	return tan(x);
+	CI_RETURN(tan(x));
 }

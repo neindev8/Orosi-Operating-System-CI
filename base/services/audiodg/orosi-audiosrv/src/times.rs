@@ -11,6 +11,8 @@
 pub const SLICE: u32 = 100;
 /// A request must be answered within this time.
 pub const REQUEST: u32 = 500;
+/// A device that needs longer than this to open or close counts as failed. Some need seconds after sleep.
+pub const DEVICE: u32 = 10_000;
 /// A running endpoint must make progress within this time.
 pub const PROGRESS: u32 = 2000;
 

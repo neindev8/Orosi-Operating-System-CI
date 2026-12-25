@@ -169,6 +169,7 @@ UINT msi_service_register_product(MSIPACKAGE *package)
     if (msi_get_property_int(package->db, L"ARPNOREPAIR", 0)) product.Flags |= MSIUSER_NO_REPAIR;
     if (msi_get_property_int(package->db, L"ARPNOMODIFY", 0)) product.Flags |= MSIUSER_NO_MODIFY;
     product.Language = msi_get_property_int(package->db, L"ProductLanguage", 0);
+    product.EstimatedSize = msi_get_estimated_size(package);
     for (i = 0; i < ARRAY_SIZE(strings); i++)
         set_string(strings[i].value, msi_dup_property(package->db, strings[i].property));
     if (product.DisplayVersion.Buffer)

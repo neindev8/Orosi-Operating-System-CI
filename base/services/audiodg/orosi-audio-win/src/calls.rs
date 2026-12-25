@@ -12,7 +12,9 @@ use crate::handle::{Event, Handle, SystemError};
 use crate::text::Text;
 use core::num::{NonZeroU32, NonZeroU64};
 use core::ptr::{null, null_mut, NonNull};
+use core::sync::atomic::{AtomicU32, Ordering};
 use orosi_audio_proto::format::MAX_BYTES;
+use orosi_audio_proto::message::{Volumes, VOLUMES};
 
 const NAME: usize = 300;
 
@@ -53,6 +55,7 @@ extern "C" {
     fn AudioOpen(program: Raw, request: *const Request, reply: *mut Reply) -> i32;
     fn AudioOrder(program: Raw, stream: u64, order: u32, value: u32) -> i32;
     fn reactos_wdmaud_path() -> *const u16;
+    fn AudioVolumes(program: Raw, stream: u64, volumes: *const [u32; VOLUMES]) -> i32;
     fn AudioClose(program: Raw, stream: u64) -> i32;
     fn AudioTake(program: Raw, endpoint: u32) -> i32;
     fn AudioGiveBack(program: Raw, endpoint: u32) -> i32;
@@ -89,7 +92,8 @@ pub enum Order {
     Start = 1,
     Stop = 2,
     Reset = 3,
-    Volume = 4,
+    /// Changes nothing. Says whether the stream is still there.
+    Look = 4,
     Event = 5,
 }
 
@@ -99,8 +103,10 @@ pub struct Connection {
     binding: Raw,
 }
 
-// SAFETY: the RPC runtime allows every thread to use both.
+// SAFETY: the RPC runtime allows every thread to use both, also at the same time. They change only while it is dropped.
 unsafe impl Send for Connection {}
+// SAFETY: as above.
+unsafe impl Sync for Connection {}
 
 impl Connection {
     pub fn open() -> Result<Self, Failed> {
@@ -156,6 +162,11 @@ impl Connection {
     pub fn order(&self, stream: NonZeroU64, order: Order, value: u32) -> Result<(), Failed> {
         // SAFETY: a connected program; everything else is a number.
         check(unsafe { AudioOrder(self.program, stream.get(), order as u32, value) })
+    }
+
+    pub fn set_volumes(&self, stream: NonZeroU64, volumes: &Volumes) -> Result<(), Failed> {
+        // SAFETY: a connected program, and eight numbers that live during the call.
+        check(unsafe { AudioVolumes(self.program, stream.get(), &volumes.map(f32::to_bits)) })
     }
 
     pub fn set_event(&self, stream: NonZeroU64, event: &Event) -> Result<(), Failed> {
@@ -218,6 +229,49 @@ pub fn device_name(index: u32) -> Result<DeviceName, SystemError> {
         }
     }
     Ok(n)
+}
+
+/// One value with several owners. The last one drops it. For programs that have no heap of their own.
+pub struct Common<T>(NonNull<Counted<T>>);
+
+struct Counted<T> {
+    owners: AtomicU32,
+    value: T,
+}
+
+// SAFETY: the owners share the value, and any of them may drop it.
+unsafe impl<T: Send + Sync> Send for Common<T> {}
+
+impl<T> Common<T> {
+    /// `None` if there is no memory.
+    pub fn new(value: T) -> Option<Self> {
+        hand_out(Counted { owners: AtomicU32::new(1), value }).map(Self)
+    }
+
+    /// One more owner. There are never more than threads.
+    pub fn share(&self) -> Self {
+        // SAFETY: this owner keeps it alive.
+        unsafe { self.0.as_ref() }.owners.fetch_add(1, Ordering::Relaxed);
+        Self(self.0)
+    }
+}
+
+impl<T> core::ops::Deref for Common<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        // SAFETY: this owner keeps it alive.
+        &unsafe { self.0.as_ref() }.value
+    }
+}
+
+impl<T> Drop for Common<T> {
+    fn drop(&mut self) {
+        // SAFETY: this owner keeps it alive until here.
+        if unsafe { self.0.as_ref() }.owners.fetch_sub(1, Ordering::AcqRel) == 1 {
+            // SAFETY: it came from `hand_out`, and the last owner is going.
+            unsafe { take_back(self.0) }
+        }
+    }
 }
 
 /// Memory for one value that code in C holds by its address. `None` if there is no memory.

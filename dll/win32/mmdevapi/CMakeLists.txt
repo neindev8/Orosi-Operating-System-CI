@@ -55,7 +55,7 @@ if(OROSI_AUDIO_CLIENT)
             ___chkstk_ms __chkstk_ms __chkstk _chkstk _alloca
             reactos_wdmaud_path
             # made from orosiaudio.idl
-            AudioClose AudioConnect AudioDisconnect AudioFind AudioGiveBack AudioOpen AudioOrder AudioTake
+            AudioClose AudioConnect AudioDisconnect AudioFind AudioGiveBack AudioOpen AudioOrder AudioTake AudioVolumes
             AcquireSRWLockExclusive
             CloseHandle
             CreateEventW

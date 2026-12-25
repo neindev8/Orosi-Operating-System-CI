@@ -370,7 +370,8 @@ XHCI_CalcCommonBufferFootprint(
 
     Offset = XHCI_ALIGN_UP(Offset, 64);
 
-    Offset += (SIZE_T)EventRingTrbs * sizeof(XHCI_TRB);
+    /* Twice the size, see XHCI_PlaceEventRing */
+    Offset += (SIZE_T)EventRingTrbs * sizeof(XHCI_TRB) * 2;
 
     Offset = XHCI_ALIGN_UP(Offset, 64);
 
@@ -389,6 +390,23 @@ XHCI_CalcCommonBufferFootprint(
     Offset += (SIZE_T)(MaxSlots + 1) *
               sizeof(XHCI_TRB) *
               XHCI_STATIC_EP_RING_TRBS;
+
+    return Offset;
+}
+
+/* A segment of the event ring must not cross a 64 KB boundary. Returns the first good place in room of twice its size. */
+static
+SIZE_T
+XHCI_PlaceEventRing(
+    _In_ ULONGLONG BasePa,
+    _In_ SIZE_T Offset)
+{
+    const ULONG Boundary = 0x10000;
+    ULONG InBlock = (ULONG)((BasePa + Offset) & (Boundary - 1));
+
+    C_ASSERT(XHCI_EVENT_RING_SEGMENT_TRBS * sizeof(XHCI_TRB) <= 0x10000);
+    if (InBlock + XHCI_EVENT_RING_SEGMENT_TRBS * sizeof(XHCI_TRB) > Boundary)
+        Offset += Boundary - InBlock;
 
     return Offset;
 }
@@ -823,7 +841,6 @@ static MPSTATUS XHCI_AllocateTransferRing(PXHCI_EXTENSION Extension,
                                           ULONG TrbCount,
                                           BOOLEAN UseCommonBuffer,
                                           PXHCI_RING Ring);
-static VOID XHCI_FreeTransferRing(PXHCI_RING Ring);
 static UCHAR XHCI_EndpointIdFromProperties(PUSBPORT_ENDPOINT_PROPERTIES EndpointProperties);
 static ULONG XHCI_GetEndpointTypeFromProperties(PUSBPORT_ENDPOINT_PROPERTIES EndpointProperties);
 static ULONG XHCI_CalculateEndpointInterval(PUSBPORT_ENDPOINT_PROPERTIES EndpointProperties,
@@ -887,6 +904,7 @@ static MPSTATUS XHCI_AllocateStreamResources(PXHCI_EXTENSION Extension,
                                              PXHCI_ENDPOINT Endpoint,
                                              USHORT MaxStreamId);
 static VOID XHCI_FreeStreamResources(PXHCI_ENDPOINT Endpoint);
+static BOOLEAN XHCI_MmioUnavailable(PXHCI_EXTENSION Extension);
 static PXHCI_RING XHCI_SelectStreamRing(PXHCI_ENDPOINT Endpoint,
                                         USHORT StreamId);
 static MPSTATUS XHCI_BuildCommonBufferLayout(PXHCI_EXTENSION Extension,
@@ -3146,41 +3164,115 @@ XHCI_AllocateStreamResources(
     return MP_STATUS_SUCCESS;
 }
 
+/* The controller may still use the memory of an endpoint that it did not drop, until it has been reset */
+static
+VOID
+XHCI_FreeControllerMemory(
+    _In_ PXHCI_EXTENSION Extension,
+    _In_opt_ PVOID Base,
+    _In_ BOOLEAN IsInUse,
+    _In_ LONG ResetCount)
+{
+    PXHCI_KEPT_MEMORY Kept;
+
+    if (!Base)
+        return;
+
+    if (!IsInUse || Extension->ResetCount != ResetCount ||
+        (Extension->OperationalRegisters && XHCI_MmioUnavailable(Extension)))
+    {
+        MmFreeContiguousMemory(Base);
+        return;
+    }
+
+    DPRINT1("usbxhci: the controller may still use %p, it is kept until the next reset\n", Base);
+    Kept = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Kept), XHCI_TAG);
+    if (!Kept)
+        return;
+
+    Kept->Base = Base;
+    ExInterlockedInsertTailList(&Extension->KeptMemoryList, &Kept->ListEntry, &Extension->KeptMemoryLock);
+}
+
+static
+VOID
+XHCI_FreeKeptMemory(
+    _Inout_ PXHCI_EXTENSION Extension)
+{
+    PLIST_ENTRY Entry;
+    PXHCI_KEPT_MEMORY Kept;
+
+    while ((Entry = ExInterlockedRemoveHeadList(&Extension->KeptMemoryList, &Extension->KeptMemoryLock)))
+    {
+        Kept = CONTAINING_RECORD(Entry, XHCI_KEPT_MEMORY, ListEntry);
+        MmFreeContiguousMemory(Kept->Base);
+        ExFreePoolWithTag(Kept, XHCI_TAG);
+    }
+}
+
+static
+VOID
+XHCI_TakeTransferRing(
+    _Inout_ PXHCI_ENDPOINT Endpoint,
+    _Inout_ PXHCI_ENDPOINT_MEMORY Memory)
+{
+    Memory->ResetCount = Endpoint->ResetCount;
+    if (Endpoint->UsesStaticRing || Endpoint->TransferRing.UsesCommonBuffer)
+        return;
+
+    Memory->TransferRing = Endpoint->TransferRing.Base;
+    RtlZeroMemory(&Endpoint->TransferRing, sizeof(Endpoint->TransferRing));
+}
+
+static
+VOID
+XHCI_TakeStreamResources(
+    _Inout_ PXHCI_ENDPOINT Endpoint,
+    _Inout_ PXHCI_ENDPOINT_MEMORY Memory)
+{
+    Memory->ResetCount = Endpoint->ResetCount;
+    Memory->StreamRings = Endpoint->StreamRings;
+    Memory->StreamRingCount = Endpoint->StreamRingCount;
+    Memory->StreamContexts = Endpoint->StreamContexts;
+
+    Endpoint->StreamRings = NULL;
+    Endpoint->StreamContexts = NULL;
+    Endpoint->StreamContextsPhysical.QuadPart = 0;
+    Endpoint->StreamRingCount = 0;
+    Endpoint->ReservedStreamId = 0;
+    Endpoint->MaxStreamId = 0;
+    Endpoint->StreamsEnabled = FALSE;
+}
+
+static
+VOID
+XHCI_FreeEndpointMemory(
+    _In_ PXHCI_EXTENSION Extension,
+    _Inout_ PXHCI_ENDPOINT_MEMORY Memory,
+    _In_ BOOLEAN IsInUse)
+{
+    ULONG StreamId;
+
+    XHCI_FreeControllerMemory(Extension, Memory->TransferRing, IsInUse, Memory->ResetCount);
+    XHCI_FreeControllerMemory(Extension, Memory->StreamContexts, IsInUse, Memory->ResetCount);
+    if (!Memory->StreamRings)
+        return;
+
+    for (StreamId = 1; StreamId <= Memory->StreamRingCount; StreamId++)
+        XHCI_FreeControllerMemory(Extension, Memory->StreamRings[StreamId].Base, IsInUse, Memory->ResetCount);
+
+    ExFreePoolWithTag(Memory->StreamRings, XHCI_TAG);
+}
+
 static
 VOID
 XHCI_FreeStreamResources(
     _Inout_ PXHCI_ENDPOINT Endpoint)
 {
-    ULONG StreamId;
+    XHCI_ENDPOINT_MEMORY Memory = {0};
 
-    if (!Endpoint)
-        return;
-
-    if (Endpoint->StreamRings && Endpoint->StreamRingCount != 0)
-    {
-        for (StreamId = 1; StreamId <= Endpoint->StreamRingCount; StreamId++)
-        {
-            XHCI_FreeTransferRing(&Endpoint->StreamRings[StreamId]);
-        }
-    }
-
-    if (Endpoint->StreamRings)
-    {
-        ExFreePoolWithTag(Endpoint->StreamRings, XHCI_TAG);
-        Endpoint->StreamRings = NULL;
-    }
-
-    if (Endpoint->StreamContexts)
-    {
-        MmFreeContiguousMemory(Endpoint->StreamContexts);
-        Endpoint->StreamContexts = NULL;
-        Endpoint->StreamContextsPhysical.QuadPart = 0;
-    }
-
-    Endpoint->StreamRingCount = 0;
-    Endpoint->ReservedStreamId = 0;
-    Endpoint->MaxStreamId = 0;
-    Endpoint->StreamsEnabled = FALSE;
+    XHCI_TakeStreamResources(Endpoint, &Memory);
+    XHCI_FreeEndpointMemory(Endpoint->Extension, &Memory, FALSE);
 }
 
 static
@@ -3312,44 +3404,6 @@ XHCI_AllocateTransferRing(
     Ring->DequeueIndex = 0;
 
     return MP_STATUS_SUCCESS;
-}
-static VOID
-XHCI_FreeTransferRing(
-    _In_ PXHCI_RING Ring)
-{
-    if (!Ring)
-        return;
-
-    if (Ring->UsesCommonBuffer)
-    {
-        if (Ring->Base && Ring->TrbCount)
-        {
-            RtlZeroMemory(Ring->Base, sizeof(XHCI_TRB) * Ring->TrbCount);
-
-            if (Ring->PhysicalAddress.QuadPart != 0 && Ring->TrbCount > 0)
-            {
-                PXHCI_TRB LinkTrb = &Ring->Base[Ring->TrbCount - 1];
-                ULONGLONG LinkAddress = Ring->PhysicalAddress.QuadPart;
-
-                LinkTrb->Parameter1 = (ULONG)(LinkAddress & 0xFFFFFFFF);
-                LinkTrb->Parameter2 = (ULONG)(LinkAddress >> 32);
-                LinkTrb->Status = 0;
-                LinkTrb->Control = (XHCI_TRB_TYPE_LINK << XHCI_TRB_TYPE_SHIFT) |
-                                   XHCI_TRB_TOGGLE_CYCLE |
-                                   XHCI_TRB_CYCLE;
-            }
-        }
-
-        Ring->CycleState = 1;
-        Ring->EnqueueIndex = 0;
-        Ring->DequeueIndex = 0;
-        return;
-    }
-
-    if (Ring->Base)
-        MmFreeContiguousMemory(Ring->Base);
-
-    RtlZeroMemory(Ring, sizeof(*Ring));
 }
 
 static VOID
@@ -3714,6 +3768,7 @@ XHCI_ConfigureSlotEndpoint(
                     EndpointId);
     }
 
+    Endpoint->ResetCount = Extension->ResetCount;
     Status = XHCI_SendCommand(Extension,
                               XHCI_TRB_TYPE_CONFIG_EP,
                               Slot->InputContext.PhysicalAddress.QuadPart,
@@ -6324,6 +6379,25 @@ XHCI_AcknowledgeInterrupter(
     (VOID)XHCI_READ_REGISTER_ULONG(&Interrupter->Iman);
 }
 
+/* Tells the controller how far the event ring has been read. The caller holds EventRingLock. */
+static
+VOID
+XHCI_WriteEventRingDequeue(
+    _In_ PXHCI_EXTENSION Extension,
+    _In_ ULONG Flags)
+{
+    PXHCI_INTERRUPTER_REGISTER_SET Interrupter = &Extension->RuntimeRegisters->Interrupter[0];
+
+    Extension->EventRingDequeuePointer =
+        Extension->EventRingPhysical.QuadPart +
+        ((ULONGLONG)Extension->EventRingDequeueIndex * sizeof(XHCI_TRB));
+
+    XHCI_WRITE_REGISTER_ULONG(&Interrupter->ErdpLow,
+                              (ULONG)(Extension->EventRingDequeuePointer & 0xFFFFFFFF) | Flags);
+    XHCI_WRITE_REGISTER_ULONG(&Interrupter->ErdpHigh,
+                              (ULONG)(Extension->EventRingDequeuePointer >> 32));
+}
+
 static
 VOID
 XHCI_ServiceEventRing(
@@ -6332,7 +6406,6 @@ XHCI_ServiceEventRing(
     _In_ BOOLEAN AllowCallbacks)
 {
     ULONG Processed = 0;
-    PXHCI_INTERRUPTER_REGISTER_SET Interrupter;
     BOOLEAN NotifyRootHub = FALSE;
     BOOLEAN DoRootHubInvalidate = FALSE;
     KIRQL OldIrql;
@@ -6365,6 +6438,7 @@ XHCI_ServiceEventRing(
     while (TRUE)
     {
         PXHCI_TRB EventTrb = &Extension->EventRing[Extension->EventRingDequeueIndex];
+        XHCI_TRB Event;
         ULONG Cycle;
         ULONG TrbType;
 
@@ -6385,6 +6459,10 @@ XHCI_ServiceEventRing(
 
         if (Cycle != Extension->EventRingCycleState)
             break;
+
+        /* Once the lock is dropped, the controller may get this entry back and write a new event to it */
+        Event = *EventTrb;
+        EventTrb = &Event;
 
         TrbType = XHCI_GetTrbType(EventTrb);
 
@@ -6482,6 +6560,11 @@ XHCI_ServiceEventRing(
                 }
                 break;
 
+            case XHCI_TRB_TYPE_HOST_CONTROLLER:
+                DPRINT1("usbxhci: the controller reports a problem of its own (code=%lu)\n",
+                        XHCI_GET_COMPLETION_CODE(EventTrb->Status));
+                break;
+
             default:
                 DPRINT1("usbxhci: unhandled event type %lu (ctrl=%08lx)\n",
                         TrbType,
@@ -6497,11 +6580,11 @@ XHCI_ServiceEventRing(
         if (!Frozen)
             KeAcquireSpinLockAtDpcLevel(&Extension->EventRingLock);
         Processed++;
-    }
 
-    Extension->EventRingDequeuePointer =
-        Extension->EventRingPhysical.QuadPart +
-        ((ULONGLONG)Extension->EventRingDequeueIndex * sizeof(XHCI_TRB));
+        /* New events can keep this loop going for more than a whole ring. EHB stays set, so no interrupt comes meanwhile. */
+        if (Processed % (XHCI_EVENT_RING_TRBS / 8) == 0)
+            XHCI_WriteEventRingDequeue(Extension, 0);
+    }
 
     /* Batch root-hub notifications so USBPORT only sees a single
      * invalidate call per DPC, even if several PORT_STATUS_CHANGE
@@ -6521,19 +6604,7 @@ XHCI_ServiceEventRing(
     }
 
     if (Processed || AcknowledgeInterrupt)
-    {
-        ULONG ErdpLow;
-        BOOLEAN SetBusy = (Processed != 0) || AcknowledgeInterrupt;
-
-        Interrupter = &Extension->RuntimeRegisters->Interrupter[0];
-        ErdpLow = (ULONG)(Extension->EventRingDequeuePointer & 0xFFFFFFFF);
-        if (SetBusy)
-            ErdpLow |= XHCI_ERDP_BUSY;
-
-        XHCI_WRITE_REGISTER_ULONG(&Interrupter->ErdpLow, ErdpLow);
-        XHCI_WRITE_REGISTER_ULONG(&Interrupter->ErdpHigh,
-                             (ULONG)(Extension->EventRingDequeuePointer >> 32));
-    }
+        XHCI_WriteEventRingDequeue(Extension, XHCI_ERDP_BUSY);
     KeReleaseSpinLock(&Extension->EventRingLock, OldIrql);
 
     ASSERT(PassiveResets.Count == 0 || KeGetCurrentIrql() == PASSIVE_LEVEL);
@@ -9027,7 +9098,8 @@ XHCI_SetEndpointState(
                 Endpoint->EndpointId < RTL_NUMBER_OF(Endpoint->Slot->EndpointTable) &&
                 Endpoint->Slot->EndpointTable[Endpoint->EndpointId] == Endpoint)
             {
-                XHCI_DropSlotEndpoint(Extension, Endpoint->Slot, Endpoint->EndpointId);
+                if (XHCI_DropSlotEndpoint(Extension, Endpoint->Slot, Endpoint->EndpointId) != MP_STATUS_SUCCESS)
+                    Endpoint->DropFailed = TRUE;
                 /*
                  * Re-check ownership after the CONFIG_EP drop: OpenEndpoint on
                  * another CPU (running without MiniportSpinLock) may have replaced
@@ -10345,7 +10417,8 @@ XHCI_BuildCommonBufferLayout(
 
     Offset = XHCI_ALIGN_UP(Offset, 64);
     Layout.EventRingOffset = Offset;
-    Offset += (SIZE_T)Extension->EventRingTrbCount * sizeof(XHCI_TRB);
+    /* Twice the size, see XHCI_PlaceEventRing */
+    Offset += (SIZE_T)Extension->EventRingTrbCount * sizeof(XHCI_TRB) * 2;
 
     Offset = XHCI_ALIGN_UP(Offset, 64);
     Layout.ErstOffset = Offset;
@@ -10473,6 +10546,7 @@ XHCI_BuildCommonBufferLayout(
     Extension->CommandRing = (PXHCI_TRB)(BaseVa + Layout.CommandRingOffset);
     Extension->CommandRingPhysical.QuadPart = BasePa + Layout.CommandRingOffset;
 
+    Layout.EventRingOffset = XHCI_PlaceEventRing(BasePa, Layout.EventRingOffset);
     Extension->EventRing = (PXHCI_TRB)(BaseVa + Layout.EventRingOffset);
     Extension->EventRingPhysical.QuadPart = BasePa + Layout.EventRingOffset;
 
@@ -11572,6 +11646,7 @@ XHCI_ResetController(
         DPRINT1("usbxhci: controller reset timed out\n");
         return MP_STATUS_HW_ERROR;
     }
+    InterlockedIncrement(&Extension->ResetCount);
 
     if (!XHCI_WaitForRegisterBits(UsbSts,
                                   XHCI_USBSTS_CNR,
@@ -13738,6 +13813,10 @@ XHCI_PerformEndpointOpen(PXHCI_EXTENSION Extension,
     PXHCI_DEVICE_SLOT Slot;
     UCHAR EndpointId;
     ULONG EndpointType;
+    PXHCI_ENDPOINT_CONTEXT EpCtx;
+    XHCI_ENDPOINT_MEMORY OldMemory = {0};
+    XHCI_ENDPOINT_MEMORY NewMemory = {0};
+    BOOLEAN IsInUse;
 
     XHCI_ASSERT_PASSIVE("XHCI_PerformEndpointOpen entry");
 
@@ -13958,8 +14037,8 @@ XHCI_PerformEndpointOpen(PXHCI_EXTENSION Extension,
                 return MP_STATUS_FAILURE;
             }
 
-            if (!Existing->UsesStaticRing)
-                XHCI_FreeTransferRing(&Existing->TransferRing);
+            XHCI_TakeTransferRing(Existing, &OldMemory);
+            XHCI_TakeStreamResources(Existing, &OldMemory);
         }
 
         Slot->EndpointTable[EndpointId] = NULL;
@@ -13982,7 +14061,10 @@ XHCI_PerformEndpointOpen(PXHCI_EXTENSION Extension,
                                        FALSE,
                                        &XhciEndpoint->TransferRing);
     if (Status != MP_STATUS_SUCCESS)
+    {
+        XHCI_FreeEndpointMemory(Extension, &OldMemory, TRUE);
         return Status;
+    }
 
     DPRINT("usbxhci: OpenEndpoint calling ConfigureSlotEndpoint slot=%u ep=%u (before)\n",
            Slot->SlotId, EndpointId);
@@ -13996,9 +14078,15 @@ XHCI_PerformEndpointOpen(PXHCI_EXTENSION Extension,
     DPRINT("usbxhci: OpenEndpoint ConfigureSlotEndpoint returned status=%d slot=%u ep=%u\n",
            Status, Slot->SlotId, EndpointId);
 
+    XHCI_FreeEndpointMemory(Extension, &OldMemory, Status != MP_STATUS_SUCCESS);
     if (Status != MP_STATUS_SUCCESS)
     {
-        XHCI_FreeTransferRing(&XhciEndpoint->TransferRing);
+        EpCtx = Slot->DeviceContext.VirtualAddress ?
+                XHCI_GetDeviceEndpointContextVa(Extension, Slot->DeviceContext.VirtualAddress, EndpointId - 1) : NULL;
+        IsInUse = Extension->FatalError || Extension->StoppingOrRemoved || !EpCtx ||
+                  (EpCtx->EpInfo & XHCI_EPCTX_STATE_MASK) != XHCI_EPCTX_STATE_DISABLED;
+        XHCI_TakeTransferRing(XhciEndpoint, &NewMemory);
+        XHCI_FreeEndpointMemory(Extension, &NewMemory, IsInUse);
         return Status;
     }
 
@@ -14012,6 +14100,7 @@ XHCI_CloseEndpoint(PVOID MiniPortExtension,
 {
     PXHCI_EXTENSION Extension = MiniPortExtension;
     PXHCI_ENDPOINT XhciEndpoint = Endpoint;
+    XHCI_ENDPOINT_MEMORY Memory = {0};
     KIRQL CurrentIrql;
     UNREFERENCED_PARAMETER(IsDoNotCallMiniport);
 
@@ -14073,10 +14162,13 @@ XHCI_CloseEndpoint(PVOID MiniPortExtension,
          */
         if (XhciEndpoint->Slot->EndpointTable[XhciEndpoint->EndpointId] == XhciEndpoint)
         {
-            if (!XhciEndpoint->DefaultControl)
+            if (!XhciEndpoint->DefaultControl &&
                 XHCI_DropSlotEndpoint(XhciEndpoint->Extension,
                                       XhciEndpoint->Slot,
-                                      XhciEndpoint->EndpointId);
+                                      XhciEndpoint->EndpointId) != MP_STATUS_SUCCESS)
+            {
+                XhciEndpoint->DropFailed = TRUE;
+            }
 
             /*
              * Re-check ownership: OpenEndpoint (running on another CPU
@@ -14088,11 +14180,9 @@ XHCI_CloseEndpoint(PVOID MiniPortExtension,
         }
     }
 
-    if (!XhciEndpoint->UsesStaticRing)
-        XHCI_FreeTransferRing(&XhciEndpoint->TransferRing);
-
-    if (XhciEndpoint->StreamsEnabled)
-        XHCI_FreeStreamResources(XhciEndpoint);
+    XHCI_TakeTransferRing(XhciEndpoint, &Memory);
+    XHCI_TakeStreamResources(XhciEndpoint, &Memory);
+    XHCI_FreeEndpointMemory(Extension, &Memory, XhciEndpoint->DropFailed);
 
     /* USBPORT_ReopenPipe also closes EP0 while updating its packet size.
      * Slot retirement belongs to the explicit RemoveUsbDevice callback. */
@@ -14294,6 +14384,8 @@ XHCI_StartController(PVOID MiniPortExtension,
     Extension->PortIndicatorsSupported = FALSE;
     KeInitializeSpinLock(&Extension->WorkerRundownLock);
     KeInitializeSpinLock(&Extension->TransferPollLock);
+    KeInitializeSpinLock(&Extension->KeptMemoryLock);
+    InitializeListHead(&Extension->KeptMemoryList);
     InterlockedExchange(&Extension->StoppingOrRemoved, 0);
     Extension->Ep0WorkerCount = 0;
     Extension->SwEnumWorkerCount = 0;
@@ -14816,6 +14908,8 @@ XHCI_StopController(PVOID MiniPortExtension,
     PXHCI_EXTENSION Extension = MiniPortExtension;
     ULONG SlotId;
     KIRQL OldIrql;
+    LONG ResetCount;
+    BOOLEAN IsReset;
 
     UNREFERENCED_PARAMETER(IsDoNotCallMiniport);
 
@@ -14896,7 +14990,9 @@ XHCI_StopController(PVOID MiniPortExtension,
         }
     }
 
+    ResetCount = Extension->ResetCount;
     XHCI_ShutdownController(Extension, TRUE);
+    IsReset = Extension->ResetCount != ResetCount || XHCI_MmioUnavailable(Extension);
 
     for (SlotId = 0; SlotId <= (Extension->MaxSlots ? Extension->MaxSlots : XHCI_MAX_SLOTS); SlotId++)
     {
@@ -14939,10 +15035,21 @@ XHCI_StopController(PVOID MiniPortExtension,
     }
     KeReleaseSpinLock(&Extension->DeferredTransferLock, OldIrql);
 
+    if (IsReset)
+    {
+        XHCI_FreeKeptMemory(Extension);
+    }
+    else
+    {
+        DPRINT1("usbxhci: the controller was not reset, its memory is kept\n");
+        RtlZeroMemory(Extension->BounceBuffers, sizeof(Extension->BounceBuffers));
+        Extension->BouncePoolBase = NULL;
+    }
     XHCI_FreeBouncePool(Extension);
     if (Extension->AllocatedCommonBuffer)
     {
-        MmFreeContiguousMemory(Extension->AllocatedCommonBuffer);
+        if (IsReset)
+            MmFreeContiguousMemory(Extension->AllocatedCommonBuffer);
         Extension->AllocatedCommonBuffer = NULL;
         Extension->AllocatedCommonBufferPhysical.QuadPart = 0;
         Extension->AllocatedCommonBufferSize = 0;
@@ -15241,6 +15348,7 @@ XHCI_ReopenEndpoint(PVOID MiniPortExtension,
     PXHCI_ENDPOINT Endpoint = (PXHCI_ENDPOINT)EndpointHandle;
     USHORT MaxStreamId;
     ULONG MaxSupported;
+    XHCI_ENDPOINT_MEMORY OldMemory = {0};
     MPSTATUS Status;
 
     if (!Extension || !Endpoint || !EndpointProperties)
@@ -15259,7 +15367,7 @@ XHCI_ReopenEndpoint(PVOID MiniPortExtension,
             if (KeGetCurrentIrql() > PASSIVE_LEVEL)
                 return MP_STATUS_FAILURE;
 
-            XHCI_FreeStreamResources(Endpoint);
+            XHCI_TakeStreamResources(Endpoint, &OldMemory);
         }
 
         Endpoint->ReservedStreamId = 0;
@@ -15267,11 +15375,13 @@ XHCI_ReopenEndpoint(PVOID MiniPortExtension,
         Endpoint->StreamsEnabled = FALSE;
 
         XHCI_ResetDisabledEndpointRings(Extension, Endpoint);
-        return XHCI_ConfigureSlotEndpoint(Extension,
-                                          Endpoint->Slot,
-                                          Endpoint,
-                                          Endpoint->EndpointId,
-                                          FALSE);
+        Status = XHCI_ConfigureSlotEndpoint(Extension,
+                                            Endpoint->Slot,
+                                            Endpoint,
+                                            Endpoint->EndpointId,
+                                            FALSE);
+        XHCI_FreeEndpointMemory(Extension, &OldMemory, Status != MP_STATUS_SUCCESS);
+        return Status;
     }
 
     if (EndpointProperties->TransferType != USBPORT_TRANSFER_TYPE_BULK)
@@ -15307,17 +15417,17 @@ XHCI_ReopenEndpoint(PVOID MiniPortExtension,
         return MP_STATUS_NOT_SUPPORTED;
 
     if (Endpoint->StreamsEnabled)
-        XHCI_FreeStreamResources(Endpoint);
+        XHCI_TakeStreamResources(Endpoint, &OldMemory);
 
     Status = XHCI_AllocateStreamResources(Extension, Endpoint, MaxStreamId);
-    if (Status != MP_STATUS_SUCCESS)
-        return Status;
-
-    return XHCI_ConfigureSlotEndpoint(Extension,
-                                      Endpoint->Slot,
-                                      Endpoint,
-                                      Endpoint->EndpointId,
-                                      FALSE);
+    if (Status == MP_STATUS_SUCCESS)
+        Status = XHCI_ConfigureSlotEndpoint(Extension,
+                                            Endpoint->Slot,
+                                            Endpoint,
+                                            Endpoint->EndpointId,
+                                            FALSE);
+    XHCI_FreeEndpointMemory(Extension, &OldMemory, Status != MP_STATUS_SUCCESS);
+    return Status;
 }
 
 static MPSTATUS

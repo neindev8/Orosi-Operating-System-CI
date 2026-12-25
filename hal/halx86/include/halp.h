@@ -50,10 +50,6 @@ VOID
 #define HAL_APC_REQUEST         0
 #define HAL_DPC_REQUEST         1
 
-/* HAL profiling offsets in KeGetPcr()->HalReserved[] */
-#define HAL_PROFILING_INTERVAL      0
-#define HAL_PROFILING_MULTIPLIER    1
-
 /* Usage flags */
 #define IDT_REGISTERED          0x01
 #define IDT_LATCHED             0x02

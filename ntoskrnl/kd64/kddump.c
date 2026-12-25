@@ -367,6 +367,7 @@ static NTSTATUS KdpWriteStoragePhysical(_In_ PHYSICAL_ADDRESS PhysicalAddress, _
         if (!NT_SUCCESS(Status))
             return Status;
 
+        KiCrashDumpBlockWritten();
         PhysicalAddress.QuadPart += TransferLength;
         *FileOffset += TransferLength;
         Length -= TransferLength;

@@ -6,6 +6,7 @@
 use core::num::NonZeroU32;
 use orosi_audio_proto::counter::{Fault, Writer};
 use orosi_audio_proto::layout::{Heard, Pages};
+use orosi_audio_proto::message::{Volumes, VOLUMES};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Problem {
@@ -119,6 +120,33 @@ impl<P: Pages> Playback<P> {
     }
 }
 
+/// The volumes that the program wants, and those that the engine has. A new stream begins with full volume.
+pub struct Levels {
+    wanted: Volumes,
+    /// None after a call that failed: only the answer may have been lost.
+    sent: Option<Volumes>,
+}
+
+impl Levels {
+    pub const fn new() -> Self {
+        Self { wanted: [1.0; VOLUMES], sent: Some([1.0; VOLUMES]) }
+    }
+
+    pub fn want(&mut self, new: &Volumes) {
+        self.wanted = *new;
+    }
+
+    /// Calls `f` if the engine does not have them yet. They stay wanted if it fails.
+    pub fn send<E>(&mut self, f: impl FnOnce(&Volumes) -> Result<(), E>) -> Result<(), E> {
+        if self.sent != Some(self.wanted) {
+            self.sent = None;
+            f(&self.wanted)?;
+            self.sent = Some(self.wanted);
+        }
+        Ok(())
+    }
+}
+
 /// Whether this answer of the service means that the stream is over: its device is gone (AUDCLNT_E_DEVICE_INVALIDATED), or
 /// the service does not know it (E_HANDLE). Any other one says something about the service, such as that it is busy.
 pub fn is_over(answer: i32) -> bool {
@@ -151,6 +179,25 @@ mod tests {
             assert!(!is_over(busy as i32), "{busy:x}");
         }
         assert!(is_over(0x8889_0004_u32 as i32) && is_over(0x8007_0006_u32 as i32));
+    }
+
+    #[test]
+    fn volumes_that_did_not_arrive_are_sent_again() {
+        let mut l = Levels::new();
+        assert_eq!(l.send(|_| Err("full volume needs no message")), Ok(()));
+        l.want(&[0.0; VOLUMES]);
+        assert_eq!(l.send(|_| Err("busy")), Err("busy"));
+        let mut got = None;
+        assert_eq!(l.send(|v| { got = Some(*v); Ok::<(), &str>(()) }), Ok(()));
+        assert_eq!(got, Some([0.0; VOLUMES]));
+        assert_eq!(l.send(|_| Err("it has them")), Ok(()));
+        // full volume arrived, but not the answer: what was sent before is not true any more
+        l.want(&[1.0; VOLUMES]);
+        assert_eq!(l.send(|_| Err("lost")), Err("lost"));
+        l.want(&[0.0; VOLUMES]);
+        got = None;
+        assert_eq!(l.send(|v| { got = Some(*v); Ok::<(), &str>(()) }), Ok(()));
+        assert_eq!(got, Some([0.0; VOLUMES]));
     }
 
     const CAPACITY: NonZeroU32 = NonZeroU32::new(100).unwrap();

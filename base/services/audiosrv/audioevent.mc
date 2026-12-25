@@ -1,6 +1,6 @@
 ; PROJECT:     Orosi audio service
 ; LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
-; PURPOSE:     Event log entries of the sources AudioSrv and audiodg, which bring their whole text along
+; PURPOSE:     Event log entries of the source AudioSrv, which bring their whole text along
 ; COPYRIGHT:   Copyright 2026 Leeway Open Software
 
 MessageIdTypedef=DWORD
@@ -31,38 +31,6 @@ MessageId=3
 Severity=Success
 Facility=System
 SymbolicName=MSG_AUDIO_EVENT_3
-Language=English
-%1
-.
-
-MessageId=4
-Severity=Success
-Facility=System
-SymbolicName=MSG_AUDIO_EVENT_4
-Language=English
-%1
-.
-
-MessageId=5
-Severity=Success
-Facility=System
-SymbolicName=MSG_AUDIO_EVENT_5
-Language=English
-%1
-.
-
-MessageId=6
-Severity=Success
-Facility=System
-SymbolicName=MSG_AUDIO_EVENT_6
-Language=English
-%1
-.
-
-MessageId=7
-Severity=Success
-Facility=System
-SymbolicName=MSG_AUDIO_EVENT_7
 Language=English
 %1
 .

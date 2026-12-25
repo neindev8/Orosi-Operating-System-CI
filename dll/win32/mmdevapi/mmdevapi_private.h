@@ -123,6 +123,7 @@ struct audio_client {
 
 #ifdef __REACTOS__
     DWORD stream_flags;
+    BOOL initializing;
 #endif
     EDataFlow dataflow;
     float *vols;

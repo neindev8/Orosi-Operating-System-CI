@@ -1,4 +1,4 @@
-#include <precomp.h>
+#include "ci.h"
 
 #if defined(_MSC_VER) && !defined(__clang__)
 #pragma function(acos)
@@ -10,5 +10,5 @@
 double	CDECL	_CIacos(void)
 {
 	FPU_DOUBLE(x);
-	return acos(x);
+	CI_RETURN(acos(x));
 }

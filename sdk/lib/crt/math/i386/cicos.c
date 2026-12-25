@@ -1,4 +1,4 @@
-#include <precomp.h>
+#include "ci.h"
 
 /*
  * @implemented
@@ -6,5 +6,5 @@
 double	CDECL	_CIcos(void)
 {
 	FPU_DOUBLE(x);
-	return cos(x);
+	CI_RETURN(cos(x));
 }

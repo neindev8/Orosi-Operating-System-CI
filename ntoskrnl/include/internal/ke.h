@@ -175,6 +175,8 @@ BOOLEAN KiClaimBugCheckEntry(PKPRCB Prcb);
 BOOLEAN KiIsBugCheckEntryOwner(PKPRCB Prcb);
 VOID KiSetFreezeFailure(VOID);
 BOOLEAN KiHasFreezeFailure(VOID);
+VOID KiCheckRestartDeadline(VOID);
+VOID KiCrashDumpBlockWritten(VOID);
 
 /* Bugcheck (crash screen) configuration, Phase I step S7 (ke/crashcfg.c). */
 #define CRASH_SCREEN_MODE_NORMAL    0

@@ -1961,8 +1961,6 @@ HKLM,"SYSTEM\CurrentControlSet\Services\EventLog\Application\Application Error",
 HKLM,"SYSTEM\CurrentControlSet\Services\EventLog\Application\Application Error","ProviderGuid",0x00000000,"{a0e9b465-b939-57d7-b27d-95d8e925ff57}"
 HKLM,"SYSTEM\CurrentControlSet\Services\EventLog\Application\AudioSrv","EventMessageFile",0x00020000,"%SystemRoot%\system32\audiosrv.exe"
 HKLM,"SYSTEM\CurrentControlSet\Services\EventLog\Application\AudioSrv","TypesSupported",0x00010001,0x00000007
-HKLM,"SYSTEM\CurrentControlSet\Services\EventLog\Application\audiodg","EventMessageFile",0x00020000,"%SystemRoot%\system32\audiosrv.exe"
-HKLM,"SYSTEM\CurrentControlSet\Services\EventLog\Application\audiodg","TypesSupported",0x00010001,0x00000007
 
 HKLM,"SYSTEM\CurrentControlSet\Services\EventLog\Security",,0x00000010
 HKLM,"SYSTEM\CurrentControlSet\Services\EventLog\Security","File",0x00020000,"%SystemRoot%\system32\config\SecEvent.Evt"

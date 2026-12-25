@@ -96,7 +96,13 @@ struct needs_callback_info
     PSP_DEVINFO_DATA devinfo_data;
     PVOID            reserved1;
     PVOID            reserved2;
+    PCWSTR           section;
+    const struct needs_callback_info *outer;
 };
+
+static BOOL install_services_section( HINF hinf, PCWSTR section, DWORD flags, HDEVINFO devinfo,
+                                      PSP_DEVINFO_DATA devinfo_data, PVOID reserved1, PVOID reserved2,
+                                      const struct needs_callback_info *outer );
 
 typedef BOOL (*iterate_fields_func)( HINF hinf, PCWSTR field, void *arg );
 static BOOL GetLineText( HINF hinf, PCWSTR section_name, PCWSTR key_name, PWSTR *value);
@@ -1728,6 +1734,7 @@ static BOOL include_callback( HINF hinf, PCWSTR field, void *arg )
 static BOOL needs_callback( HINF hinf, PCWSTR field, void *arg )
 {
     struct needs_callback_info *info = arg;
+    const struct needs_callback_info *outer;
 
     switch (info->type)
     {
@@ -1736,8 +1743,14 @@ static BOOL needs_callback( HINF hinf, PCWSTR field, void *arg )
                info->key_root, info->src_root, info->copy_flags, info->callback,
                info->context, info->devinfo, info->devinfo_data);
         case 1:
-            return SetupInstallServicesFromInfSectionExW(hinf, field, info->flags,
-                info->devinfo, info->devinfo_data, info->reserved1, info->reserved2);
+            /* [X.Services] often needs the X.Services of an included INF. Lookups already see both as one section */
+            for (outer = info; outer; outer = outer->outer)
+            {
+                if (!lstrcmpiW(outer->section, field))
+                    return TRUE;
+            }
+            return install_services_section(hinf, field, info->flags, info->devinfo, info->devinfo_data,
+                                            info->reserved1, info->reserved2, info);
         default:
             ERR("Unknown info type %u\n", info->type);
             return FALSE;
@@ -2636,19 +2649,17 @@ cleanup:
 }
 
 
-/***********************************************************************
- *		SetupInstallServicesFromInfSectionExW  (SETUPAPI.@)
- */
-BOOL
-WINAPI
-SetupInstallServicesFromInfSectionExW(
+/* outer: the sections whose Needs directives have led here */
+static BOOL
+install_services_section(
     _In_ HINF InfHandle,
     _In_ PCWSTR SectionName,
     _In_ DWORD Flags,
     _In_opt_ HDEVINFO DeviceInfoSet,
     _In_opt_ PSP_DEVINFO_DATA DeviceInfoData,
     _Reserved_ PVOID Reserved1,
-    _Reserved_ PVOID Reserved2)
+    _Reserved_ PVOID Reserved2,
+    _In_opt_ const struct needs_callback_info *outer)
 {
     struct DeviceInfoSet *list;
     BOOL ret = FALSE;
@@ -2711,6 +2722,8 @@ SetupInstallServicesFromInfSectionExW(
         needs_info.devinfo_data = DeviceInfoData;
         needs_info.reserved1 = Reserved1;
         needs_info.reserved2 = Reserved2;
+        needs_info.section = SectionName;
+        needs_info.outer = outer;
         iterate_section_fields(InfHandle, SectionName, Needs, needs_callback, &needs_info);
 
         if (Flags & SPSVCINST_STOPSERVICE)
@@ -2791,6 +2804,25 @@ SetupInstallServicesFromInfSectionExW(
 done:
     TRACE("Returning %d\n", ret);
     return ret;
+}
+
+
+/***********************************************************************
+ *		SetupInstallServicesFromInfSectionExW  (SETUPAPI.@)
+ */
+BOOL
+WINAPI
+SetupInstallServicesFromInfSectionExW(
+    _In_ HINF InfHandle,
+    _In_ PCWSTR SectionName,
+    _In_ DWORD Flags,
+    _In_opt_ HDEVINFO DeviceInfoSet,
+    _In_opt_ PSP_DEVINFO_DATA DeviceInfoData,
+    _Reserved_ PVOID Reserved1,
+    _Reserved_ PVOID Reserved2)
+{
+    return install_services_section(InfHandle, SectionName, Flags, DeviceInfoSet, DeviceInfoData,
+                                    Reserved1, Reserved2, NULL);
 }
 
 

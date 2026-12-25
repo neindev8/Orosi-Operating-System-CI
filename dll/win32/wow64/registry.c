@@ -34,8 +34,6 @@ WINE_DEFAULT_DEBUG_CHANNEL(wow);
 
 static const UNICODE_STRING wow6432node_str = RTL_CONSTANT_STRING( L"Wow6432Node" );
 static const UNICODE_STRING registry_str = RTL_CONSTANT_STRING( L"\\REGISTRY" );
-static const UNICODE_STRING classes_str = RTL_CONSTANT_STRING( L"\\REGISTRY\\MACHINE\\SOFTWARE\\Classes" );
-static const UNICODE_STRING classes_wow64_str = RTL_CONSTANT_STRING( L"\\REGISTRY\\MACHINE\\SOFTWARE\\Classes\\Wow6432Node" );
 
 static USHORT element_length( const UNICODE_STRING *name )
 {
@@ -98,22 +96,107 @@ static NTSTATUS final_open_relative( HANDLE *ret, HANDLE root, const UNICODE_STR
     return final_open( ret, access, &attr, 0, transaction );
 }
 
-static BOOL key_has_name( HANDLE key, const UNICODE_STRING *expect )
+/* The classes key which begins the path, of the machine or of a user: its length in characters, 0 for none */
+static ULONG classes_root_length( const UNICODE_STRING *name )
 {
-    char buffer[sizeof(KEY_NAME_INFORMATION) + 128 * sizeof(WCHAR)];
-    KEY_NAME_INFORMATION *info = (KEY_NAME_INFORMATION *)buffer;
-    UNICODE_STRING name;
-    ULONG len;
+    static const WCHAR machine[] = L"\\Registry\\Machine\\Software\\Classes", user[] = L"\\Registry\\User\\";
+    static const WCHAR classes[] = L"\\Software\\Classes", suffix[] = L"_Classes";
+    const ULONG machine_len = ARRAY_SIZE(machine) - 1, user_len = ARRAY_SIZE(user) - 1;
+    const ULONG classes_len = ARRAY_SIZE(classes) - 1, suffix_len = ARRAY_SIZE(suffix) - 1;
+    ULONG i, len = name->Length / sizeof(WCHAR);
+    const WCHAR *path = name->Buffer;
 
-    if (NtQueryKey( key, KeyNameInformation, info, sizeof(buffer), &len )) return FALSE;
-    name.Buffer = info->Name;
-    name.Length = name.MaximumLength = info->NameLength;
-    return RtlEqualUnicodeString( &name, expect, TRUE );
+    if (len >= machine_len && !_wcsnicmp( path, machine, machine_len ) && (len == machine_len || path[machine_len] == '\\'))
+        return machine_len;
+    if (len < user_len || _wcsnicmp( path, user, user_len )) return 0;
+    for (i = user_len; i < len && path[i] != '\\'; i++);
+    if (i > user_len + suffix_len && !_wcsnicmp( path + i - suffix_len, suffix, suffix_len )) return i;
+    if (len - i >= classes_len && !_wcsnicmp( path + i, classes, classes_len ) &&
+        (len - i == classes_len || path[i + classes_len] == '\\')) return i + classes_len;
+    return 0;
 }
 
-static NTSTATUS open_shared_classes( HANDLE *ret )
+/* Splits the path of a key into its classes key and the rest */
+static BOOL get_classes_name( HANDLE key, KEY_NAME_INFORMATION *info, ULONG size, UNICODE_STRING *classes, UNICODE_STRING *rest )
 {
-    return open_relative( ret, 0, &classes_str, MAXIMUM_ALLOWED );
+    ULONG len;
+
+    if (NtQueryKey( key, KeyNameInformation, info, size, &len )) return FALSE;
+    rest->Buffer = info->Name;
+    rest->Length = rest->MaximumLength = info->NameLength;
+    if (!(len = classes_root_length( rest ))) return FALSE;
+    classes->Buffer = info->Name;
+    classes->Length = classes->MaximumLength = len * sizeof(WCHAR);
+    skip_element( rest, classes->Length );
+    return TRUE;
+}
+
+static BOOL is_classes_key( HANDLE key )
+{
+    char buffer[sizeof(KEY_NAME_INFORMATION) + 512 * sizeof(WCHAR)];
+    UNICODE_STRING classes, rest;
+
+    return get_classes_name( key, (KEY_NAME_INFORMATION *)buffer, sizeof(buffer), &classes, &rest ) && !rest.Length;
+}
+
+static BOOL is_classes_wow64_key( HANDLE key )
+{
+    char buffer[sizeof(KEY_NAME_INFORMATION) + 512 * sizeof(WCHAR)];
+    UNICODE_STRING classes, rest;
+
+    return get_classes_name( key, (KEY_NAME_INFORMATION *)buffer, sizeof(buffer), &classes, &rest ) &&
+           RtlEqualUnicodeString( &rest, &wow6432node_str, TRUE );
+}
+
+static BOOL is_redirected_class( const UNICODE_STRING *element )
+{
+    static const UNICODE_STRING names[] =
+    {
+        RTL_CONSTANT_STRING( L"CLSID" ), RTL_CONSTANT_STRING( L"DirectShow" ), RTL_CONSTANT_STRING( L"Interface" ),
+        RTL_CONSTANT_STRING( L"Media Type" ), RTL_CONSTANT_STRING( L"MediaFoundation" ),
+    };
+    ULONG i;
+
+    for (i = 0; i < ARRAY_SIZE(names); i++)
+        if (RtlEqualUnicodeString( element, &names[i], TRUE )) return TRUE;
+    return FALSE;
+}
+
+/* The 32-bit classes of a user are always apart, their Wow6432Node is created with the first one */
+static NTSTATUS enter_user_wow6432node( HANDLE *current, HANDLE *owned, const UNICODE_STRING *element, BOOL create, BOOL *apart )
+{
+    static const WCHAR user[] = L"\\REGISTRY\\USER\\";
+    char buffer[sizeof(KEY_NAME_INFORMATION) + 512 * sizeof(WCHAR)];
+    UNICODE_STRING classes, rest;
+    OBJECT_ATTRIBUTES attr;
+    NTSTATUS status;
+    HANDLE node;
+
+    *apart = FALSE;
+    if (!is_redirected_class( element ) ||
+        !get_classes_name( *current, (KEY_NAME_INFORMATION *)buffer, sizeof(buffer), &classes, &rest ) ||
+        _wcsnicmp( classes.Buffer, user, ARRAY_SIZE(user) - 1 )) return STATUS_SUCCESS;
+    *apart = !rest.Length || RtlEqualUnicodeString( &rest, &wow6432node_str, TRUE );
+    if (rest.Length) return STATUS_SUCCESS;
+
+    InitializeObjectAttributes( &attr, (UNICODE_STRING *)&wow6432node_str, OBJ_CASE_INSENSITIVE, *current, NULL );
+    if (create) status = NtCreateKey( &node, MAXIMUM_ALLOWED, &attr, 0, NULL, 0, NULL );
+    else status = NtOpenKeyEx( &node, MAXIMUM_ALLOWED, &attr, 0 );
+    if (status) return status;
+    if (*owned) NtClose( *owned );
+    *owned = *current = node;
+    return STATUS_SUCCESS;
+}
+
+/* Opens the classes key above key */
+static NTSTATUS open_shared_classes( HANDLE *ret, HANDLE key, ACCESS_MASK access, ULONG attributes, HANDLE transaction )
+{
+    char buffer[sizeof(KEY_NAME_INFORMATION) + 512 * sizeof(WCHAR)];
+    UNICODE_STRING classes, rest;
+
+    if (!get_classes_name( key, (KEY_NAME_INFORMATION *)buffer, sizeof(buffer), &classes, &rest ))
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    return final_open_relative( ret, 0, &classes, access, attributes, transaction );
 }
 
 static NTSTATUS open_view_by_name( HANDLE *ret, HANDLE key )
@@ -179,7 +262,7 @@ static NTSTATUS open_redirected_key( HANDLE *ret, ACCESS_MASK access, const OBJE
     UNICODE_STRING name, element;
     OBJECT_ATTRIBUTES final_attr;
     HANDLE current, owned = 0, child, view, shared;
-    BOOL final_is_wow6432node, wowshare;
+    BOOL final_is_wow6432node, wowshare, apart;
     NTSTATUS status;
 
     if (!attr || attr->Length != sizeof(*attr) || !attr->ObjectName || !is_valid_key_path( attr->ObjectName ))
@@ -211,7 +294,7 @@ static NTSTATUS open_redirected_key( HANDLE *ret, ACCESS_MASK access, const OBJE
                 owned = current = view;
             }
         }
-        else if (key_has_name( current, &classes_str ) && (view = open_wow6432node( current, MAXIMUM_ALLOWED )))
+        else if (is_classes_key( current ) && (view = open_wow6432node( current, MAXIMUM_ALLOWED )))
         {
             owned = current = view;
         }
@@ -222,11 +305,16 @@ static NTSTATUS open_redirected_key( HANDLE *ret, ACCESS_MASK access, const OBJE
         element.Buffer = name.Buffer;
         element.Length = element.MaximumLength = element_length( &name );
         skip_element( &name, element.Length );
+        if ((status = enter_user_wow6432node( &current, &owned, &element, create, &apart )))
+        {
+            if (owned) NtClose( owned );
+            return status;
+        }
         if (!name.Length) break;
 
         status = open_relative( &child, current, &element, MAXIMUM_ALLOWED );
-        if (status == STATUS_OBJECT_NAME_NOT_FOUND && key_has_name( current, &classes_wow64_str ) &&
-            !open_shared_classes( &shared ))
+        if (status == STATUS_OBJECT_NAME_NOT_FOUND && !apart && is_classes_wow64_key( current ) &&
+            !open_shared_classes( &shared, current, MAXIMUM_ALLOWED, 0, NULL ))
         {
             status = open_relative( &child, shared, &element, MAXIMUM_ALLOWED );
             NtClose( shared );
@@ -256,7 +344,7 @@ static NTSTATUS open_redirected_key( HANDLE *ret, ACCESS_MASK access, const OBJE
         return status;
     }
 
-    wowshare = key_has_name( current, &classes_wow64_str );
+    wowshare = !apart && is_classes_wow64_key( current );
     if (create && !wowshare)
     {
         status = final_create( ret, native_access, &final_attr, index, class, options, transaction, dispos );
@@ -264,7 +352,7 @@ static NTSTATUS open_redirected_key( HANDLE *ret, ACCESS_MASK access, const OBJE
     else
     {
         status = final_open( ret, native_access, &final_attr, create ? 0 : options, transaction );
-        if (status == STATUS_OBJECT_NAME_NOT_FOUND && wowshare && !open_shared_classes( &shared ))
+        if (status == STATUS_OBJECT_NAME_NOT_FOUND && wowshare && !open_shared_classes( &shared, current, MAXIMUM_ALLOWED, 0, NULL ))
         {
             final_attr.RootDirectory = shared;
             if (create) status = final_create( ret, native_access, &final_attr, index, class, options, transaction, dispos );
@@ -280,9 +368,9 @@ static NTSTATUS open_redirected_key( HANDLE *ret, ACCESS_MASK access, const OBJE
 
     if (!status && !final_is_wow6432node)
     {
-        if (key_has_name( *ret, &classes_wow64_str ))
+        if (is_classes_wow64_key( *ret ))
         {
-            if (!final_open_relative( &shared, 0, &classes_str, native_access, attr->Attributes & OBJ_INHERIT, transaction ))
+            if (!open_shared_classes( &shared, *ret, native_access, attr->Attributes & OBJ_INHERIT, transaction ))
             {
                 NtClose( *ret );
                 *ret = shared;
@@ -290,7 +378,7 @@ static NTSTATUS open_redirected_key( HANDLE *ret, ACCESS_MASK access, const OBJE
         }
         else if (!final_open_relative( &view, *ret, &wow6432node_str, native_access, attr->Attributes & OBJ_INHERIT, transaction ))
         {
-            if (key_has_name( view, &classes_wow64_str )) NtClose( view );
+            if (is_classes_wow64_key( view )) NtClose( view );
             else
             {
                 NtClose( *ret );

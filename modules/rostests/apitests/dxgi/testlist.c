@@ -2,6 +2,7 @@
 #include <apitest.h>
 
 extern void func_adapter_removal(void);
+extern void func_keyed_mutex(void);
 extern void func_format_support(void);
 extern void func_stub_surface(void);
 extern void func_d3d11_render_probe(void);
@@ -88,5 +89,6 @@ const struct test winetest_testlist[] =
     { "viewport_levels", func_viewport_levels },
     { "wait_vblank", func_wait_vblank },
     { "sampler_default", func_sampler_default },
+    { "keyed_mutex", func_keyed_mutex },
     { 0, 0 }
 };

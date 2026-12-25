@@ -391,7 +391,8 @@ InbvAcquireDisplayOwnership(VOID)
     if ((InbvResetDisplayParameters) &&
         (InbvDisplayState == INBV_DISPLAY_STATE_LOST))
     {
-        /* Call the callback */
+        /* Owned before the callback, so that a second caller does not get stuck in it as well */
+        InbvDisplayState = INBV_DISPLAY_STATE_OWNED;
         InbvResetDisplayParameters(80, 50);
     }
 

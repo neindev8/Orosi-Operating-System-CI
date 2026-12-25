@@ -35,11 +35,11 @@ HKR, , Icon,           0, "-27"
 %*PNP0103.DeviceDesc% = NO_DRV,*PNP0103
 %*PNP0200.DeviceDesc% = NO_DRV,*PNP0200
 %*PNP0800.DeviceDesc% = NO_DRV,*PNP0800
-%*PNP0A00.DeviceDesc% = PCI_ISA_Inst,*PNP0A00
-%*PNP0A03.DeviceDesc% = PCI_Inst,*PNP0A03
+%*PNP0A00.DeviceDesc% = ISAPNP_DRV,*PNP0A00
+%*PNP0A03.DeviceDesc% = PCI_DRV,*PNP0A03
 %*PNP0A05.DeviceDesc% = NO_DRV,*PNP0A05
 %*PNP0A06.DeviceDesc% = NO_DRV,*PNP0A06
-%*PNP0A08.DeviceDesc% = PCI_Inst,*PNP0A08
+%*PNP0A08.DeviceDesc% = PCI_DRV,*PNP0A08
 %*PNP0B00.DeviceDesc% = NO_DRV,*PNP0B00
 %*PNP0C01.DeviceDesc% = NO_DRV,*PNP0C01
 %*PNP0C02.DeviceDesc% = NO_DRV,*PNP0C02
@@ -60,8 +60,8 @@ HKR, , Icon,           0, "-27"
 %ISAPNP\ReadDataPort.DeviceDesc% = NO_DRV,ISAPNP\ReadDataPort
 %PCI\CC_0500.DeviceDesc% = NO_DRV,PCI\CC_0500
 %PCI\CC_0600.DeviceDesc% = NO_DRV,PCI\CC_0600
-%PCI\CC_0601.DeviceDesc% = PCI_ISA_Inst,PCI\CC_0601
-%PCI\CC_0604.DeviceDesc% = PCI_Inst,PCI\CC_0604
+%PCI\CC_0601.DeviceDesc% = ISAPNP_DRV,PCI\CC_0601
+%PCI\CC_0604.DeviceDesc% = PCI_DRV,PCI\CC_0604
 %ROOT\uefifb.DeviceDesc% = NO_DRV,ROOT\uefifb
 %*ThermalZone.DeviceDesc% = NO_DRV,*ThermalZone
 %PCI\CC_0C05.DeviceDesc% = NO_DRV,PCI\CC_0C05
@@ -70,23 +70,23 @@ HKR, , Icon,           0, "-27"
 %*INT0800.DeviceDesc% = NO_DRV,*INT0800
 %PCI\VEN_8086&DEV_1237.DeviceDesc% = NO_DRV,PCI\VEN_8086&DEV_1237
 %PCI\VEN_8086&DEV_2413.DeviceDesc% = NO_DRV,PCI\VEN_8086&DEV_2413
-%PCI\VEN_8086&DEV_7000.DeviceDesc% = PCI_ISA_Inst,PCI\VEN_8086&DEV_7000
-%PCI\VEN_8086&DEV_7110.DeviceDesc% = PCI_ISA_Inst,PCI\VEN_8086&DEV_7110
+%PCI\VEN_8086&DEV_7000.DeviceDesc% = ISAPNP_DRV,PCI\VEN_8086&DEV_7000
+%PCI\VEN_8086&DEV_7110.DeviceDesc% = ISAPNP_DRV,PCI\VEN_8086&DEV_7110
 %PCI\VEN_8086&DEV_7113.DeviceDesc% = NO_DRV,PCI\VEN_8086&DEV_7113
 %PCI\VEN_8086&DEV_7180.DeviceDesc% = NO_DRV,PCI\VEN_8086&DEV_7180
 %PCI\VEN_8086&DEV_7190.DeviceDesc% = NO_DRV,PCI\VEN_8086&DEV_7190
 %PCI\VEN_8086&DEV_7192.DeviceDesc% = NO_DRV,PCI\VEN_8086&DEV_7192
 
 [NecMfg]
-%NecCb.DeviceDesc% = PCI_ISA_Inst,PCI\VEN_1033&DEV_0001
+%NecCb.DeviceDesc% = ISAPNP_DRV,PCI\VEN_1033&DEV_0001
 %NecVl.DeviceDesc% = NO_DRV,PCI\VEN_1033&DEV_0002
 %NecVl.DeviceDesc% = NO_DRV,PCI\VEN_1033&DEV_0016
-%NecCb.DeviceDesc% = PCI_ISA_Inst,PCI\VEN_1033&DEV_002C
-%NecCb.DeviceDesc% = PCI_ISA_Inst,PCI\VEN_1033&DEV_002D
-%NecCb.DeviceDesc% = PCI_ISA_Inst,PCI\VEN_1033&DEV_003B
+%NecCb.DeviceDesc% = ISAPNP_DRV,PCI\VEN_1033&DEV_002C
+%NecCb.DeviceDesc% = ISAPNP_DRV,PCI\VEN_1033&DEV_002D
+%NecCb.DeviceDesc% = ISAPNP_DRV,PCI\VEN_1033&DEV_003B
 
 [nVidiaMfg]
-%PCI\VEN_10DE&DEV_01B2.DeviceDesc% = PCI_ISA_Inst,PCI\VEN_10DE&DEV_01B2
+%PCI\VEN_10DE&DEV_01B2.DeviceDesc% = ISAPNP_DRV,PCI\VEN_10DE&DEV_01B2
 %PCI\VEN_10DE&DEV_01B4.DeviceDesc% = NO_DRV,PCI\VEN_10DE&DEV_01B4
 %PCI\VEN_10DE&DEV_01B7.DeviceDesc% = NO_DRV,PCI\VEN_10DE&DEV_01B7
 %PCI\VEN_10DE&DEV_01B8.DeviceDesc% = NO_DRV,PCI\VEN_10DE&DEV_01B8
@@ -138,13 +138,13 @@ LoadOrderGroup = Boot Bus Extender
 
 ;-------------------------- PCI-ISA BUS DRIVER --------------------------
 
-[PCI_ISA_Inst.NT]
+[ISAPNP_DRV]
 CopyFiles = PCI_ISA_CopyFiles.NT
 
 [PCI_ISA_CopyFiles.NT]
 isapnp.sys
 
-[PCI_ISA_Inst.NT.Services]
+[ISAPNP_DRV.Services]
 AddService = isapnp, 0x00000002, isapnp_Service_Inst
 
 [isapnp_Service_Inst]
@@ -156,14 +156,16 @@ LoadOrderGroup = Boot Bus Extender
 
 ;---------------------------- PCI BUS DRIVER ----------------------------
 
-[PCI_Inst.NT]
+[PCI_DRV]
 CopyFiles = PCI_CopyFiles.NT
 
 [PCI_CopyFiles.NT]
 pci.sys
 
-[PCI_Inst.NT.Services]
+[PCI_DRV.Services]
 AddService = pci, 0x00000002, pci_Service_Inst
+
+[PCI_DRV.HW]
 
 [pci_Service_Inst]
 ServiceType   = 1

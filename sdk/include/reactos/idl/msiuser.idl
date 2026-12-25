@@ -44,6 +44,7 @@ typedef struct _MSIUSER_PRODUCT
     DWORD Flags;                /* MSIUSER_* */
     DWORD Language;
     DWORD Version;
+    DWORD EstimatedSize;        /* KiB */
     MSIUSER_STRING DisplayName;
     MSIUSER_STRING DisplayVersion;
     MSIUSER_STRING Publisher;

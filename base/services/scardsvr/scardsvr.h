@@ -51,6 +51,8 @@ typedef struct _SC_READER
 
 typedef struct _SC_SESSION
 {
+    LIST_ENTRY Entry;
+    ULONG_PTR Id;
     LIST_ENTRY Contexts;
 } SC_SESSION;
 
@@ -58,7 +60,6 @@ typedef struct _SC_CONTEXT
 {
     LIST_ENTRY Entry;
     ULONGLONG Id;
-    SC_SESSION *Session;
     LONG References;
     LONG Cancels;
     BOOL Released;
@@ -68,6 +69,7 @@ typedef struct _SC_CONTEXT
 struct _SC_CARD
 {
     LIST_ENTRY Entry;
+    LONG References;
     ULONGLONG Id;
     SC_CONTEXT *Context;
     SC_READER *Reader;

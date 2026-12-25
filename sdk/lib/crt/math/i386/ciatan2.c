@@ -1,4 +1,4 @@
-#include <precomp.h>
+#include "ci.h"
 
 #if defined(_MSC_VER) && !defined(__clang__)
 #pragma function(atan2)
@@ -10,5 +10,5 @@
 double	CDECL	_CIatan2(void)
 {
 	FPU_DOUBLES(y, x);
-	return atan2(y, x);
+	CI_RETURN(atan2(y, x));
 }

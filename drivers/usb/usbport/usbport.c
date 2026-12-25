@@ -2587,6 +2587,7 @@ USBPORT_WorkerThread(IN PVOID StartContext)
     LARGE_INTEGER NewTime;
     LARGE_INTEGER RetryTime;
     BOOLEAN Retry = FALSE;
+    BOOLEAN IsStopping;
     KIRQL OldIrql;
 
     DPRINT_CORE("USBPORT_WorkerThread ...\n");
@@ -2615,8 +2616,10 @@ USBPORT_WorkerThread(IN PVOID StartContext)
         KeClearEvent(&FdoExtension->WorkerThreadEvent);
         KeReleaseSpinLock(&FdoExtension->WorkerThreadEventSpinLock, OldIrql);
 
-        /* Only after the clear: a stop that comes in between must not lose its signal. */
-        if (FdoExtension->WorkerThreadStop && !Retry)
+        /* Only after the clear, and a started controller gets a last pass for work queued before the stop. */
+        IsStopping = FdoExtension->WorkerThreadStop;
+        if (IsStopping && !Retry &&
+            !(FdoExtension->Flags & USBPORT_FLAG_HC_STARTED))
         {
             break;
         }
@@ -2638,7 +2641,7 @@ USBPORT_WorkerThread(IN PVOID StartContext)
 
         Retry = USBPORT_WorkerThreadHandler(FdoDevice);
     }
-    while (Retry || !FdoExtension->WorkerThreadStop);
+    while (Retry || !IsStopping);
 
     PsTerminateSystemThread(0);
 }
