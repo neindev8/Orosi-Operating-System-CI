@@ -200,6 +200,12 @@ ClearUserApiHook(HINSTANCE hInstance)
   if ( ghmodUserApiHook == hInstance )
   {
      pfn1 = gpfnInitUserApi;
+     if ( gcLoadUserApiHook == 0 )
+     {
+        /* A second unload can arrive while an earlier one waits out in-flight calls. */
+        RtlLeaveCriticalSection(&gcsUserApiHook);
+        return FALSE;
+     }
      if ( --gcLoadUserApiHook == 0 )
      {
         gfUserApiHook = 0;
@@ -228,6 +234,11 @@ ClearUserApiHook(HINSTANCE hInstance)
      RtlEnterCriticalSection(&gcsUserApiHook);
      pfn1 = gpfnInitUserApi;
 
+     if ( gcLoadUserApiHook == 0 )
+     {
+        RtlLeaveCriticalSection(&gcsUserApiHook);
+        return FALSE;
+     }
      if ( --gcLoadUserApiHook == 0 )
      {
         if ( gcCallUserApiHook )
@@ -275,6 +286,15 @@ InitUserApiHook(HINSTANCE hInstance, USERAPIHOOKPROC pfn)
         RtlLeaveCriticalSection(&gcsUserApiHook);
         pfn(uahStop, 0);
         return FALSE;
+     }
+     if ( !gfUserApiHook )
+     {
+        /* Free pending with the module resident (calls were in flight): re-arm the hook. */
+        RtlCopyMemory(&guah, &uah, sizeof(USERAPIHOOK) - sizeof(LONG));
+        CopyMsgMask(&guah.DefWndProcArray, &uah.DefWndProcArray, &grgbDwpLiteHookMsg, sizeof(grgbDwpLiteHookMsg));
+        CopyMsgMask(&guah.WndProcArray, &uah.WndProcArray, &grgbWndLiteHookMsg, sizeof(grgbWndLiteHookMsg));
+        CopyMsgMask(&guah.DlgProcArray, &uah.DlgProcArray, &grgbDlgLiteHookMsg, sizeof(grgbDlgLiteHookMsg));
+        gfUserApiHook = 1;
      }
      gcLoadUserApiHook++;
   }
