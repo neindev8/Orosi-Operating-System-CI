@@ -1995,11 +1995,32 @@ PortFdoResetCompletion(
 
 static
 BOOLEAN
-PortFdoResetBus(
+PortFdoResetBusOnce(
     _In_ PFDO_DEVICE_EXTENSION DeviceExtension)
 {
     STOR_LOCK_HANDLE LockHandle;
     BOOLEAN Result;
+    KIRQL OldIrql;
+
+    KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+    ExAcquireSpinLockExclusiveAtDpcLevel(&DeviceExtension->ChannelLock);
+    PortAcquireSpinLock(DeviceExtension, StartIoLock, NULL, &LockHandle);
+    Result = DeviceExtension->Miniport.InitData->HwResetBus(
+        &DeviceExtension->Miniport.MiniportExtension->HwDeviceExtension, DeviceExtension->ResetPathId);
+    PortReleaseSpinLock(DeviceExtension, &LockHandle);
+    ExReleaseSpinLockExclusiveFromDpcLevel(&DeviceExtension->ChannelLock);
+    KeLowerIrql(OldIrql);
+    return Result;
+}
+
+
+static
+BOOLEAN
+PortFdoResetBus(
+    _In_ PFDO_DEVICE_EXTENSION DeviceExtension)
+{
+    LARGE_INTEGER Delay;
+    ULONG Attempt;
     KIRQL OldIrql;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
@@ -2012,16 +2033,20 @@ PortFdoResetBus(
     KeAcquireSpinLock(&DeviceExtension->RequestHoldLock, &OldIrql);
     DeviceExtension->BusResetActive = TRUE;
     KeReleaseSpinLock(&DeviceExtension->RequestHoldLock, OldIrql);
-    KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
-    ExAcquireSpinLockExclusiveAtDpcLevel(&DeviceExtension->ChannelLock);
-    PortAcquireSpinLock(DeviceExtension, StartIoLock, NULL, &LockHandle);
-    Result = DeviceExtension->Miniport.InitData->HwResetBus(
-        &DeviceExtension->Miniport.MiniportExtension->HwDeviceExtension, DeviceExtension->ResetPathId);
-    PortReleaseSpinLock(DeviceExtension, &LockHandle);
-    ExReleaseSpinLockExclusiveFromDpcLevel(&DeviceExtension->ChannelLock);
-    KeLowerIrql(OldIrql);
-    if (!Result)
-        DPRINT1("Storport: the miniport failed to reset bus %u\n", DeviceExtension->ResetPathId);
+
+    /* BusResetActive holds new requests back until the last attempt */
+    Delay.QuadPart = -(LONGLONG)PORT_BUS_RESET_DELAY * 10000LL;
+    for (Attempt = 1; !PortFdoResetBusOnce(DeviceExtension); Attempt++)
+    {
+        DPRINT1("Storport: the miniport failed to reset bus %u, attempt %lu of %u\n",
+                DeviceExtension->ResetPathId, Attempt, PORT_BUS_RESET_ATTEMPTS);
+        if ((Attempt >= PORT_BUS_RESET_ATTEMPTS) ||
+            (KeWaitForSingleObject(&DeviceExtension->TimeoutsStopEvent, Executive, KernelMode, FALSE, &Delay) !=
+             STATUS_TIMEOUT))
+        {
+            break;
+        }
+    }
     return TRUE;
 }
 

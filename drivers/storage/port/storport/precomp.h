@@ -533,6 +533,9 @@ KDEFERRED_ROUTINE PortFdoBusyRetryDpc;
 
 #define PORT_COMPLETE_REQUESTS_DEFERRED 8
 
+#define PORT_BUS_RESET_ATTEMPTS 3
+#define PORT_BUS_RESET_DELAY    1000 /* milliseconds */
+
 typedef struct _PORT_COMPLETE_REQUESTS
 {
     SLIST_ENTRY Entry;
