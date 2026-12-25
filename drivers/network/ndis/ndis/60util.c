@@ -160,10 +160,9 @@ NdisFreeTimerObject(
     if (t == NULL || t->Magic != NDIS6_TIMER_MAGIC)
         return;
 
-    /* Cancel any pending fire and flush queued DPCs. */
+    /* Legal at DISPATCH_LEVEL, where waiting for a running callback is left to the worker. */
     KeCancelTimer(&t->Timer);
     KeRemoveQueueDpc(&t->Dpc);
-    KeFlushQueuedDpcs();
     InterlockedExchange((volatile LONG *)&t->Magic, 0);
 
     if (KeGetCurrentIrql() < DISPATCH_LEVEL)

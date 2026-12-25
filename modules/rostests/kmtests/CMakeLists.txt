@@ -137,6 +137,7 @@ list(APPEND KMTEST_DRV_SOURCE
     hdaudbus/HdAudBusInterface.c
     ndis/NdisIfProvider.c
     ndis/NdisRwLock.c
+    ndis/NdisTimerObject.c
     ndis/NdisWdiStationCaps.c
     ndis/NdisProcessorGroup.c
     ndis/NdisLegacyHelpers.c
