@@ -645,16 +645,10 @@ void UXTHEME_InitSystem(HINSTANCE hInst)
 #endif
 }
 
-#ifdef __REACTOS__
-void UXTHEME_CancelDeferredReload(void);
-#endif
 void UXTHEME_UninitSystem(void)
 {
 #ifndef __REACTOS__
     ThemeHooksRemove();
-#endif
-#ifdef __REACTOS__
-    UXTHEME_CancelDeferredReload();
 #endif
     MSSTYLES_SetActiveTheme(NULL, FALSE);
 
@@ -674,16 +668,6 @@ void UXTHEME_UninitSystem(void)
 #ifdef __REACTOS__
 void UXTHEME_ReloadTheme(BOOL load);
 static LONG g_reloadPending;
-static UINT_PTR g_reloadTimerId;
-static DWORD g_reloadTimerThread;
-
-static VOID UXTHEME_CancelDeferredReload(VOID)
-{
-    /* The timer lives on the arming thread's queue; only that queue can kill it. */
-    if (InterlockedExchange(&g_reloadPending, 0) &&
-        g_reloadTimerThread == GetCurrentThreadId())
-        KillTimer(NULL, g_reloadTimerId);
-}
 
 static BOOL CALLBACK UXTHEME_RedrawProcessWindow(HWND hwnd, LPARAM lParam)
 {
@@ -699,7 +683,7 @@ static VOID CALLBACK UXTHEME_DeferredReload(HWND hwnd, UINT msg, UINT_PTR id, DW
 {
     KillTimer(NULL, id);
     if (!InterlockedExchange(&g_reloadPending, 0))
-        return; /* cancelled by a stop or by unload */
+        return; /* cancelled by a stop */
     UXTHEME_ReloadTheme(TRUE);
     EnumWindows(UXTHEME_RedrawProcessWindow, (LPARAM)GetCurrentProcessId());
 }
@@ -712,18 +696,20 @@ void UXTHEME_ReloadTheme(BOOL load)
         /* several threads can get here; the first one arms a timer on its own message loop */
         if (!InterlockedCompareExchange(&g_reloadPending, 1, 0))
         {
-            g_reloadTimerId = SetTimer(NULL, 0, UXTHEME_TrustReloadDelay(), UXTHEME_DeferredReload);
-            if (!g_reloadTimerId)
-                InterlockedExchange(&g_reloadPending, 0);
-            else
-                g_reloadTimerThread = GetCurrentThreadId();
+            HMODULE hMod;
+            /* The timer calls back into this dll, so it must stay mapped while one can fire. */
+            if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                                   (LPCWSTR)UXTHEME_DeferredReload, &hMod) &&
+                SetTimer(NULL, 0, UXTHEME_TrustReloadDelay(), UXTHEME_DeferredReload))
+                return;
+            InterlockedExchange(&g_reloadPending, 0);
         }
         return;
     }
     if (!load)
     {
-        /* A pending deferred reload would call back into this dll after a stop or unload. */
-        UXTHEME_CancelDeferredReload();
+        /* Stop a pending reload; the timer procedure no-ops on the cleared flag. */
+        InterlockedExchange(&g_reloadPending, 0);
         MSSTYLES_SetActiveTheme(NULL, FALSE);
         return;
     }
