@@ -1191,7 +1191,7 @@ static VOID SYSLINK_Render (const SYSLINK_INFO *infoPtr, HDC hdc, PRECT pRect)
         LPWSTR tx;
         PDOC_TEXTBLOCK bl, cbl;
         INT nFit;
-        SIZE szDim;
+        SIZE szDim = { 0, 0 }; /* not measured when only break characters remain */
         int SkipChars = 0;
 
         if(Current->nText == 0)
