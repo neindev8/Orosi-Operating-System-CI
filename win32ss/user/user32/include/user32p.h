@@ -52,6 +52,9 @@ extern HINSTANCE ghImm32;
 extern RTL_CRITICAL_SECTION gcsUserApiHook;
 extern USERAPIHOOK guah;
 extern HINSTANCE ghmodUserApiHook;
+/* TEMPORARY diagnostic externs (diag branch only), not for landing. */
+extern DWORD gcLoadUserApiHook;
+extern LONG gcCallUserApiHook;
 int WINAPI RealSetWindowRgn(HWND hWnd, HRGN hRgn, BOOL bRedraw);
 extern HICON hIconSmWindows, hIconWindows;
 extern Imm32ApiTable gImmApiEntries;
