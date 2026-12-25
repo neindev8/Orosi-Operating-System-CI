@@ -15,6 +15,8 @@
 /* INCLUDES *****************************************************************/
 
 #include <windows.h>
+#include <stdarg.h>
+#include <stdio.h>
 #include <uxtheme.h>
 #include <uxundoc.h>
 #include <wine/debug.h>
@@ -33,6 +35,36 @@ static ULONG s_StartGeneration;
 static CRITICAL_SECTION s_ThemeWatchLock;
 
 BOOL WINAPI ThemeWatchForStart(VOID);
+
+/* TEMPORARY diagnostic instrumentation (WATCH markers), not for landing. */
+static VOID
+WatchDbg(const char *fmt, ...)
+{
+    char buf[300];
+    va_list ap;
+    FILE *f;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    f = fopen("C:\\WATCH.LOG", "a");
+    if (f) { fprintf(f, "WATCH %s\n", buf); fclose(f); }
+    f = fopen("COM1", "a");
+    if (f) { fprintf(f, "WATCH %s\n", buf); fclose(f); }
+}
+
+#define WATCH_WRAP(what, call) \
+    do { \
+        PEXCEPTION_POINTERS _Wep = NULL; \
+        WatchDbg(what " enter tid=%lu", GetCurrentThreadId()); \
+        __try { call; } \
+        __except (_Wep = GetExceptionInformation(), EXCEPTION_EXECUTE_HANDLER) \
+        { \
+            WatchDbg(what " FAULT code=%08lx addr=%p", \
+                     _Wep ? _Wep->ExceptionRecord->ExceptionCode : 0, \
+                     _Wep ? _Wep->ExceptionRecord->ExceptionAddress : 0); \
+        } \
+        WatchDbg(what " leave"); \
+    } while (0)
 
 /* FUNCTIONS *****************************************************************/
 
@@ -79,11 +111,13 @@ VOID
 CALLBACK
 ThemeStopCallback(PVOID lpParameter, BOOLEAN TimerOrWaitFired)
 {
+    WatchDbg("stopcb enter gen=%lu cur=%lu tid=%lu", (ULONG)(ULONG_PTR)lpParameter, s_StartGeneration, GetCurrentThreadId());
     EnterCriticalSection(&s_ThemeWatchLock);
 
     /* A newer start already ran: its state is the live one, leave it alone. */
     if ((ULONG)(ULONG_PTR)lpParameter != s_StartGeneration)
     {
+        WatchDbg("stopcb stale gen stand down");
         LeaveCriticalSection(&s_ThemeWatchLock);
         return;
     }
@@ -97,8 +131,9 @@ ThemeStopCallback(PVOID lpParameter, BOOLEAN TimerOrWaitFired)
     CloseHandle(hServiceProcess);
     hServiceProcess = NULL;
 
-    ThemeHooksRemove();
+    WATCH_WRAP("stopcb hooks-remove", ThemeHooksRemove());
 
+    WatchDbg("stopcb done");
     LeaveCriticalSection(&s_ThemeWatchLock);
 }
 
@@ -107,10 +142,12 @@ VOID
 CALLBACK
 ThemeServiceDiedCallback(PVOID lpParameter, BOOLEAN TimerOrWaitFired)
 {
+    WatchDbg("diedcb enter gen=%lu cur=%lu tid=%lu", (ULONG)(ULONG_PTR)lpParameter, s_StartGeneration, GetCurrentThreadId());
     EnterCriticalSection(&s_ThemeWatchLock);
 
     if ((ULONG)(ULONG_PTR)lpParameter != s_StartGeneration)
     {
+        WatchDbg("diedcb stale gen stand down");
         LeaveCriticalSection(&s_ThemeWatchLock);
         return;
     }
@@ -119,8 +156,9 @@ ThemeServiceDiedCallback(PVOID lpParameter, BOOLEAN TimerOrWaitFired)
     CloseHandle(hServiceProcess);
     hServiceProcess = NULL;
     UnregisterWait(hThemeStopWaitObject);
-    ThemeHooksRemove();
+    WATCH_WRAP("diedcb hooks-remove", ThemeHooksRemove());
 
+    WatchDbg("diedcb done");
     LeaveCriticalSection(&s_ThemeWatchLock);
 }
 
@@ -132,6 +170,7 @@ ThemeStartCallback(PVOID lpParameter, BOOLEAN TimerOrWaitFired)
     ULONG Generation = InterlockedIncrement((volatile LONG *)&s_StartGeneration);
     UINT i;
 
+    WatchDbg("startcb begin gen=%lu tid=%lu", Generation, GetCurrentThreadId());
     EnterCriticalSection(&s_ThemeWatchLock);
 
     /* Manual-reset start event: consume it so the re-armed wait fires once per start. */
@@ -148,7 +187,7 @@ ThemeStartCallback(PVOID lpParameter, BOOLEAN TimerOrWaitFired)
         hServiceProcess = NULL;
     }
 
-    ThemeHooksInstall();
+    WATCH_WRAP("startcb hooks-install", ThemeHooksInstall());
 
     /* The stop wait must exist even without a process handle, or net stop cannot drop the hooks. */
     RegisterWaitForSingleObject(&hThemeStopWaitObject, hStopEvent, ThemeStopCallback, (PVOID)(ULONG_PTR)Generation, INFINITE, WT_EXECUTEONLYONCE);
@@ -167,6 +206,7 @@ ThemeStartCallback(PVOID lpParameter, BOOLEAN TimerOrWaitFired)
     UnregisterWait(hThemeStartWaitObject);
     RegisterWaitForSingleObject(&hThemeStartWaitObject, hStartEvent, ThemeStartCallback, NULL, INFINITE, WT_EXECUTEONLYONCE);
 
+    WatchDbg("startcb done");
     LeaveCriticalSection(&s_ThemeWatchLock);
 }
 
