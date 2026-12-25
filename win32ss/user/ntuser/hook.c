@@ -62,11 +62,15 @@ IntLoadHookModule(int iHookID, HHOOK hHook, BOOL Unload)
         }
         else if(Unload && (ppi->W32PF_flags & W32PF_APIHOOKLOADED))
         {
+            /* Take the flag down before the callback so a concurrent unload from
+               another thread of this process stands down; one unload per load. */
+            ppi->W32PF_flags &= ~W32PF_APIHOOKLOADED;
+
             /* Call ClientLoadLibrary in user32 */
             bResult = co_IntClientLoadLibrary(NULL, NULL, Unload, TRUE);
-            if (bResult)
+            if (!bResult)
             {
-                ppi->W32PF_flags &= ~W32PF_APIHOOKLOADED;
+                ppi->W32PF_flags |= W32PF_APIHOOKLOADED;
             }
             return bResult;
         }
