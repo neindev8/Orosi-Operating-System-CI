@@ -19,8 +19,8 @@ int     _isinfl         (long double); /* not exported */
 #define FPU_DOUBLE(var) double var; \
     __asm { fstp [var] }; __asm { fwait };
 #define FPU_DOUBLES(var1,var2) double var1,var2; \
-    __asm { fstp [var1] }; __asm { fwait }; \
-    __asm { fstp [var2] }; __asm { fwait };
+    __asm { fstp [var2] }; __asm { fwait }; \
+    __asm { fstp [var1] }; __asm { fwait };
 #endif
 
 #endif

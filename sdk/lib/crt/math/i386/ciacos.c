@@ -1,4 +1,4 @@
-#include <precomp.h>
+#include "ci.h"
 
 #if defined(_MSC_VER) && !defined(__clang__)
 #pragma function(acos)
