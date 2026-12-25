@@ -20,6 +20,7 @@
 
 #include <stdarg.h>
 #include <stdlib.h>
+#include <stdio.h>
 
 #include "windef.h"
 #include "winbase.h"
@@ -36,6 +37,22 @@
 #include "msstyles.h"
 
 #include "wine/debug.h"
+
+/* TEMPORARY diagnostic instrumentation (MS markers), not for landing. */
+static VOID
+MsDbg(const char *fmt, ...)
+{
+    char buf[300];
+    va_list ap;
+    FILE *f;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    f = fopen("C:\\WATCH.LOG", "a");
+    if (f) { fprintf(f, "MS %s\n", buf); fclose(f); }
+    f = fopen("COM1", "a");
+    if (f) { fprintf(f, "MS %s\n", buf); fclose(f); }
+}
 
 #ifdef UXTHEME_V4
 #include <pseh/pseh2.h>
@@ -268,6 +285,7 @@ void MSSTYLES_CloseThemeFile(PTHEME_FILE tf)
         refcount = InterlockedDecrement(&tf->refcount);
         if (!refcount)
         {
+            MsDbg("file FREE tf=%p (module %S)", tf, tf->szThemeFile);
             PTHEME_CLASS *link;
 
             /* Closed handles stay in open_handles for reuse and are matched by the file's address: the next file can
@@ -347,6 +365,7 @@ HRESULT MSSTYLES_SetActiveTheme(PTHEME_FILE tf, BOOL setMetrics)
     old = tfActiveTheme;
     tfActiveTheme = tf;
     LeaveCriticalSection(&handles_cs);
+    MsDbg("setactive tf=%p tfref=%ld old=%p oldref=%ld", tf, tf ? tf->refcount : -1, old, old ? old->refcount : -1);
     if (old)
         MSSTYLES_CloseThemeFile(old);
 #else
@@ -1383,6 +1402,7 @@ static PTHEME_CLASS open_theme_class(PTHEME_FILE theme, LPCWSTR pszAppName,
         {
             if (handle->refcount++ == 0)
                 InterlockedIncrement(&theme->refcount);
+            MsDbg("cls reuse h=%p tf=%p tfref=%ld cref=%ld app=%S cls=%S", handle, theme, theme->refcount, handle->refcount, cls->szAppName, cls->szClassName);
             LeaveCriticalSection(&handles_cs);
             return handle;
         }
@@ -1397,6 +1417,7 @@ static PTHEME_CLASS open_theme_class(PTHEME_FILE theme, LPCWSTR pszAppName,
         handle->tf = theme;
         handle->dpi = dpi;
         InterlockedIncrement(&theme->refcount);
+        MsDbg("cls new h=%p tf=%p tfref=%ld app=%S cls=%S", handle, theme, theme->refcount, cls->szAppName, cls->szClassName);
         handle->next = open_handles;
         open_handles = handle;
         LeaveCriticalSection(&handles_cs);
@@ -1482,6 +1503,7 @@ HRESULT MSSTYLES_CloseThemeClass(PTHEME_CLASS tc)
         if (*link == tc)
         {
             found = TRUE;
+            MsDbg("cls close h=%p tf=%p cref-before=%ld", tc, tc->tf, tc->refcount);
             if (tc->refcount > 0 && --tc->refcount == 0)
                 tf = tc->tf;
             break;

@@ -8,6 +8,24 @@
 
 #include "uxthemep.h"
 #include <reactos/colorscheme.h>
+#include <stdarg.h>
+#include <stdio.h>
+
+/* TEMPORARY diagnostic instrumentation (TH markers), not for landing. */
+static VOID
+ThDbg(const char *fmt, ...)
+{
+    char buf[300];
+    va_list ap;
+    FILE *f;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    f = fopen("C:\\WATCH.LOG", "a");
+    if (f) { fprintf(f, "TH %s\n", buf); fclose(f); }
+    f = fopen("COM1", "a");
+    if (f) { fprintf(f, "TH %s\n", buf); fclose(f); }
+}
 
 USERAPIHOOK g_user32ApiHook;
 BYTE gabDWPmessages[UAHOWP_MAX_SIZE];
@@ -251,6 +269,7 @@ HTHEME GetNCCaptionTheme(HWND hWnd, DWORD style)
     {
         pwndData->bNcThemeDark = UXTHEME_WindowWantsDarkFrame(hWnd);
         pwndData->hthemeWindow = UXTHEME_OpenNcThemeData(hWnd, L"WINDOW", OTD_NONCLIENT);
+        ThDbg("ncget hwnd=%p opened htheme=%p", hWnd, pwndData->hthemeWindow);
     }
 
     return pwndData->hthemeWindow;
@@ -1171,8 +1190,11 @@ ThemeInitApiHook(UAPIHK State, PUSERAPIHOOK puah)
 {
     if (!puah || State != uahLoadInit)
     {
+        ThDbg("uahstop pre-reload tid=%lu", GetCurrentThreadId());
         UXTHEME_ReloadTheme(FALSE);
+        ThDbg("uahstop pre-cleanup tid=%lu", GetCurrentThreadId());
         ThemeCleanupWndContext(NULL, 0);
+        ThDbg("uahstop done tid=%lu", GetCurrentThreadId());
         g_bThemeHooksActive = FALSE;
         return TRUE;
     }
