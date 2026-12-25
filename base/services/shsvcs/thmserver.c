@@ -54,17 +54,28 @@ WatchDbg(const char *fmt, ...)
 
 #define WATCH_WRAP(what, call) \
     do { \
-        PEXCEPTION_POINTERS _Wep = NULL; \
+        ULONG _Code = 0; ULONG_PTR _P0 = 0, _P1 = 0, _Addr = 0; \
         WatchDbg(what " enter tid=%lu", GetCurrentThreadId()); \
         __try { call; } \
-        __except (_Wep = GetExceptionInformation(), EXCEPTION_EXECUTE_HANDLER) \
+        __except (CopyExcInfo(GetExceptionInformation(), &_Code, &_P0, &_P1, &_Addr), EXCEPTION_EXECUTE_HANDLER) \
         { \
-            WatchDbg(what " FAULT code=%08lx addr=%p", \
-                     _Wep ? _Wep->ExceptionRecord->ExceptionCode : 0, \
-                     _Wep ? _Wep->ExceptionRecord->ExceptionAddress : 0); \
+            WatchDbg(what " FAULT code=%08lx p0=%p p1=%p addr=%p", _Code, (PVOID)_P0, (PVOID)_P1, (PVOID)_Addr); \
         } \
         WatchDbg(what " leave"); \
     } while (0)
+
+static int
+CopyExcInfo(PEXCEPTION_POINTERS ep, ULONG *code, ULONG_PTR *p0, ULONG_PTR *p1, ULONG_PTR *addr)
+{
+    if (ep && ep->ExceptionRecord)
+    {
+        *code = ep->ExceptionRecord->ExceptionCode;
+        *p0 = ep->ExceptionRecord->ExceptionInformation[0];
+        *p1 = ep->ExceptionRecord->ExceptionInformation[1];
+        *addr = (ULONG_PTR)ep->ExceptionRecord->ExceptionAddress;
+    }
+    return EXCEPTION_EXECUTE_HANDLER;
+}
 
 /* FUNCTIONS *****************************************************************/
 

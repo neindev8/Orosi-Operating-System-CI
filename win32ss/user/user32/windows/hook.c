@@ -450,6 +450,22 @@ SetWindowsHookExW(
   return IntSetWindowsHook(idHook, lpfn, hMod, dwThreadId, FALSE);
 }
 
+/* TEMPORARY diagnostic instrumentation (CL markers), not for landing. */
+static VOID
+ClDbg(const char *fmt, ...)
+{
+    char buf[300];
+    va_list ap;
+    FILE *f;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    f = fopen("C:\\WATCH.LOG", "a");
+    if (f) { fprintf(f, "CL %s\n", buf); fclose(f); }
+    f = fopen("COM1", "a");
+    if (f) { fprintf(f, "CL %s\n", buf); fclose(f); }
+}
+
 static
 BOOL
 ClientLoadLibrary(
@@ -463,6 +479,10 @@ ClientLoadLibrary(
     NTSTATUS Status;
     ANSI_STRING InitFuncName;
     BOOL bResult = FALSE;
+
+    ClDbg("cll enter unload=%d apihook=%d gcLoad=%lu gcCall=%ld ghmod=%p ux=%p tid=%lu",
+          bUnload, bApiHook, gcLoadUserApiHook, gcCallUserApiHook, ghmodUserApiHook,
+          GetModuleHandleW(L"uxtheme.dll"), GetCurrentThreadId());
 
     TRACE("ClientLoadLibrary: pid: %d, strLibraryName: %S, "
           "strInitFuncName: %S, bUnload: %d, bApiHook:%d\n",
@@ -481,12 +501,14 @@ ClientLoadLibrary(
         hLibrary = LoadLibrary(pstrLibName->Buffer);
         if (hLibrary == 0)
         {
+            ClDbg("cll load FAILED");
             return FALSE;
         }
 
         if (!bApiHook)
         {
             /* There is nothing more to do for a global hook*/
+            ClDbg("cll load ok (plain) h=%p", hLibrary);
             return TRUE;
         }
 
@@ -516,6 +538,7 @@ ClientLoadLibrary(
         {
             FreeLibrary(hLibrary);
         }
+        ClDbg("cll load apihook done init=%d h=%p ux=%p", bResult, hLibrary, GetModuleHandleW(L"uxtheme.dll"));
     }
     else
     {
@@ -523,13 +546,16 @@ ClientLoadLibrary(
         if (bApiHook)
         {
             hLibrary = ghmodUserApiHook;
+            ClDbg("cll unload pre gcLoad=%lu gcCall=%ld ghmod=%p h=%p", gcLoadUserApiHook, gcCallUserApiHook, ghmodUserApiHook, hLibrary);
             bResult = ClearUserApiHook(ghmodUserApiHook);
+            ClDbg("cll unload clear=%d gcLoad=%lu gcCall=%ld", bResult, gcLoadUserApiHook, gcCallUserApiHook);
 
             /* Check if we can we unload it now */
             if (!bResult)
             {
                 /* Return success because we are going to free
                    the library in EndUserApiHook*/
+                ClDbg("cll unload deferred (EndUserApiHook will free)");
                 return TRUE;
             }
         }
@@ -544,6 +570,7 @@ ClientLoadLibrary(
         }
 
         bResult = FreeLibrary(hLibrary);
+        ClDbg("cll unload freed h=%p ret=%d ux=%p gcLoad=%lu gcCall=%ld", hLibrary, bResult, GetModuleHandleW(L"uxtheme.dll"), gcLoadUserApiHook, gcCallUserApiHook);
     }
 
     return bResult;
