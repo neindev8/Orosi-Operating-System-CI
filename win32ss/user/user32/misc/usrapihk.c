@@ -16,6 +16,37 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(user32);
 
+/* TEMPORARY diagnostic instrumentation (UH markers), not for landing. */
+static VOID
+UhDbg(const char *fmt, ...)
+{
+    char buf[300];
+    va_list ap;
+    HANDLE h;
+    DWORD wr;
+    INT len;
+    va_start(ap, fmt);
+    len = wvsprintfA(buf, fmt, ap);
+    va_end(ap);
+    if (len < 0 || len > (INT)sizeof(buf) - 2)
+        return;
+    buf[len++] = '\n';
+    buf[len] = 0;
+    h = CreateFileW(L"C:\\WATCH.LOG", FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h != INVALID_HANDLE_VALUE)
+    {
+        WriteFile(h, buf, len, &wr, NULL);
+        CloseHandle(h);
+    }
+    h = CreateFileW(L"COM1", GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    if (h != INVALID_HANDLE_VALUE)
+    {
+        WriteFile(h, buf, len, &wr, NULL);
+        CloseHandle(h);
+    }
+}
+
 BOOL WINAPI RealAdjustWindowRectEx(LPRECT,DWORD,BOOL,DWORD);
 LRESULT WINAPI RealDefWindowProcA(HWND,UINT,WPARAM,LPARAM);
 LRESULT WINAPI RealDefWindowProcW(HWND,UINT,WPARAM,LPARAM); 
@@ -203,6 +234,8 @@ ClearUserApiHook(HINSTANCE hInstance)
   {
      /* Stale handle (a concurrent unload already released the module) or a
         second unload while one is in its shutdown callback. */
+     UhDbg("unload stand-down ghmod=%p hInstance=%p running=%d gcLoad=%lu gcCall=%ld",
+           ghmodUserApiHook, hInstance, gfUnloadRunning, gcLoadUserApiHook, gcCallUserApiHook);
      RtlLeaveCriticalSection(&gcsUserApiHook);
      return FALSE;
   }
@@ -288,6 +321,7 @@ InitUserApiHook(HINSTANCE hInstance, USERAPIHOOKPROC pfn)
      if ( !gfUserApiHook )
      {
         /* Free pending with the module resident (calls were in flight): re-arm the hook. */
+        UhDbg("load re-arms ghmod=%p gcLoad=%lu", ghmodUserApiHook, gcLoadUserApiHook);
         RtlCopyMemory(&guah, &uah, sizeof(USERAPIHOOK) - sizeof(LONG));
         CopyMsgMask(&guah.DefWndProcArray, &uah.DefWndProcArray, &grgbDwpLiteHookMsg, sizeof(grgbDwpLiteHookMsg));
         CopyMsgMask(&guah.WndProcArray, &uah.WndProcArray, &grgbWndLiteHookMsg, sizeof(grgbWndLiteHookMsg));
