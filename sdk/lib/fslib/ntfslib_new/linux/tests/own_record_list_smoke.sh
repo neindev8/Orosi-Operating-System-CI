@@ -20,7 +20,8 @@ fail()
 }
 
 # tool.py <image> <name offset> <name>[:out|:<file>]...: gives each file such a list, with :out in a cluster of its own,
-# with :<file> in the first cluster of that file
+# with :<file> in the first cluster of that file. <name>=<file>: its list names a record of that file for its data.
+# full: $MFT has no free record. lost: a cluster of no file is marked in use
 cat >"$workdir/tool.py" <<'PY'
 import struct
 import sys
@@ -70,12 +71,15 @@ def find(wanted):
     sys.exit('no ' + wanted)
 
 
-def first_cluster(wanted):
-    r = find(wanted)[1]
+def first_cluster_of(r):
     p = next(p for p, kind, length in attributes(r) if kind == 0x80)
     q = p + struct.unpack_from('<H', r, p + 32)[0]
     first = q + 1 + (r[q] & 15)
     return int.from_bytes(r[first:first + (r[q] >> 4)], 'little', signed=True)
+
+
+def first_cluster(wanted):
+    return first_cluster_of(find(wanted)[1])
 
 
 def add_list(wanted, outside):
@@ -110,8 +114,60 @@ def add_list(wanted, outside):
     img[mft + number * 1024:mft + number * 1024 + 1024] = r
 
 
+def store(number, r):
+    usa = struct.unpack_from('<H', r, 4)[0]
+    for i in (1, 2):
+        r[usa + 2 * i:usa + 2 * i + 2] = r[i * 512 - 2:i * 512]
+        r[i * 512 - 2:i * 512] = r[usa:usa + 2]
+    img[mft + number * 1024:mft + number * 1024 + 1024] = r
+
+
+def full_mft():
+    """Cuts $MFT behind its first 32 records, which are all in use"""
+    r = load(0)
+    p = next(p for p, kind, length in attributes(r) if kind == 0x80)
+    q = p + struct.unpack_from('<H', r, p + 32)[0]
+    size = r[q] & 15
+    count = int.from_bytes(r[q + 1:q + 1 + size], 'little')
+    keep = 32 * 1024 // cluster
+    if count <= keep or r[q + 1 + size + (r[q] >> 4)]:
+        sys.exit('other $MFT than expected')
+    r[q + 1:q + 1 + size] = keep.to_bytes(size, 'little')
+    struct.pack_into('<Q', r, p + 24, keep - 1)
+    struct.pack_into('<QQQ', r, p + 40, 32 * 1024, 32 * 1024, 32 * 1024)
+    store(0, r)
+    mirror = struct.unpack_from('<Q', img, 0x38)[0] * cluster
+    img[mirror:mirror + 1024] = img[mft:mft + 1024]
+    bitmap = first_cluster_of(load(6)) * cluster
+    for n in range(mft // cluster + keep, mft // cluster + count):
+        img[bitmap + n // 8] &= ~(1 << n % 8)
+
+
+def lose_data(wanted, other):
+    """The list of the file names a record of another file for its data"""
+    add_list(wanted, '')
+    number, r = find(wanted)
+    p, length = next((p, length) for p, kind, length in attributes(r) if kind == 0x80)
+    used = struct.unpack_from('<I', r, 24)[0]
+    r[p:] = (r[p + length:used]).ljust(1024 - p, b'\0')
+    struct.pack_into('<I', r, 24, used - length)
+    q = next(p for p, kind, length in attributes(r) if kind == 0x20) + 24
+    while struct.unpack_from('<I', r, q)[0] != 0x80:
+        q += struct.unpack_from('<H', r, q + 4)[0]
+    target, o = find(other)
+    struct.pack_into('<Q', r, q + 16, struct.unpack_from('<H', o, 16)[0] << 48 | target)
+    store(number, r)
+
+
 for item in sys.argv[3:]:
-    add_list(*(item + ':').split(':')[:2])
+    if item == 'full':
+        full_mft()
+    elif item == 'lost':
+        free_cluster()
+    elif '=' in item:
+        lose_data(*item.split('='))
+    else:
+        add_list(*(item + ':').split(':')[:2])
 with open(sys.argv[1], 'wb') as f:
     f.write(img)
 PY
@@ -195,4 +251,26 @@ silent
 "$driver" --cat "$image" /big0.bin | tail -c +4097 >"$workdir/now.txt"
 tail -c +4097 "$workdir/big" | cmp -s - "$workdir/now.txt" || fail "big0.bin has other data"
 "$driver" --cat "$image" /small1.bin | cmp -s "$workdir/small" - || fail "small1.bin has other data"
+
+# The new record for lost data grows a full $MFT: the new clusters stay in use during the repair,
+# a lost cluster is freed
+truncate -s 0 "$image"
+truncate -s 32M "$image"
+"$mkntfs" -F -Q -q -L OWNLIST "$image" 2>/dev/null
+for file in 1 2 3 4 5; do
+    "$driver" --create-file "$image" "/file$file.bin" >/dev/null
+done
+"$driver" --write "$image" /file2.bin 0 "$workdir/small" >/dev/null
+python3 -I "$workdir/tool.py" "$image" 26 full
+silent
+before=$(sed -n 's/.* used=\([0-9]*\) .*/\1/p' "$workdir/check.txt")
+python3 -I "$workdir/tool.py" "$image" 26 file1.bin=file2.bin lost
+"$driver" --check "$image" --fix >"$workdir/check.txt" || fail "lost data not repaired"
+grep -q '^event 23 ' "$workdir/check.txt" || fail "no new record for the data"
+after=$(sed -n 's/.* used=\([0-9]*\) .*/\1/p' "$workdir/check.txt")
+[ "$after" -gt $((before + 100)) ] || fail "\$MFT did not grow"
+if grep -q '^event 1[14] ' "$workdir/check.txt"; then fail "clusters of \$MFT were free during the repair"; fi
+grep -q ' freed=1 ' "$workdir/check.txt" || fail "the lost cluster was not freed"
+silent
+"$driver" --cat "$image" /file2.bin | cmp -s "$workdir/small" - || fail "file2.bin has other data"
 echo "own record list smoke passed"

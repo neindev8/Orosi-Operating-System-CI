@@ -157,6 +157,7 @@ public:
 
     /* Lost clusters were kept for the next pass. */
     BOOLEAN NextPassNeeded = FALSE;
+    BOOLEAN MftMayGrow = FALSE;
 
 private:
     PVolume V;
@@ -2477,6 +2478,8 @@ VolumeCheck::CheckAttributeLists()
         if (NT_SUCCESS(Status) && Dropped)
         {
             Event(NtfsCheckAttributeListBad, Number, Dropped);
+            /* The new record for the data can grow $MFT by clusters that UsedMap does not have. */
+            MftMayGrow |= RepairRecords && DroppedData && !(File->Header->Flags & FR_IS_DIRECTORY);
             if (RepairRecords &&
                 NT_SUCCESS(File->FilterAttributeList(KeepListEntry, &Filter, TRUE, &Dropped, &DroppedNames, &DroppedData)))
             {
@@ -3815,7 +3818,8 @@ VolumeCheck::CheckBitmap(_In_ BOOLEAN Repair)
 
         for (ULONG Index = 0; Index < Missing.Count; Index++)
             Event(NtfsCheckUsedClustersFree, Missing.Ranges[Index].Lcn, Missing.Ranges[Index].Length);
-        if (Out->LostClusters)
+        /* New clusters of $MFT look lost here; the next pass tells them from lost ones. */
+        if (Out->LostClusters && !(MftMayGrow && Stage == 1))
             Event(NtfsCheckLostClusters, Out->LostClusters, Lost.Count);
 
         /*
@@ -5053,6 +5057,7 @@ VolumeCheck::Run(_In_ BOOLEAN Repair)
     /* The clusters of a lost part are free only in the next pass, so that the new ones are others. */
     for (ULONG Index = 0; RepairIndexes && Stage == 1 && Index < LostPartCount; Index++)
         NextPassNeeded |= LostParts[Index].Kind == LostPartGap && !LostParts[Index].Blocked;
+    NextPassNeeded |= MftMayGrow;
     Status = CheckBitmap(Repair);
     if (NT_SUCCESS(Status))
         Status = CheckSecurityIndexes();
