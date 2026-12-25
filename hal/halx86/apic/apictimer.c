@@ -18,7 +18,8 @@ extern BOOLEAN HalpApicTimerClock;
 
 /* HAL profiling variables */
 BOOLEAN HalIsProfiling = FALSE;
-ULONGLONG HalCurProfileInterval = 10000000;
+/* As KiProfileTimeInterval of the kernel, in units of 100 ns */
+ULONGLONG HalCurProfileInterval = 78125;
 ULONGLONG HalMinProfileInterval = 1000;
 ULONGLONG HalMaxProfileInterval = 10000000;
 
@@ -74,14 +75,6 @@ HalpProfileInterruptHandler(_In_ PKTRAP_FRAME TrapFrame)
 
 VOID
 NTAPI
-HalInitializeProfiling(VOID)
-{
-    KeGetPcr()->HalReserved[HAL_PROFILING_INTERVAL] = HalCurProfileInterval;
-    KeGetPcr()->HalReserved[HAL_PROFILING_MULTIPLIER] = 1; /* TODO: HACK */
-}
-
-VOID
-NTAPI
 HalStartProfileInterrupt(IN KPROFILE_SOURCE ProfileSource)
 {
     LVT_REGISTER LvtEntry;
@@ -105,15 +98,16 @@ HalStartProfileInterrupt(IN KPROFILE_SOURCE ProfileSource)
         if (HalpApicTimerClock)
             return;
 
-        /* Set interrupt interval */
-        ApicWrite(APIC_TICR, KeGetPcr()->HalReserved[HAL_PROFILING_INTERVAL]);
-
         /* Unmask it */
         LvtEntry.Long = 0;
         LvtEntry.TimerMode = 1;
         LvtEntry.Vector = APIC_PROFILE_VECTOR;
         LvtEntry.Mask = 0;
+        ApicWrite(APIC_TDCR, TIMER_DV_DivideBy1);
         ApicWrite(APIC_TMRLVTR, LvtEntry.Long);
+
+        /* Set interrupt interval */
+        ApicWrite(APIC_TICR, HalpApicTimerCount(HalCurProfileInterval));
     }
 }
 
@@ -146,7 +140,6 @@ ULONG_PTR
 NTAPI
 HalSetProfileInterval(IN ULONG_PTR Interval)
 {
-    ULONGLONG TimerInterval;
     ULONGLONG FixedInterval;
 
     FixedInterval = (ULONGLONG)Interval;
@@ -164,12 +157,6 @@ HalSetProfileInterval(IN ULONG_PTR Interval)
     /* Remember interval */
     HalCurProfileInterval = FixedInterval;
 
-    /* Recalculate interval for APIC */
-    TimerInterval = FixedInterval * KeGetPcr()->HalReserved[HAL_PROFILING_MULTIPLIER] / HalMaxProfileInterval;
-
-    /* Remember recalculated interval in PCR */
-    KeGetPcr()->HalReserved[HAL_PROFILING_INTERVAL] = (ULONG)TimerInterval;
-
     /*
      * With the local APIC timer as the clock, samples come with the clock
      * interrupt (see HalStartProfileInterrupt). The other processors take
@@ -182,7 +169,7 @@ HalSetProfileInterval(IN ULONG_PTR Interval)
         return (ULONG_PTR)KeQueryTimeIncrement();
 
     /* And set it */
-    ApicWrite(APIC_TICR, (ULONG)TimerInterval);
+    ApicWrite(APIC_TICR, HalpApicTimerCount(FixedInterval));
 
     /* Return the interval actually used, after clamping */
     return (ULONG_PTR)FixedInterval;

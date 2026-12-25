@@ -534,6 +534,9 @@ RPC_STATUS RpcServerAssoc_FindContextHandle(RpcAssoc *assoc, const UUID *uuid,
                                             void *CtxGuard, ULONG Flags, NDR_SCONTEXT *SContext)
 {
     RpcContextHandle *context_handle;
+#ifdef __REACTOS__
+    BOOL same;
+#endif
 
     EnterCriticalSection(&assoc->cs);
     LIST_FOR_EACH_ENTRY(context_handle, &assoc->context_handle_list, RpcContextHandle, entry)
@@ -547,9 +550,22 @@ RPC_STATUS RpcServerAssoc_FindContextHandle(RpcAssoc *assoc, const UUID *uuid,
                 LeaveCriticalSection(&assoc->cs);
                 TRACE("found %p\n", context_handle);
 #ifdef __REACTOS__
-                if (!(Flags & RPC_CONTEXT_HANDLE_DONT_SERIALIZE))
-#endif
+                if (Flags & RPC_CONTEXT_HANDLE_DONT_SERIALIZE)
+                    return RPC_S_OK;
                 EnterCriticalSection(&context_handle->lock);
+                EnterCriticalSection(&assoc->cs);
+                same = !memcmp(&context_handle->uuid, uuid, sizeof(*uuid));
+                LeaveCriticalSection(&assoc->cs);
+                if (!same)
+                {
+                    /* The handle stands for something else since the wait */
+                    RpcServerAssoc_ReleaseContextHandle(assoc, *SContext, TRUE);
+                    *SContext = NULL;
+                    return ERROR_INVALID_HANDLE;
+                }
+#else
+                EnterCriticalSection(&context_handle->lock);
+#endif
                 return RPC_S_OK;
             }
         }
@@ -634,3 +650,20 @@ unsigned int RpcServerAssoc_ReleaseContextHandle(RpcAssoc *assoc, NDR_SCONTEXT S
 
     return refs;
 }
+
+#ifdef __REACTOS__
+/* The data of the handle gives up its reference. The caller holds one of its own */
+void RpcServerAssoc_CloseContextHandle(RpcAssoc *assoc, NDR_SCONTEXT SContext)
+{
+    RpcContextHandle *context_handle = (RpcContextHandle *)SContext;
+    RPC_STATUS status;
+
+    EnterCriticalSection(&assoc->cs);
+    if (!UuidIsNil(&context_handle->uuid, &status))
+    {
+        memset(&context_handle->uuid, 0, sizeof(context_handle->uuid));
+        --context_handle->refs;
+    }
+    LeaveCriticalSection(&assoc->cs);
+}
+#endif

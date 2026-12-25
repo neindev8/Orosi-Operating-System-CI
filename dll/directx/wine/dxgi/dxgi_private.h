@@ -265,6 +265,7 @@ struct dxgi_resource
 {
     IDXGISurface2 IDXGISurface2_iface;
     IDXGIResource1 IDXGIResource1_iface;
+    IDXGIKeyedMutex IDXGIKeyedMutex_iface;
     IUnknown IUnknown_iface;
     IUnknown *outer_unknown;
     LONG refcount;
@@ -274,10 +275,14 @@ struct dxgi_resource
     struct wined3d_resource *wined3d_resource;
     unsigned int subresource_idx;
     HDC dc;
+    SRWLOCK mutex_lock;
+    CONDITION_VARIABLE mutex_released;
+    UINT64 mutex_key;
+    BOOL mutex_held;
 };
 
 HRESULT dxgi_resource_init(struct dxgi_resource *resource, IDXGIDevice *device,
         IUnknown *outer, BOOL needs_surface, struct wined3d_resource *wined3d_resource,
-        IDXGIResource1 *parent_resource, unsigned int subresource_index);
+        IDXGIResource1 *parent_resource, unsigned int subresource_index, BOOL keyed_mutex);
 
 #endif /* __WINE_DXGI_PRIVATE_H */

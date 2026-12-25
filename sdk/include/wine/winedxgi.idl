@@ -50,6 +50,7 @@ interface IWineDXGIDevice : IDXGIDevice3
         [in] const DXGI_SHARED_RESOURCE *shared_resource,
         [in] IUnknown *outer,
         [in] BOOL needs_surface,
+        [in] BOOL keyed_mutex,
         [out] void **resource
     );
 }

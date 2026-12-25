@@ -53,6 +53,12 @@ static HRESULT STDMETHODCALLTYPE dxgi_resource_inner_QueryInterface(IUnknown *if
         *out = &resource->IDXGIResource1_iface;
         return S_OK;
     }
+    else if (IsEqualGUID(riid, &IID_IDXGIKeyedMutex) && resource->IDXGIKeyedMutex_iface.lpVtbl)
+    {
+        IDXGIKeyedMutex_AddRef(&resource->IDXGIKeyedMutex_iface);
+        *out = &resource->IDXGIKeyedMutex_iface;
+        return S_OK;
+    }
 
     WARN("%s not implemented, returning E_NOINTERFACE\n", debugstr_guid(riid));
 
@@ -478,7 +484,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_resource_CreateSubresourceSurface(IDXGIRes
     }
 
     if (FAILED(hr = dxgi_resource_init(subresource, resource->device, NULL, TRUE,
-            resource->wined3d_resource, iface, index)))
+            resource->wined3d_resource, iface, index, FALSE)))
     {
         WARN("Failed to initialise resource, hr %#lx.\n", hr);
         free(subresource);
@@ -521,6 +527,126 @@ static const struct IDXGIResource1Vtbl dxgi_resource_vtbl =
     dxgi_resource_CreateSharedHandle,
 };
 
+/* IDXGIKeyedMutex methods */
+
+static inline struct dxgi_resource *impl_from_IDXGIKeyedMutex(IDXGIKeyedMutex *iface)
+{
+    return CONTAINING_RECORD(iface, struct dxgi_resource, IDXGIKeyedMutex_iface);
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_keyed_mutex_QueryInterface(IDXGIKeyedMutex *iface, REFIID riid, void **object)
+{
+    return IUnknown_QueryInterface(impl_from_IDXGIKeyedMutex(iface)->outer_unknown, riid, object);
+}
+
+static ULONG STDMETHODCALLTYPE dxgi_keyed_mutex_AddRef(IDXGIKeyedMutex *iface)
+{
+    return IUnknown_AddRef(impl_from_IDXGIKeyedMutex(iface)->outer_unknown);
+}
+
+static ULONG STDMETHODCALLTYPE dxgi_keyed_mutex_Release(IDXGIKeyedMutex *iface)
+{
+    return IUnknown_Release(impl_from_IDXGIKeyedMutex(iface)->outer_unknown);
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_keyed_mutex_SetPrivateData(IDXGIKeyedMutex *iface,
+        REFGUID guid, UINT data_size, const void *data)
+{
+    return dxgi_resource_SetPrivateData(&impl_from_IDXGIKeyedMutex(iface)->IDXGIResource1_iface, guid, data_size, data);
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_keyed_mutex_SetPrivateDataInterface(IDXGIKeyedMutex *iface,
+        REFGUID guid, const IUnknown *object)
+{
+    return dxgi_resource_SetPrivateDataInterface(&impl_from_IDXGIKeyedMutex(iface)->IDXGIResource1_iface, guid, object);
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_keyed_mutex_GetPrivateData(IDXGIKeyedMutex *iface,
+        REFGUID guid, UINT *data_size, void *data)
+{
+    return dxgi_resource_GetPrivateData(&impl_from_IDXGIKeyedMutex(iface)->IDXGIResource1_iface, guid, data_size, data);
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_keyed_mutex_GetParent(IDXGIKeyedMutex *iface, REFIID riid, void **parent)
+{
+    return dxgi_resource_GetParent(&impl_from_IDXGIKeyedMutex(iface)->IDXGIResource1_iface, riid, parent);
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_keyed_mutex_GetDevice(IDXGIKeyedMutex *iface, REFIID riid, void **device)
+{
+    return dxgi_resource_GetDevice(&impl_from_IDXGIKeyedMutex(iface)->IDXGIResource1_iface, riid, device);
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_keyed_mutex_AcquireSync(IDXGIKeyedMutex *iface, UINT64 key, DWORD milliseconds)
+{
+    struct dxgi_resource *resource = impl_from_IDXGIKeyedMutex(iface);
+    ULONGLONG start = GetTickCount64(), elapsed = 0;
+    HRESULT hr = S_OK;
+
+    TRACE("iface %p, key %s, milliseconds %lu.\n", iface, wine_dbgstr_longlong(key), milliseconds);
+
+    AcquireSRWLockExclusive(&resource->mutex_lock);
+    while (!resource->mutex_held && resource->mutex_key != key)
+    {
+        if (milliseconds != INFINITE && (elapsed = GetTickCount64() - start) >= milliseconds)
+        {
+            hr = WAIT_TIMEOUT;
+            break;
+        }
+        SleepConditionVariableSRW(&resource->mutex_released, &resource->mutex_lock,
+                milliseconds == INFINITE ? INFINITE : milliseconds - (DWORD)elapsed, 0);
+    }
+    if (hr == S_OK)
+    {
+        if (resource->mutex_held)
+            hr = DXGI_ERROR_INVALID_CALL;
+        else
+            resource->mutex_held = TRUE;
+    }
+    ReleaseSRWLockExclusive(&resource->mutex_lock);
+
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_keyed_mutex_ReleaseSync(IDXGIKeyedMutex *iface, UINT64 key)
+{
+    struct dxgi_resource *resource = impl_from_IDXGIKeyedMutex(iface);
+    HRESULT hr = DXGI_ERROR_INVALID_CALL;
+
+    TRACE("iface %p, key %s.\n", iface, wine_dbgstr_longlong(key));
+
+    AcquireSRWLockExclusive(&resource->mutex_lock);
+    if (resource->mutex_held)
+    {
+        resource->mutex_held = FALSE;
+        resource->mutex_key = key;
+        hr = S_OK;
+    }
+    ReleaseSRWLockExclusive(&resource->mutex_lock);
+    if (hr == S_OK)
+        WakeAllConditionVariable(&resource->mutex_released);
+
+    return hr;
+}
+
+static const struct IDXGIKeyedMutexVtbl dxgi_keyed_mutex_vtbl =
+{
+    /* IUnknown methods */
+    dxgi_keyed_mutex_QueryInterface,
+    dxgi_keyed_mutex_AddRef,
+    dxgi_keyed_mutex_Release,
+    /* IDXGIObject methods */
+    dxgi_keyed_mutex_SetPrivateData,
+    dxgi_keyed_mutex_SetPrivateDataInterface,
+    dxgi_keyed_mutex_GetPrivateData,
+    dxgi_keyed_mutex_GetParent,
+    /* IDXGIDeviceSubObject methods */
+    dxgi_keyed_mutex_GetDevice,
+    /* IDXGIKeyedMutex methods */
+    dxgi_keyed_mutex_AcquireSync,
+    dxgi_keyed_mutex_ReleaseSync,
+};
+
 static const struct IUnknownVtbl dxgi_resource_inner_unknown_vtbl =
 {
     /* IUnknown methods */
@@ -531,7 +657,7 @@ static const struct IUnknownVtbl dxgi_resource_inner_unknown_vtbl =
 
 HRESULT dxgi_resource_init(struct dxgi_resource *resource, IDXGIDevice *device,
         IUnknown *outer, BOOL needs_surface, struct wined3d_resource *wined3d_resource,
-        IDXGIResource1 *parent_resource, unsigned int subresource_index)
+        IDXGIResource1 *parent_resource, unsigned int subresource_index, BOOL keyed_mutex)
 {
     struct wined3d_resource_desc desc;
     bool is_subresource;
@@ -546,6 +672,11 @@ HRESULT dxgi_resource_init(struct dxgi_resource *resource, IDXGIDevice *device,
     else
         resource->IDXGISurface2_iface.lpVtbl = NULL;
     resource->IDXGIResource1_iface.lpVtbl = &dxgi_resource_vtbl;
+    resource->IDXGIKeyedMutex_iface.lpVtbl = keyed_mutex ? &dxgi_keyed_mutex_vtbl : NULL;
+    InitializeSRWLock(&resource->mutex_lock);
+    InitializeConditionVariable(&resource->mutex_released);
+    resource->mutex_key = 0;
+    resource->mutex_held = FALSE;
     resource->IUnknown_iface.lpVtbl = &dxgi_resource_inner_unknown_vtbl;
     resource->refcount = 1;
     wined3d_private_store_init(&resource->private_store);

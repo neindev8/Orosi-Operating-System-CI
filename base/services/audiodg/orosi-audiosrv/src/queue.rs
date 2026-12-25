@@ -12,7 +12,9 @@ enum Place<Q, R> {
     Free,
     Waiting { process: u64, turn: u64, order: u64, request: Q },
     /// The hub works on it.
-    Taken,
+    Taken { process: u64, turn: u64, order: u64 },
+    /// It could not be answered yet, and it keeps its turn.
+    Later { process: u64, turn: u64, order: u64, request: Q },
     Answered(R),
 }
 
@@ -41,7 +43,7 @@ impl<Q, R> Queue<Q, R> {
             Err(Full::Count | Full::Memory) => return None,
         }
         let last = self.places.iter().filter_map(|p| match p {
-            Place::Waiting { process, turn, .. } if *process == who.process => Some(*turn),
+            Place::Waiting { process, turn, .. } | Place::Later { process, turn, .. } if *process == who.process => Some(*turn),
             _ => None,
         });
         let turn = last.max().map_or(self.turn, |t| t.saturating_add(1));
@@ -59,15 +61,39 @@ impl<Q, R> Queue<Q, R> {
             _ => None,
         });
         let (turn, _, at) = next.min()?;
-        self.turn = turn;
-        match core::mem::replace(self.places.get_mut(at)?, Place::Taken) {
-            Place::Waiting { request, .. } => Some((at, request)),
+        // one that was put back can have an earlier turn
+        self.turn = self.turn.max(turn);
+        let place = self.places.get_mut(at)?;
+        match core::mem::replace(place, Place::Free) {
+            Place::Waiting { process, turn, order, request } => {
+                *place = Place::Taken { process, turn, order };
+                Some((at, request))
+            }
             _ => None,
         }
     }
 
+    /// Puts a request aside that has no answer yet. Others go on.
+    pub fn later(&mut self, at: usize, request: Q) {
+        if let Some(p) = self.places.get_mut(at) {
+            if let Place::Taken { process, turn, order } = *p {
+                *p = Place::Later { process, turn, order, request };
+            }
+        }
+    }
+
+    /// What was put aside is taken again.
+    pub fn again(&mut self) {
+        for p in &mut self.places {
+            *p = match core::mem::replace(p, Place::Free) {
+                Place::Later { process, turn, order, request } => Place::Waiting { process, turn, order, request },
+                other => other,
+            };
+        }
+    }
+
     pub fn answer(&mut self, at: usize, reply: R) {
-        if let Some(p @ Place::Taken) = self.places.get_mut(at) {
+        if let Some(p @ Place::Taken { .. }) = self.places.get_mut(at) {
             *p = Place::Answered(reply);
         }
     }
@@ -139,6 +165,25 @@ mod tests {
         assert_eq!(q.take().unwrap().1, (4, 0));
         let rest: Vec<_> = core::iter::from_fn(|| q.take().map(|r| r.1)).collect();
         assert_eq!(rest, [(1, 1), (2, 1), (1, 2), (2, 2), (1, 3)]);
+    }
+
+    #[test]
+    fn what_is_put_aside_keeps_its_place_and_its_turn() {
+        let mut q = Queue::new();
+        let a = q.put(who(1, b"a", false), 1).unwrap();
+        q.put(who(1, b"a", false), 2).unwrap();
+        q.put(who(2, b"b", false), 3).unwrap();
+        assert_eq!(q.take(), Some((a, 1)));
+        q.later(a, 1);
+        q.later(a, 9);
+        assert_eq!((q.take().unwrap().1, q.take().unwrap().1, q.take()), (3, 2, None));
+        assert_eq!(q.finish(a), None);
+        q.put(who(3, b"c", false), 4).unwrap();
+        q.again();
+        assert_eq!(q.take(), Some((a, 1)), "before those that came later");
+        q.answer(a, 5);
+        q.again();
+        assert_eq!((q.take().unwrap().1, q.take(), q.finish(a)), (4, None, Some(5)));
     }
 
     #[test]

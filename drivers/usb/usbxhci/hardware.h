@@ -20,8 +20,9 @@
 #define XHCI_EXTERNAL_EP_RING_TRBS 2048
 
 #define XHCI_COMMAND_RING_TRBS 256
-#define XHCI_EVENT_RING_SEGMENT_TRBS 64
-#define XHCI_ERST_MAX_ENTRIES 8
+/* One segment, because some controllers support no more. Its size is the number of events that can wait. */
+#define XHCI_EVENT_RING_SEGMENT_TRBS 1024
+#define XHCI_ERST_MAX_ENTRIES 1
 #define XHCI_EVENT_RING_TRBS (XHCI_EVENT_RING_SEGMENT_TRBS * XHCI_ERST_MAX_ENTRIES)
 
 #define XHCI_HCS1_MAX_SLOTS(x)     ((x) & 0xFF)
@@ -178,6 +179,7 @@ typedef struct _XHCI_PROTOCOL_CAPABILITY {
 #define XHCI_TRB_TYPE_PORT_STATUS_CHANGE   34
 #define XHCI_TRB_TYPE_BANDWIDTH_EVENT      35
 #define XHCI_TRB_TYPE_DOORBELL_EVENT       36
+#define XHCI_TRB_TYPE_HOST_CONTROLLER      37
 
 #define XHCI_TRB_CYCLE             0x1
 #define XHCI_TRB_TOGGLE_CYCLE      (1 << 1)

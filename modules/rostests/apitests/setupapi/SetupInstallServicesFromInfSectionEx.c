@@ -362,6 +362,59 @@ static void test_SetupInstallServicesFromInfSectionExW(void)
     /* TODO: Test the Flags */
 }
 
+/* Needs directives that lead back to a section that is being installed */
+static void test_needs_loop(void)
+{
+    static const char service[] =
+        "AddService=Winetest,,Winetest.Service\n"
+        "[Winetest.Service]\n"
+        "ServiceBinary=%12%\\winetest.sys\n"
+        "ServiceType=1\n"
+        "StartType=4\n"
+        "ErrorControl=1\n";
+    static const char *const sections[] =
+    {
+        "[Winetest.Services]\nNeeds=Winetest.Services\n",
+        "[Winetest.Services]\nNeeds=WINETEST.SERVICES\n",
+        "[Other.Services]\nNeeds=Winetest.Services\n[Winetest.Services]\nNeeds=Other.Services\n",
+    };
+    char inf[1024], path[MAX_PATH];
+    SC_HANDLE scm_handle, svc_handle;
+    HINF infhandle;
+    DWORD i, error;
+    BOOL ret;
+
+    scm_handle = OpenSCManagerA(NULL, NULL, SC_MANAGER_CREATE_SERVICE);
+    if (!scm_handle)
+    {
+        skip("Not enough rights to install a service\n");
+        return;
+    }
+    StringCbPrintfA(path, sizeof(path), "%s\\%s", CURR_DIR, inffile);
+    for (i = 0; i < _countof(sections); i++)
+    {
+        StringCbPrintfA(inf, sizeof(inf), "[Version]\nSignature=\"$Chicago$\"\n%s%s", sections[i], service);
+        create_inf_file(inffile, inf);
+        infhandle = SetupOpenInfFileA(path, NULL, INF_STYLE_WIN4, NULL);
+        ok(infhandle != INVALID_HANDLE_VALUE, "%lu: the INF cannot be opened\n", i);
+        SetLastError(0xdeadbeef);
+        ret = SetupInstallServicesFromInfSectionExW(infhandle, L"Winetest.Services", 0, NULL, NULL, NULL, NULL);
+        error = GetLastError();
+        ok(ret, "%lu: expected success\n", i);
+        ok(error == ERROR_SUCCESS, "%lu: got error %lu\n", i, error);
+        SetupCloseInfFile(infhandle);
+        DeleteFileA(inffile);
+
+        svc_handle = OpenServiceA(scm_handle, "Winetest", DELETE);
+        ok(svc_handle != NULL, "%lu: the service was not created\n", i);
+        if (svc_handle)
+        {
+            ok(DeleteService(svc_handle), "%lu: the service cannot be deleted\n", i);
+            CloseServiceHandle(svc_handle);
+        }
+    }
+    CloseServiceHandle(scm_handle);
+}
 
 START_TEST(SetupInstallServicesFromInfSectionEx)
 {
@@ -379,6 +432,7 @@ START_TEST(SetupInstallServicesFromInfSectionEx)
 
     test_SetupInstallServicesFromInfSectionExA();
     test_SetupInstallServicesFromInfSectionExW();
+    test_needs_loop();
 
     UnhookWindowsHookEx(hhook);
     SetCurrentDirectoryA(prev_path);

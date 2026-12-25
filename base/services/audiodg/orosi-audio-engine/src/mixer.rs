@@ -9,6 +9,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use orosi_audio_dsp::format::encode;
 use orosi_audio_dsp::limit::Limiter;
+use orosi_audio_dsp::mix::Volumes;
 use orosi_audio_dsp::{zeroed, Refused};
 use orosi_audio_proto::format::Format;
 use orosi_audio_proto::message::StreamId;
@@ -68,9 +69,9 @@ impl<P: Port> Member<P> {
     }
 
     /// A recording has no volume here. Its program changes the samples itself.
-    pub fn set_gain(&mut self, v: f32) -> bool {
+    pub fn set_volumes(&mut self, v: Volumes) -> bool {
         match self {
-            Self::Plays(s) => s.set_gain(v),
+            Self::Plays(s) => s.set_volumes(v),
             Self::Records(_) => false,
         }
     }
@@ -427,8 +428,31 @@ mod tests {
     }
 
     #[test]
+    fn volumes_belong_to_the_channels_of_the_program() {
+        let mut m = Mixer::new(device(), PERIOD, 4, usize::MAX, false).unwrap();
+        let p = open(&mut m, 1, device(), 4800);
+        let volumes = |left, right| [left, right, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+        let hear = |m: &mut Mixer<Side>| {
+            let mut out = std::vec![0; PERIOD as usize * 4];
+            assert_eq!(m.period(&mut out, 0, 0), PERIOD as usize);
+            out.chunks(4).map(|f| (i16::from_le_bytes([f[0], f[1]]), i16::from_le_bytes([f[2], f[3]]))).collect::<Vec<_>>()
+        };
+        write(&p, 2, [8000; 1920]);
+        let s = m.get(id(1)).unwrap();
+        assert!(s.stop() && s.set_volumes(volumes(0.0, 0.5)) && s.start());
+        assert_eq!(hear(&mut m), [(0, 4000); 480], "from the first frame");
+        // while it plays, the volume moves over one period
+        assert!(m.get(id(1)).unwrap().set_volumes(volumes(1.0, 0.5)));
+        let moving = hear(&mut m);
+        assert!(moving.windows(2).all(|w| (16..=17).contains(&(w[1].0 - w[0].0)) && w[1].1 == 4000));
+        assert_eq!(hear(&mut m), [(8000, 4000); 480]);
+        assert!(!m.get(id(1)).unwrap().set_volumes(volumes(f32::NAN, 1.0)));
+        assert_eq!(hear(&mut m), [(8000, 4000); 480]);
+    }
+
+    #[test]
     fn other_rates_and_channels_keep_time() {
-        for (rate, channels) in [(44100, 2), (44100, 1), (22050, 6), (96000, 2), (8000, 1), (384000, 8)] {
+        for (rate, channels) in [(44100, 2), (44100, 1), (22050, 6), (96000, 2), (8000, 1), (384000, 8), (1000, 2), (100, 2)] {
             let f = format(rate, channels, false);
             let mut m = Mixer::new(device(), PERIOD, 1, usize::MAX, false).unwrap();
             let p = open(&mut m, 1, f, rate / 10);
@@ -442,7 +466,8 @@ mod tests {
             assert!(last.iter().all(|v| (7990..=8010).contains(v)), "{rate} {channels}: {:?}", &last[..8]);
             assert_eq!(s.lost, 0, "{rate} {channels}");
             assert!(s.consumed.abs_diff(u64::from(rate)) <= 1 + u64::from(rate) / 48000, "{rate} {channels}: {}", s.consumed);
-            assert!(s.heard <= s.consumed && s.heard + u64::from(rate) / 40 > s.consumed, "{rate} {channels}: {s:?}");
+            // the rate converter itself is late by 39 frames of the program
+            assert!(s.heard <= s.consumed && s.heard + u64::from(rate) / 40 + 40 > s.consumed, "{rate} {channels}: {s:?}");
         }
     }
 

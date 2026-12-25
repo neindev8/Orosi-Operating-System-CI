@@ -1,4 +1,4 @@
-#include <precomp.h>
+#include "ci.h"
 
 #if defined(_MSC_VER) && !defined(__clang__)
 #pragma function(exp)
@@ -10,5 +10,5 @@
 double	CDECL	_CIexp(void)
 {
 	FPU_DOUBLE(x);
-	return exp(x);
+	CI_RETURN(exp(x));
 }

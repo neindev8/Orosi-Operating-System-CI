@@ -2708,7 +2708,7 @@ static void test_register_product(void)
     CHECK_DEL_REG_DWORD(hkey, "VersionMajor", 1);
     CHECK_DEL_REG_DWORD(hkey, "VersionMinor", 1);
     CHECK_DEL_REG_DWORD(hkey, "WindowsInstaller", 1);
-    CHECK_DEL_REG_DWORD_TODO(hkey, "EstimatedSize", get_estimated_size());
+    CHECK_DEL_REG_DWORD(hkey, "EstimatedSize", get_estimated_size());
 
     res = RegDeleteKeyA(hkey, "");
     ok(!res, "got %ld\n", res);
@@ -2749,7 +2749,7 @@ static void test_register_product(void)
     CHECK_DEL_REG_DWORD(props, "VersionMajor", 1);
     CHECK_DEL_REG_DWORD(props, "VersionMinor", 1);
     CHECK_DEL_REG_DWORD(props, "WindowsInstaller", 1);
-    CHECK_DEL_REG_DWORD_TODO(props, "EstimatedSize", get_estimated_size());
+    CHECK_DEL_REG_DWORD(props, "EstimatedSize", get_estimated_size());
 
     res = RegDeleteKeyA(props, "");
     ok(!res, "got %ld\n", res);
@@ -2813,7 +2813,7 @@ static void test_register_product(void)
     CHECK_DEL_REG_DWORD(hkey, "VersionMajor", 1);
     CHECK_DEL_REG_DWORD(hkey, "VersionMinor", 1);
     CHECK_DEL_REG_DWORD(hkey, "WindowsInstaller", 1);
-    CHECK_DEL_REG_DWORD_TODO(hkey, "EstimatedSize", get_estimated_size());
+    CHECK_DEL_REG_DWORD(hkey, "EstimatedSize", get_estimated_size());
 
     res = RegDeleteKeyA(hkey, "");
     ok(!res, "got %ld\n", res);
@@ -2854,7 +2854,7 @@ static void test_register_product(void)
     CHECK_DEL_REG_DWORD(props, "VersionMajor", 1);
     CHECK_DEL_REG_DWORD(props, "VersionMinor", 1);
     CHECK_DEL_REG_DWORD(props, "WindowsInstaller", 1);
-    CHECK_DEL_REG_DWORD_TODO(props, "EstimatedSize", get_estimated_size());
+    CHECK_DEL_REG_DWORD(props, "EstimatedSize", get_estimated_size());
 
     res = RegDeleteKeyA(props, "");
     ok(!res, "got %ld\n", res);
@@ -2925,7 +2925,7 @@ static void test_register_product(void)
         CHECK_DEL_REG_DWORD(hkey, "VersionMajor", 1);
         CHECK_DEL_REG_DWORD(hkey, "VersionMinor", 1);
         CHECK_DEL_REG_DWORD(hkey, "WindowsInstaller", 1);
-        CHECK_DEL_REG_DWORD_TODO(hkey, "EstimatedSize", get_estimated_size());
+        CHECK_DEL_REG_DWORD(hkey, "EstimatedSize", get_estimated_size());
 
         res = RegDeleteKeyA(hkey, "");
         ok(!res, "got %ld\n", res);
@@ -2966,7 +2966,7 @@ static void test_register_product(void)
         CHECK_DEL_REG_DWORD(props, "VersionMajor", 1);
         CHECK_DEL_REG_DWORD(props, "VersionMinor", 1);
         CHECK_DEL_REG_DWORD(props, "WindowsInstaller", 1);
-        CHECK_DEL_REG_DWORD_TODO(props, "EstimatedSize", get_estimated_size());
+        CHECK_DEL_REG_DWORD(props, "EstimatedSize", get_estimated_size());
 
         res = RegDeleteKeyA(props, "");
         ok(!res, "got %ld\n", res);
@@ -3831,7 +3831,7 @@ static void test_publish(void)
     CHECK_REG_DWORD(prodkey, "VersionMajor", 1);
     CHECK_REG_DWORD(prodkey, "VersionMinor", 1);
     CHECK_REG_DWORD(prodkey, "WindowsInstaller", 1);
-    CHECK_REG_DWORD_TODO(prodkey, "EstimatedSize", get_estimated_size());
+    CHECK_REG_DWORD(prodkey, "EstimatedSize", get_estimated_size());
 
     RegCloseKey(prodkey);
 
@@ -3935,7 +3935,7 @@ static void test_publish(void)
     CHECK_REG_DWORD(prodkey, "VersionMajor", 1);
     CHECK_REG_DWORD(prodkey, "VersionMinor", 1);
     CHECK_REG_DWORD(prodkey, "WindowsInstaller", 1);
-    CHECK_REG_DWORD_TODO(prodkey, "EstimatedSize", get_estimated_size());
+    CHECK_REG_DWORD(prodkey, "EstimatedSize", get_estimated_size());
 
     RegCloseKey(prodkey);
 
@@ -4016,7 +4016,7 @@ static void test_publish(void)
     CHECK_REG_DWORD(prodkey, "VersionMajor", 1);
     CHECK_REG_DWORD(prodkey, "VersionMinor", 1);
     CHECK_REG_DWORD(prodkey, "WindowsInstaller", 1);
-    CHECK_REG_DWORD_TODO(prodkey, "EstimatedSize", get_estimated_size());
+    CHECK_REG_DWORD(prodkey, "EstimatedSize", get_estimated_size());
 
     RegCloseKey(prodkey);
 
@@ -4074,7 +4074,7 @@ static void test_publish(void)
     CHECK_REG_DWORD(prodkey, "VersionMajor", 1);
     CHECK_REG_DWORD(prodkey, "VersionMinor", 1);
     CHECK_REG_DWORD(prodkey, "WindowsInstaller", 1);
-    CHECK_REG_DWORD_TODO(prodkey, "EstimatedSize", get_estimated_size());
+    CHECK_REG_DWORD(prodkey, "EstimatedSize", get_estimated_size());
 
     RegCloseKey(prodkey);
 
@@ -4132,7 +4132,7 @@ static void test_publish(void)
     CHECK_REG_DWORD(prodkey, "VersionMajor", 1);
     CHECK_REG_DWORD(prodkey, "VersionMinor", 1);
     CHECK_REG_DWORD(prodkey, "WindowsInstaller", 1);
-    CHECK_REG_DWORD_TODO(prodkey, "EstimatedSize", get_estimated_size());
+    CHECK_REG_DWORD(prodkey, "EstimatedSize", get_estimated_size());
 
     RegCloseKey(prodkey);
 
@@ -4221,7 +4221,7 @@ static void test_publish(void)
     CHECK_REG_DWORD(prodkey, "VersionMajor", 1);
     CHECK_REG_DWORD(prodkey, "VersionMinor", 1);
     CHECK_REG_DWORD(prodkey, "WindowsInstaller", 1);
-    CHECK_REG_DWORD_TODO(prodkey, "EstimatedSize", get_estimated_size());
+    CHECK_REG_DWORD(prodkey, "EstimatedSize", get_estimated_size());
 
     RegCloseKey(prodkey);
 

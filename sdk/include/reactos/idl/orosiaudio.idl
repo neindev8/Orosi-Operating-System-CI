@@ -14,7 +14,11 @@ interface OrosiAudio
 {
     const unsigned long OROSI_AUDIO_VERSION = 1;
 
+    /* One call after the other */
     typedef [context_handle] void *AUDIO_PROGRAM;
+
+    /* The same handle for calls that may wait for a slow device: they hold up none of the others. Only for [in] */
+    typedef [context_handle_noserialize] void *AUDIO_PROGRAM_WAITING;
 
     typedef struct _AUDIO_OPEN
     {
@@ -43,17 +47,20 @@ interface OrosiAudio
 
     /* All return an HRESULT, or in a program a positive number if the call itself failed */
     [comm_status, fault_status] long AudioConnect([in] handle_t Binding, [in] unsigned long Version, [out] AUDIO_PROGRAM *Program);
-    [comm_status, fault_status] long AudioOpen([in] AUDIO_PROGRAM Program, [in] const AUDIO_OPEN *Request, [out] AUDIO_OPENED *Reply);
+    [comm_status, fault_status] long AudioOpen([in] AUDIO_PROGRAM_WAITING Program, [in] const AUDIO_OPEN *Request, [out] AUDIO_OPENED *Reply);
 
     /* The number stands for this device as long as the service runs, also when the device goes and comes back */
     [comm_status, fault_status] long AudioFind([in] AUDIO_PROGRAM Program, [in] const AUDIO_NAME *Name, [out] unsigned long *Endpoint);
 
-    /* Order: 1 start, 2 stop, 3 reset, 4 volume (Value is a float from 0 to 1), 5 event (Value is a handle of the caller) */
+    /* Order: 1 start, 2 stop, 3 reset, 4 look (only says whether the stream is still there), 5 event (Value is a handle of the caller) */
     [comm_status, fault_status] long AudioOrder([in] AUDIO_PROGRAM Program, [in] unsigned hyper Stream, [in] unsigned long Order, [in] unsigned long Value);
+
+    /* One 32-bit float from 0 to 1 for each channel of the stream's format. The others are 1 */
+    [comm_status, fault_status] long AudioVolumes([in] AUDIO_PROGRAM Program, [in] unsigned hyper Stream, [in] const unsigned long Volumes[8]);
     [comm_status, fault_status] long AudioClose([in] AUDIO_PROGRAM Program, [in] unsigned hyper Stream);
 
     /* Before a program opens the device itself, to play alone. Shared streams on it end */
-    [comm_status, fault_status] long AudioTake([in] AUDIO_PROGRAM Program, [in] unsigned long Endpoint);
+    [comm_status, fault_status] long AudioTake([in] AUDIO_PROGRAM_WAITING Program, [in] unsigned long Endpoint);
     [comm_status, fault_status] long AudioGiveBack([in] AUDIO_PROGRAM Program, [in] unsigned long Endpoint);
     [comm_status, fault_status] long AudioDisconnect([in, out] AUDIO_PROGRAM *Program);
 }

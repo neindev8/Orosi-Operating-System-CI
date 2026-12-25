@@ -106,6 +106,15 @@ HalpCalibrateApicTimer(VOID)
     DPRINT1("Local APIC timer clock: %I64u Hz\n", HalpApicTimerFrequency);
 }
 
+/* The count that lets the local APIC timer run for this time, in units of 100 ns */
+ULONG
+HalpApicTimerCount(_In_ ULONGLONG Time)
+{
+    ULONG64 Count = HalpApicTimerFrequency * Time / 10000000ULL;
+
+    return (ULONG)min(max(Count, 1), MAXULONG);
+}
+
 /*
  * A clock tick reads and writes the local APIC several times: its own EOI, the
  * self interrupt that requests the DPC (status poll, command and IRR poll),
@@ -196,9 +205,7 @@ static
 VOID
 HalpRestartApicTimerClock(ULONG Base, ULONG Time)
 {
-    ULONG64 Count = HalpApicTimerFrequency * Time / 10000000ULL;
-
-    HalpClockCount = (ULONG)min(max(Count, 1), MAXULONG);
+    HalpClockCount = HalpApicTimerCount(Time);
     HalpClockCountTime = Time;
     HalpClockCountBase = Base;
 
@@ -310,12 +317,16 @@ HalpAimClockTick(ULONGLONG Now, BOOLEAN BetweenTicks)
     if (BetweenTicks && (ApicRead(Irr) & (1UL << (APIC_CLOCK_VECTOR % 32))))
         return;
 
+    /* A tick that is about to come is left to come, and it aims the next one */
+    if (BetweenTicks && HalpClockCountBase + HalpClockCountTime <= Elapsed + HALP_CLOCK_SOONEST)
+        return;
+
     Previous = HalpClockCountBase + HalpClockCountTime;
 
     if (Target >= HalpCurrentTimeIncrement && !BetweenTicks)
         HalpRestartApicTimerClock(Elapsed, HalpCurrentTimeIncrement);
     else if (Target > Elapsed)
-        HalpRestartApicTimerClock(Elapsed, Target - Elapsed);
+        HalpRestartApicTimerClock(Elapsed, max(Target - Elapsed, HALP_CLOCK_SOONEST));
     else
         HalpRestartApicTimerClock(Elapsed, HALP_CLOCK_SOONEST);
 
@@ -400,6 +411,9 @@ HalpInitializeClock(VOID)
                 HalpMinimumTimeIncrement);
         return;
     }
+
+    /* The timer is not the clock here, but it gives the profile interrupt */
+    HalpCalibrateApicTimer();
 
     // TODO: disable NMI
 

@@ -7,54 +7,67 @@
 
 use crate::format::usable_or_zero;
 
-/// Volume of one stream, moving from the last block's value to the new one.
+/// The most channels a stream can have.
+pub const VOLUMES: usize = 8;
+/// One factor from 0 to 1 for each channel of a stream. Those of channels that it does not have mean nothing.
+pub type Volumes = [f32; VOLUMES];
+
+/// Volumes of one stream, moving from the last block's values to the new ones.
 #[derive(Clone, Copy, Debug)]
 pub struct Gain {
-    now: f32,
-    target: f32,
+    now: Volumes,
+    target: Volumes,
 }
 
 impl Gain {
-    pub fn new(v: f32) -> Self {
-        let v = Self::checked(v).unwrap_or(0.0);
-        Self { now: v, target: v }
+    pub fn full() -> Self {
+        Self { now: [1.0; VOLUMES], target: [1.0; VOLUMES] }
     }
 
     /// Accepts 0 to 1. Anything else, NaN included, is refused and changes nothing.
-    pub fn set(&mut self, v: f32) -> bool {
-        match Self::checked(v) {
-            Some(v) => { self.target = v; true }
-            None => false,
+    pub fn set(&mut self, v: Volumes) -> bool {
+        let ok = v.iter().all(|v| (0.0..=1.0).contains(v));
+        if ok {
+            // below -200 dB it is silence, and the products stay far from the smallest numbers, which are slow
+            self.target = v.map(|v| if v < 1e-10 { 0.0 } else { v });
         }
+        ok
     }
 
-    fn checked(v: f32) -> Option<f32> {
-        // below -200 dB it is silence, and the products stay far from the smallest numbers, which are slow
-        (0.0..=1.0).contains(&v).then_some(if v < 1e-10 { 0.0 } else { v })
+    /// Nothing is heard yet, so there is nothing to move from.
+    pub fn arrive(&mut self) {
+        self.now = self.target;
+    }
+
+    /// `samples` holds whole frames of `channels` samples.
+    pub fn apply(&mut self, samples: &mut [f32], channels: usize) {
+        let (Some(now), Some(target)) = (self.now.get(..channels), self.target.get(..channels)) else { return };
+        if channels == 0 {
+            return;
+        }
+        if now == target {
+            if now.iter().all(|g| *g == 1.0) {
+                return;
+            }
+            for frame in samples.chunks_exact_mut(channels) {
+                frame.iter_mut().zip(now).for_each(|(s, g)| *s *= *g);
+            }
+            return;
+        }
+        let part = 1.0 / (samples.len() / channels).max(1) as f32;
+        for (i, frame) in samples.chunks_exact_mut(channels).enumerate() {
+            let t = part * (i + 1) as f32;
+            frame.iter_mut().zip(now.iter().zip(target)).for_each(|(s, (now, target))| *s *= now + (target - now) * t);
+        }
+        if samples.len() >= channels {
+            self.arrive();
+        }
     }
 }
 
-/// Adds `src` to `acc`. Both hold whole frames of `channels` samples; the shorter one decides.
-pub fn add(acc: &mut [f32], src: &[f32], channels: usize, gain: &mut Gain) {
-    if channels == 0 {
-        return;
-    }
-    let frames = acc.len().min(src.len()) / channels;
-    if gain.now == gain.target {
-        let g = gain.now;
-        if g != 0.0 {
-            acc.iter_mut().zip(src).take(frames * channels).for_each(|(a, s)| *a += *s * g);
-        }
-        return;
-    }
-    let step = (gain.target - gain.now) / frames.max(1) as f32;
-    for (i, (a, s)) in acc.chunks_exact_mut(channels).zip(src.chunks_exact(channels)).enumerate() {
-        let g = gain.now + step * (i + 1) as f32;
-        a.iter_mut().zip(s).for_each(|(a, s)| *a += *s * g);
-    }
-    if frames != 0 {
-        gain.now = gain.target;
-    }
+/// Adds `src` to `acc`. The shorter one decides.
+pub fn add(acc: &mut [f32], src: &[f32]) {
+    acc.iter_mut().zip(src).for_each(|(a, s)| *a += *s);
 }
 
 /// Largest absolute value, for level meters.
@@ -66,44 +79,67 @@ pub fn peak(samples: &[f32]) -> f32 {
 mod tests {
     use super::*;
 
+    fn volumes(left: f32, right: f32) -> Volumes {
+        [left, right, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+    }
+
     #[test]
     fn full_volume_changes_nothing() {
         let src = [0.1, -0.2, 0.3, -0.4];
-        let mut acc = [0.0; 4];
-        add(&mut acc, &src, 2, &mut Gain::new(1.0));
-        assert_eq!(acc, src);
+        let mut b = src;
+        Gain::full().apply(&mut b, 2);
+        assert_eq!(b, src);
     }
 
     #[test]
     fn streams_add_up_above_full_scale() {
         let mut acc = [0.0; 2];
         for _ in 0..3 {
-            add(&mut acc, &[0.75; 2], 2, &mut Gain::new(1.0));
+            add(&mut acc, &[0.75; 2]);
         }
         assert_eq!(acc, [2.25; 2]);
     }
 
     #[test]
-    fn volume_moves_evenly_and_arrives() {
-        let mut g = Gain::new(0.0);
-        assert!(g.set(1.0));
-        let mut acc = [0.0; 8];
-        add(&mut acc, &[1.0; 8], 2, &mut g);
-        assert_eq!(acc, [0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0]);
-        let mut acc = [0.0; 2];
-        add(&mut acc, &[1.0; 2], 2, &mut g);
-        assert_eq!(acc, [1.0; 2]);
+    fn each_channel_moves_evenly_and_arrives() {
+        let mut g = Gain::full();
+        assert!(g.set(volumes(0.0, 0.5)));
+        let mut b = [1.0; 8];
+        g.apply(&mut b, 2);
+        assert_eq!(b, [0.75, 0.875, 0.5, 0.75, 0.25, 0.625, 0.0, 0.5]);
+        let mut b = [1.0; 4];
+        g.apply(&mut b, 2);
+        assert_eq!(b, [0.0, 0.5, 0.0, 0.5]);
+    }
+
+    #[test]
+    fn a_stream_that_is_not_heard_yet_begins_with_its_volume() {
+        let mut g = Gain::full();
+        assert!(g.set(volumes(0.0, 0.5)));
+        g.arrive();
+        let mut b = [1.0; 2];
+        g.apply(&mut b, 2);
+        assert_eq!(b, [0.0, 0.5]);
     }
 
     #[test]
     fn bad_volumes_are_refused() {
-        let mut g = Gain::new(0.5);
+        let mut g = Gain::full();
+        assert!(g.set([0.5; 8]));
+        g.arrive();
         for v in [f32::NAN, f32::INFINITY, -0.1, 1.1] {
-            assert!(!g.set(v));
+            assert!(!g.set(volumes(0.1, v)));
         }
-        let mut acc = [0.0];
-        add(&mut acc, &[1.0], 1, &mut g);
-        assert_eq!(acc, [0.5]);
+        for channels in 1..=8 {
+            let mut b = [1.0; 8];
+            g.apply(&mut b[..channels], channels);
+            assert!(b[..channels].iter().all(|v| *v == 0.5));
+        }
+        // more channels than there can be, or none
+        let mut b = [1.0; 9];
+        g.apply(&mut b, 9);
+        g.apply(&mut b, 0);
+        assert_eq!(b, [1.0; 9]);
     }
 
     #[test]

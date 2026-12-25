@@ -176,10 +176,11 @@ KeResolveCrashScreenConfig(VOID)
     if (KiCrashScreenConfigResolved)
         return;
 
-#if DBG
-    Mode = CRASH_SCREEN_MODE_DEVELOPER;
-#else
     Mode = CRASH_SCREEN_MODE_NORMAL;
+#if DBG
+    /* Release candidates and releases (no stage name) are normal installations, whatever the build type */
+    if (OROSI_STAGE_STR[0] != ANSI_NULL && strncmp(OROSI_STAGE_STR, "RC ", 3) != 0)
+        Mode = CRASH_SCREEN_MODE_DEVELOPER;
 #endif
     Style = CRASH_SCREEN_STYLE_AUTO;
     Lang = CRASH_SCREEN_LANG_EN;

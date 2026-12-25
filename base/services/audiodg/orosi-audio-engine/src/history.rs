@@ -25,8 +25,17 @@ pub struct History {
 }
 
 impl History {
-    /// Stream frames from..to were mixed into device frames from..to.
-    pub fn note(&mut self, device: (u64, u64), stream: (u64, u64)) {
+    /// Stream frames from..to were mixed into device frames from..to and will be heard `late` device frames after that.
+    /// If that is long, neighbours become one entry, so that no entry is lost before it is heard.
+    pub fn note(&mut self, device: (u64, u64), stream: (u64, u64), late: u64) {
+        let device = (device.0 + late, device.1 + late);
+        let last = (self.next + ENTRIES - 1) % ENTRIES;
+        if let Some(m) = self.marks.get_mut(last) {
+            if m.device_to == device.0 && m.stream_to == stream.0 && m.device_to - m.device_from < late / (ENTRIES as u64 / 2) {
+                (m.device_to, m.stream_to) = (device.1, stream.1);
+                return;
+            }
+        }
         if let Some(m) = self.marks.get_mut(self.next) {
             *m = Mark { device_from: device.0, device_to: device.1, stream_from: stream.0, stream_to: stream.1 };
         }
@@ -61,11 +70,24 @@ mod tests {
     #[test]
     fn follows_the_device_and_stands_still_in_a_gap() {
         let mut h = History::default();
-        h.note((1000, 1480), (0, 441));
-        h.note((1960, 2440), (441, 882));
+        h.note((1000, 1480), (0, 441), 0);
+        h.note((1960, 2440), (441, 882), 0);
         assert_eq!([0, 1000, 1240, 1480, 1900, 1960, 2200, 2440, 9999].map(|d| h.heard(d)), [0, 0, 220, 441, 441, 441, 661, 882, 882]);
         assert_eq!(h.heard(1000), 882);
         h.clear();
         assert_eq!(h.heard(5000), 0);
+    }
+
+    #[test]
+    fn a_long_delay_loses_nothing() {
+        // one frame in every fourth period of 128 device frames, heard 16000 frames later
+        let mut h = History::default();
+        for n in 0..1000u64 {
+            let (at, frame) = (n * 128, n / 4);
+            h.note((at, at + 128), (frame, frame + u64::from(n % 4 == 3)), 16000);
+            let heard = h.heard(at);
+            let exact = at.saturating_sub(16000) / 512;
+            assert!(heard.abs_diff(exact) <= 4, "{n}: {heard} {exact}");
+        }
     }
 }

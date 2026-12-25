@@ -2008,6 +2008,10 @@ USBH_PdoInternalControl(IN PUSBHUB_PORT_PDO_EXTENSION PortExtension,
         HubExtension = PortExtension->RootHubExtension;
         DPRINT("USBH_PdoInternalControl: HubExtension - %p\n", HubExtension);
     }
+    else if (PortExtension->PortPdoFlags & USBHUB_PDO_FLAG_REMOVED)
+    {
+        HubExtension = NULL;
+    }
 
     if (!HubExtension)
     {

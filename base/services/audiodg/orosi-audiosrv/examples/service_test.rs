@@ -8,7 +8,7 @@ fn main() {}
 
 #[cfg(all(windows, not(build_machine)))]
 fn main() {
-    use orosi_audio_proto::message::{Answer, Command};
+    use orosi_audio_proto::message::{Answer, Command, MESSAGE_BYTES};
     use orosi_audiosrv::engine::{Engine, Fault};
     use std::fmt::Write;
     use std::num::NonZeroU64;
@@ -58,6 +58,19 @@ fn main() {
         }
     }
     writeln!(out, "ok   20 starts more in {} ms", t.elapsed().as_millis()).unwrap();
+    // a request that is not valid: the engine ends by itself, and the exit code has to be seen although it is told to end at once
+    let codes: Vec<_> = (0..20)
+        .map(|_| {
+            let e = Engine::start().ok()?;
+            let mut left = 30;
+            let _ = e.child().send(&[0xFF; MESSAGE_BYTES], 100, &mut left);
+            let _ = e.child().receive(&mut [0; MESSAGE_BYTES], 100, &mut left);
+            e.child().end();
+            e.child().has_ended(1000);
+            e.child().own_exit()
+        })
+        .collect();
+    writeln!(out, "{} exit codes after a bad request: {codes:?}", if codes.iter().all(|c| *c == Some(4)) { "ok  " } else { "FAIL" }).unwrap();
     // a program that looks at its own surroundings and says what it sees, in pieces of 96 bytes
     match orosi_audio_win::child::Child::start("englook.exe", " in") {
         Err(e) => writeln!(out, "FAIL look: error {}", e.0).unwrap(),

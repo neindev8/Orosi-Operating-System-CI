@@ -16,6 +16,9 @@
 
 USBPORT_REGISTRATION_PACKET RegPacket;
 
+/* Counts the starts, so that an endpoint knows if its schedule still exists */
+static LONG ScheduleNumber;
+
 VOID
 NTAPI
 UhciUnlinkQH(IN PUHCI_EXTENSION UhciExtension,
@@ -505,6 +508,8 @@ UhciOpenEndpoint(IN PVOID uhciExtension,
     UhciEndpoint->EndpointLock = 0;
     UhciEndpoint->DataToggle = UHCI_TD_PID_DATA0;
     UhciEndpoint->Flags = 0;
+    UhciEndpoint->ScheduleNumber = ((PUHCI_EXTENSION)uhciExtension)->ScheduleNumber;
+    UhciEndpoint->IsMemoryInUse = FALSE;
 
     TransferType = EndpointProperties->TransferType;
 
@@ -662,6 +667,39 @@ UhciQueryEndpointRequirements(IN PVOID uhciExtension,
     }
 }
 
+/**
+ * @brief      Waits until the controller has left the descriptors that it may be reading now
+ *
+ * @return     FALSE if the controller runs, but no frame began within the limit
+ */
+static
+BOOLEAN
+UhciWaitForNextFrame(IN PUHCI_EXTENSION UhciExtension)
+{
+    PUHCI_HW_REGISTERS BaseRegister = UhciExtension->BaseRegister;
+    UHCI_USB_STATUS Status;
+    USHORT StartFrame;
+    USHORT Frame;
+    ULONG ix;
+
+    StartFrame = READ_PORT_USHORT(&BaseRegister->FrameNumber);
+
+    for (ix = 0; ix < UHCI_FRAME_WAIT_COUNT; ix++)
+    {
+        Status.AsUSHORT = READ_PORT_USHORT(&BaseRegister->HcStatus.AsUSHORT);
+        Frame = READ_PORT_USHORT(&BaseRegister->FrameNumber);
+
+        /* All bits are set when the controller is gone */
+        if (Status.HcHalted || ((Frame - StartFrame) & UHCI_FRNUM_FRAME_MASK) >= 2)
+            return TRUE;
+
+        KeStallExecutionProcessor(50);
+    }
+
+    DPRINT1("UhciWaitForNextFrame: the controller stands still, status %x\n", Status.AsUSHORT);
+    return FALSE;
+}
+
 VOID
 NTAPI
 UhciCloseEndpoint(IN PVOID uhciExtension,
@@ -672,27 +710,41 @@ UhciCloseEndpoint(IN PVOID uhciExtension,
     PUHCI_ENDPOINT UhciEndpoint = uhciEndpoint;
     PUHCI_HCD_TD TD;
     ULONG Index;
+    BOOLEAN IsCurrent;
+    BOOLEAN IsRemoved = FALSE;
 
     UNREFERENCED_PARAMETER(IsDoDisablePeriodic);
 
     if (!UhciExtension || !UhciEndpoint)
         return;
 
-    if (UhciEndpoint->QH &&
+    IsCurrent = UhciEndpoint->ScheduleNumber == UhciExtension->ScheduleNumber;
+
+    if (IsCurrent && UhciEndpoint->QH &&
         (UhciEndpoint->QH->QhFlags & UHCI_HCD_QH_FLAG_ACTIVE))
     {
         UhciUnlinkQH(UhciExtension, UhciEndpoint->QH);
+        IsRemoved = TRUE;
     }
 
-    if (UhciEndpoint->EndpointProperties.TransferType ==
+    if (IsCurrent && UhciEndpoint->EndpointProperties.TransferType ==
         USBPORT_TRANSFER_TYPE_ISOCHRONOUS)
     {
         for (Index = 0; Index < UhciEndpoint->MaxTDs; Index++)
         {
             TD = &UhciEndpoint->FirstTD[Index];
             if (TD->Flags & UHCI_HCD_TD_FLAG_ALLOCATED)
+            {
                 UhciUnlinkIsoTDFromFrameList(UhciExtension, TD);
+                IsRemoved = TRUE;
+            }
         }
+    }
+
+    if (IsRemoved && !UhciWaitForNextFrame(UhciExtension))
+    {
+        UhciEndpoint->IsMemoryInUse = TRUE;
+        return;
     }
 
     for (Index = 0; Index < UhciEndpoint->MaxTDs; Index++)
@@ -1032,6 +1084,7 @@ UhciStartController(IN PVOID uhciExtension,
     USHORT Port;
 
     UhciExtension->Flags &= ~UHCI_EXTENSION_FLAG_SUSPENDED;
+    UhciExtension->ScheduleNumber = InterlockedIncrement(&ScheduleNumber);
     UhciExtension->BaseRegister = Resources->ResourceBase;
     BaseRegister = UhciExtension->BaseRegister;
     DPRINT("UhciStartController: UhciExtension - %p, BaseRegister - %p\n", UhciExtension, BaseRegister);
@@ -2460,6 +2513,9 @@ UhciGetEndpointState(IN PVOID uhciExtension,
     if (!UhciEndpoint)
         return USBPORT_ENDPOINT_CLOSED;
 
+    if (UhciEndpoint->IsMemoryInUse)
+        return USBPORT_ENDPOINT_UNKNOWN;
+
     if (UhciEndpoint->EndpointProperties.TransferType ==
         USBPORT_TRANSFER_TYPE_ISOCHRONOUS)
     {
@@ -3524,6 +3580,7 @@ DriverEntry(IN PDRIVER_OBJECT DriverObject,
                               USB_MINIPORT_FLAGS_PORT_IO |
                               USB_MINIPORT_FLAGS_NOT_LOCK_INT |
                               USB_MINIPORT_FLAGS_POLLING |
+                              USB_MINIPORT_FLAGS_CLOSE_STATE |
                               USB_MINIPORT_FLAGS_WAKE_SUPPORT;
 
     RegPacket.MiniPortBusBandwidth = TOTAL_USB11_BUS_BANDWIDTH;

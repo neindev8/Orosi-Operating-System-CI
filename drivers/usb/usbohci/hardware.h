@@ -104,6 +104,11 @@ typedef struct _OHCI_ISO_TRANSFER_DESCRIPTOR { // must be aligned to a 32-byte b
 
 C_ASSERT(sizeof(OHCI_ISO_TRANSFER_DESCRIPTOR) == 32);
 
+#define OHCI_ISO_TD_MAX_PACKETS    8
+#define OHCI_ISO_PSW_NOT_ACCESSED  0xE000
+#define OHCI_ISO_PSW_LENGTH_MASK   0x07FF
+#define OHCI_ISO_PSW_CONDITION(Psw) ((Psw) >> 12)
+
 typedef union _OHCI_ENDPOINT_CONTROL {
   struct {
     ULONG FunctionAddress   : 7;

@@ -86,9 +86,6 @@ HalpInitProcessor(
 
     HalpSetupProcessorsTable(ProcessorNumber);
 
-    /* Initialize profiling data (but don't start it) */
-    HalInitializeProfiling();
-
     /* Initialize the timer */
     //ApicInitializeTimer(ProcessorNumber);
 }

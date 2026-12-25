@@ -14,7 +14,7 @@ const ZERO_CROSSINGS: usize = 32;
 const PHASES: usize = 256;
 /// Values that are summed side by side, so that the compiler can use vector instructions.
 const LANES: usize = 8;
-/// Largest ratio in either direction.
+/// Largest ratio when the rate goes down, because the filter grows with it. Upwards the work is always the same.
 pub const MAX_RATIO: u32 = 48;
 
 pub struct Resampler {
@@ -40,7 +40,7 @@ pub struct Resampler {
 impl Resampler {
     /// `Unsupported` for a rate of 0, a ratio above the limit or a bad channel count.
     pub fn new(in_rate: u32, out_rate: u32, channels: usize) -> Result<Self, Refused> {
-        if in_rate == 0 || out_rate == 0 || !(1..=MAX_CHANNELS).contains(&channels) || in_rate > out_rate.saturating_mul(MAX_RATIO) || out_rate > in_rate.saturating_mul(MAX_RATIO) {
+        if in_rate == 0 || out_rate == 0 || !(1..=MAX_CHANNELS).contains(&channels) || in_rate > out_rate.saturating_mul(MAX_RATIO) {
             return Err(Refused::Unsupported);
         }
         let g = gcd(in_rate, out_rate);
@@ -290,7 +290,7 @@ mod tests {
 
     #[test]
     fn asked_input_is_exactly_enough() {
-        for (i, o) in [(44100, 48000), (48000, 44100), (8000, 384000), (384000, 8000), (48000, 48000)] {
+        for (i, o) in [(44100, 48000), (48000, 44100), (8000, 384000), (384000, 8000), (100, 48000), (100, 384000), (48000, 48000)] {
             let mut r = Resampler::new(i, o, 2).unwrap();
             for out in [1usize, 480, 7, 0, 441, 3] {
                 let need = r.input_needed(out);
@@ -312,7 +312,7 @@ mod tests {
 
     #[test]
     fn bad_rates_are_refused() {
-        for (i, o, c) in [(0, 48000, 2), (48000, 0, 2), (1000, 48001, 2), (48001, 1000, 2), (48000, 48000, 0), (48000, 48000, 9), (u32::MAX, 1, 1)] {
+        for (i, o, c) in [(0, 48000, 2), (48000, 0, 2), (48001, 1000, 2), (48000, 48000, 0), (48000, 48000, 9), (u32::MAX, 1, 1)] {
             assert!(Resampler::new(i, o, c).is_err(), "{i} {o} {c}");
         }
     }

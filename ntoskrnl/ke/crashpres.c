@@ -487,6 +487,37 @@ CrDrawLogo(
 
 static
 VOID
+CrAppendAnsi(
+    _Inout_updates_(Cch) PWSTR Buf,
+    _In_ ULONG Cch,
+    _Inout_ PULONG Pos,
+    _In_ PCSTR Str,
+    _In_ ULONG MaxChars);
+
+static
+VOID
+CrAppendFmt(
+    _Inout_updates_(Cch) PWSTR Buf,
+    _In_ ULONG Cch,
+    _Inout_ PULONG Pos,
+    _In_ const WCHAR *Fmt,
+    _In_ ULONG Value);
+
+static
+VOID
+CrFmtRestart(
+    _Out_writes_(Cch) PWSTR Buf,
+    _In_ ULONG Cch,
+    _In_ const WCHAR * const *T,
+    _In_ ULONG Seconds)
+{
+    ULONG n = 0;
+
+    CrAppendFmt(Buf, Cch, &n, T[Seconds == KI_CRASH_RESTART_SOON ? CrStr_restart_soon : CrStr_restart], Seconds);
+}
+
+static
+VOID
 CrRenderNormalG1(
     _In_ PCKI_CRASH_REPORT Report,
     _In_ const KI_CRASH_PROFILE *Profile,
@@ -499,7 +530,8 @@ CrRenderNormalG1(
     const WCHAR * const *T = CrStrings[lang];
     CR_STYLE style;
     CR_DUMPVIEW dv;
-    WCHAR buf[64];
+    WCHAR buf[64], restart[64];
+    ULONG n;
 
     ULONG bg = pal[CrPalBg];
     ULONG text = pal[CrPalText];
@@ -541,6 +573,9 @@ CrRenderNormalG1(
     y = (H - block) * 85 / 200;
     if (y < CR_SCALE(36, s)) y = CR_SCALE(36, s);
 
+    if (Report->RestartSeconds)
+        CrFmtRestart(restart, RTL_NUMBER_OF(restart), T, Report->RestartSeconds);
+
     CrDrawLogo(S, mx, y, logo, accent, bgc, style.Gradient);
     CrDrawTextN(S, Res, CrFaceBrand, mx + logo + CR_SCALE(22, s),
                 y + (logo - brandPx) / 2 - 2, text, style.Name, 0xFFFFFFFF, CR_SCALE(3, s));
@@ -552,15 +587,16 @@ CrRenderNormalG1(
     {
         CrDrawText(S, Res, CrFaceBody, mx, y, subcol, T[CrStr_sub_a_0]);
         y += subPx * 155 / 100;
-        if (dv.Percent >= 0)
+        if (Report->RestartSeconds || dv.Percent >= 0)
         {
-            CrDrawText(S, Res, CrFaceBody, mx, y, subcol, T[CrStr_sub_a_1]);
+            CrDrawText(S, Res, CrFaceBody, mx, y, subcol, Report->RestartSeconds ? restart : T[CrStr_sub_a_1]);
             y += subPx * 155 / 100;
         }
     }
     else
     {
         CrDrawText(S, Res, CrFaceBody, mx, y, dim,
+                   Report->RestartSeconds ? restart :
                    (palset == CrPalSetServer) ? T[CrStr_sub_srv] : T[CrStr_sub_b]);
         y += subPx * 155 / 100;
     }
@@ -608,7 +644,16 @@ CrRenderNormalG1(
         CrDrawText(S, Res, CrFaceLabel, c1, y + pad * 7 / 10, dim, T[CrStr_l_inc]);
         CrDrawText(S, Res, CrFaceLabel, c2, y + pad * 7 / 10, dim, T[CrStr_l_build]);
         if (Report->SymbolicName && Report->SymbolicName[0])
-            CrDrawAnsi(S, Res, CrFaceBody, c0, vy, text, Report->SymbolicName, c1 - pad);
+        {
+            CR_FACE_ID nf = CrFaceBody;
+
+            /* a long name drops to the label face before it would be clipped */
+            n = 0;
+            CrAppendAnsi(buf, RTL_NUMBER_OF(buf), &n, Report->SymbolicName, RTL_NUMBER_OF(buf) - 1);
+            if (CrTextWidthN(Res, CrFaceBody, buf, 0xFFFFFFFF, 0) > c1 - pad - c0)
+                nf = CrFaceLabel;
+            CrDrawAnsi(S, Res, nf, c0, vy, text, Report->SymbolicName, c1 - pad);
+        }
         CrFmtHex(buf, RTL_NUMBER_OF(buf), Report->BugCheckCode, 8, TRUE);
         CrDrawText(S, Res, CrFaceBody, c0, vy + valPx * 12 / 10, text, buf);
         CrFmtIncident(buf, RTL_NUMBER_OF(buf), KiCrashIncidentBuild(Report), Report->IncidentHash);
@@ -791,7 +836,9 @@ CrRenderDevG1(
     CrDrawText(S, Res, CrFaceBody, mx + cw - lw, y + (logo - headPx) / 2 - 2, dim, T[CrStr_dev_tag]);
     y += logo + CR_SCALE(20, s);
 
-    CrDrawText(S, Res, CrFaceBrand, mx, y, text, T[CrStr_dev_head]);
+    if (Report->RestartSeconds)
+        CrFmtRestart(buf, RTL_NUMBER_OF(buf), T, Report->RestartSeconds);
+    CrDrawText(S, Res, CrFaceBrand, mx, y, text, Report->RestartSeconds ? buf : T[CrStr_dev_head]);
     y += headPx * 16 / 10;
     CrFillRect(S, mx, y, cw, CR_SCALE(2, s) < 1 ? 1 : CR_SCALE(2, s), track);
     y += CR_SCALE(12, s);

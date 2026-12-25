@@ -296,17 +296,18 @@ void WINAPI NDRSContextMarshall2(RPC_BINDING_HANDLE hBinding,
         memset(ndr, 0, sizeof(*ndr));
 
 #ifdef __REACTOS__
-        if (!RpcServerAssoc_ReleaseContextHandle(binding->Assoc, SContext, RPCRT4_RemoveThreadContextHandle(SContext)))
+        RpcServerAssoc_CloseContextHandle(binding->Assoc, SContext);
+        RpcServerAssoc_ReleaseContextHandle(binding->Assoc, SContext, RPCRT4_RemoveThreadContextHandle(SContext));
 #else
         RPCRT4_RemoveThreadContextHandle(SContext);
         /* Note: release the context handle twice in this case to release
          * one ref being kept around for the data and one ref for the
          * unmarshall/marshall sequence */
         if (!RpcServerAssoc_ReleaseContextHandle(binding->Assoc, SContext, TRUE))
-#endif
             return; /* this is to cope with the case of the data not being valid
                      * before and so not having a further reference */
         RpcServerAssoc_ReleaseContextHandle(binding->Assoc, SContext, FALSE);
+#endif
     }
 }
 

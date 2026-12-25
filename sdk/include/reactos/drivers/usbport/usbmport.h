@@ -659,6 +659,9 @@ typedef VOID
 #define USB_MINIPORT_FLAGS_USB2_DIRECT_FSLS 0x2000
 /* GetEndpointState acknowledges control/bulk schedule retirement. */
 #define USB_MINIPORT_FLAGS_ASYNC_ENDPOINT_STATE 0x4000
+/* After CloseEndpoint, GetEndpointState returns USBPORT_ENDPOINT_UNKNOWN
+ * if the miniport has not released the memory of the endpoint. */
+#define USB_MINIPORT_FLAGS_CLOSE_STATE 0x8000
 
 #define TOTAL_USB11_BUS_BANDWIDTH        12000
 #define TOTAL_USB20_BUS_BANDWIDTH       400000

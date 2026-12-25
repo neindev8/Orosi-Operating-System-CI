@@ -39,7 +39,8 @@ enum key_root
 {
     ROOT_INSTALL_PROPERTIES = 1,
     ROOT_PRODUCT,
-    ROOT_UNINSTALL
+    ROOT_UNINSTALL,
+    ROOT_CLASSES
 };
 
 struct key_place
@@ -454,7 +455,7 @@ static UINT save_registry_row( MSIRECORD *row, void *param )
     if (!path) return ERROR_SUCCESS;
     if (!whole_key && !only_key) deformat_string( package, name, &value );
 
-    place.root = (DWORD)(ULONG_PTR)root;
+    place.root = MSI_RecordGetInteger( row, 2 ) ? (DWORD)(ULONG_PTR)root : ROOT_CLASSES;
     place.view = msi_get_registry_view( comp );
     res = RegOpenKeyExW( root, path, 0, KEY_READ | place.view, &key );
     if (!res)
@@ -931,7 +932,8 @@ void msi_restore_registry( MSIPACKAGE *package, BOOL last )
             (!wcsicmp( data[1], L"LocalPackage" ) || !wcsicmp( data[1], L"ManagedLocalPackage" ))) continue;
 
         if (place.root <= ROOT_UNINSTALL && !last) continue;
-        if (place.root > ROOT_UNINSTALL) root = (HKEY)(ULONG_PTR)(LONG)place.root;
+        if (place.root == ROOT_CLASSES) root = msi_get_classes_root( package );
+        else if (place.root > ROOT_UNINSTALL) root = (HKEY)(ULONG_PTR)(LONG)place.root;
         else if (open_product_root( package, place.root, TRUE, &root ))
         {
             package->restore_failed = 1;

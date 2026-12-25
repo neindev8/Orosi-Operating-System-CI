@@ -44,6 +44,7 @@ if(LIBERNT_ENABLE_RUST)
             GetCurrentProcess
             GetCurrentThread
             GetEnvironmentVariableW
+            GetExitCodeProcess
             GetLastError
             GetLengthSid
             GetOverlappedResult

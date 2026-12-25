@@ -1,4 +1,4 @@
-#include <precomp.h>
+#include "ci.h"
 
 #if defined(_MSC_VER) && !defined(__clang__)
 #pragma function(sinh)
@@ -10,5 +10,5 @@
 double	CDECL	_CIsinh(void)
 {
 	FPU_DOUBLE(x);
-	return sinh(x);
+	CI_RETURN(sinh(x));
 }

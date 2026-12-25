@@ -7,6 +7,7 @@
 
 use crate::ffi::{self, Raw};
 use crate::handle::SystemError;
+use core::fmt::{self, Write};
 use core::ptr::null_mut;
 
 const TOO_LONG: SystemError = SystemError(206);
@@ -64,6 +65,13 @@ impl<const N: usize> Text<N> {
         }
         t.len = n;
         Ok(t)
+    }
+}
+
+impl<const N: usize> Write for Text<N> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        self.add(s);
+        Ok(())
     }
 }
 

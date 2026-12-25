@@ -5,6 +5,7 @@
 
 //! Weaker callers (restricted, below medium integrity, in an AppContainer) count for their user like everybody, and in
 //! addition have a smaller limit of their own. So a page in a browser cannot use up the sound of the user.
+//! The last part of everything is kept for users who have only little, so a few users cannot shut out the next one.
 
 /// Streams of all programs together.
 pub const STREAMS: usize = 256;
@@ -49,16 +50,31 @@ pub struct Limit {
 /// One table for each kind of thing that is limited.
 pub struct Shares {
     pub all: Limit,
+    /// the part of `all` that only a user who has no more than `little` gets
+    pub kept: Limit,
+    pub little: Limit,
     pub user: Limit,
     pub process: Limit,
     pub weak_user: Limit,
     pub weak_process: Limit,
 }
 
+impl Limit {
+    const fn without(self, less: Self) -> Self {
+        Self {
+            count: self.count.saturating_sub(less.count),
+            shared: self.shared.saturating_sub(less.shared),
+            engine: self.engine.saturating_sub(less.engine),
+        }
+    }
+}
+
 const MB: u64 = 1 << 20;
 
 pub const STREAM_SHARES: Shares = Shares {
     all: Limit { count: STREAMS as u64, shared: 256 * MB, engine: 128 * MB },
+    kept: Limit { count: 64, shared: 64 * MB, engine: 32 * MB },
+    little: Limit { count: 16, shared: 16 * MB, engine: 8 * MB },
     user: Limit { count: 128, shared: 128 * MB, engine: 64 * MB },
     process: Limit { count: 64, shared: 128 * MB, engine: 32 * MB },
     weak_user: Limit { count: 64, shared: 48 * MB, engine: 24 * MB },
@@ -77,7 +93,15 @@ const WORK_WEAK_USER: u64 = 30;
 const WEAK_FIRST: usize = 8;
 
 /// Requests that wait at the same time.
-pub const REQUEST_SHARES: Shares = Shares { all: only(REQUESTS as u64), user: only(32), process: only(8), weak_user: only(12), weak_process: only(4) };
+pub const REQUEST_SHARES: Shares = Shares {
+    all: only(REQUESTS as u64),
+    kept: only(32),
+    little: only(4),
+    user: only(32),
+    process: only(8),
+    weak_user: only(12),
+    weak_process: only(4),
+};
 
 struct Entry {
     id: u64,
@@ -110,6 +134,9 @@ impl<const N: usize> Limits<N> {
     pub fn take(&mut self, id: u64, who: Who, uses: Use) -> Result<(), Full> {
         let s = self.shares;
         self.fits(uses, s.all, |_| true)?;
+        if self.fits(uses, s.little, |e| e.is_user(who.user)).is_err() {
+            self.fits(uses, s.all.without(s.kept), |_| true)?;
+        }
         self.fits(uses, s.user, |e| e.is_user(who.user))?;
         self.fits(uses, s.process, |e| e.process == who.process)?;
         if who.weak {
@@ -195,10 +222,14 @@ mod tests {
         assert_eq!(fill(&mut l, 100, who(2, b"a", false), small), (64, Full::Count));
         assert_eq!(fill(&mut l, 200, who(3, b"a", false), small), (0, Full::Count), "the user is full");
         assert_eq!(fill(&mut l, 300, who(4, b"b", false), small), (64, Full::Count), "another user is not");
-        assert_eq!(fill(&mut l, 400, who(5, b"c", false), small), (64, Full::Count));
-        assert_eq!(fill(&mut l, 500, who(6, b"d", false), small), (0, Full::Count), "everything is full");
+        assert_eq!(fill(&mut l, 400, who(5, b"c", false), small), (16, Full::Count), "the rest is for users who have little");
+        assert_eq!(fill(&mut l, 500, who(4, b"b", false), small), (0, Full::Count), "not for one who has much");
+        for (n, user) in (6..).zip([b"d", b"e", b"f"]) {
+            assert_eq!(fill(&mut l, n * 100, who(n, user, false), small), (16, Full::Count));
+        }
+        assert_eq!(fill(&mut l, 900, who(9, b"g", false), small), (0, Full::Count), "everything is full");
         l.give_back(7);
-        assert_eq!(fill(&mut l, 600, who(6, b"d", false), small), (1, Full::Count));
+        assert_eq!(fill(&mut l, 950, who(9, b"g", false), small), (1, Full::Count));
         l.give_back(9999);
     }
 
@@ -207,8 +238,8 @@ mod tests {
         let mut l = Limits::<STREAMS>::new(&STREAM_SHARES);
         let big = Use { shared: 16 * MB, engine: 0, ..Use::default() };
         assert_eq!(fill(&mut l, 0, who(1, b"a", false), big), (8, Full::Memory));
-        assert_eq!(fill(&mut l, 10, who(2, b"b", false), big), (8, Full::Memory));
-        assert_eq!(fill(&mut l, 20, who(3, b"c", false), big), (0, Full::Memory));
+        assert_eq!(fill(&mut l, 10, who(2, b"b", false), big), (4, Full::Memory));
+        assert_eq!(fill(&mut l, 20, who(3, b"c", false), big), (1, Full::Memory), "one is always little");
         let mut l = Limits::<STREAMS>::new(&STREAM_SHARES);
         let work = Use { shared: 0, engine: 4 * MB, ..Use::default() };
         assert_eq!(fill(&mut l, 0, who(1, b"a", false), work), (8, Full::Memory));
@@ -246,6 +277,14 @@ mod tests {
         let mut programs = |l: &mut Limits<STREAMS>, from, weak| (from..from + 20).filter(|p| fill(l, who(*p, b"a", weak), 100, true) > 0).count();
         assert_eq!(programs(&mut l, 100, true), 8, "programs of a weaker caller");
         assert_eq!(programs(&mut l, 200, false), 20, "programs of the user itself");
+    }
+
+    #[test]
+    fn a_few_users_do_not_shut_out_the_next_one() {
+        let mut l = Limits::<REQUESTS>::new(&REQUEST_SHARES);
+        let mut fill = |user: u8| (0..40u64).filter(|n| l.take(u64::from(user) * 100 + n, who(u64::from(user) * 10 + n / 8, &[user], false), Use::default()).is_ok()).count();
+        assert_eq!([1, 2, 3, 4, 5].map(&mut fill), [32, 32, 32, 4, 4]);
+        assert_eq!([6, 7, 8, 9, 10, 11, 12].map(&mut fill), [4, 4, 4, 4, 4, 4, 0]);
     }
 
     #[test]

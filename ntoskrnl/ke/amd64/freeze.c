@@ -266,6 +266,7 @@ KiFreezeWaitForThaw(
             MiAmd64ProcessTlbRequest(Source);
         }
 
+        KiCheckRestartDeadline();
         YieldProcessor();
         KeMemoryBarrier();
     }

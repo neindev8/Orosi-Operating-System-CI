@@ -409,11 +409,25 @@ static HRESULT stream_init(struct audio_client *client, const BOOLEAN force_def_
                   AUDCLNT_SESSIONFLAGS_EXPIREWHENUNOWNED |
                   AUDCLNT_SESSIONFLAGS_DISPLAY_HIDE |
                   AUDCLNT_SESSIONFLAGS_DISPLAY_HIDEWHENEXPIRED |
+#ifdef __REACTOS__
+                  0x00200000 | /* has no public name, Windows 11 accepts it */
+#endif
                   AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY |
                   AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM)) {
         FIXME("Unknown flags: %08lx\n", flags);
+#ifdef __REACTOS__
+        return AUDCLNT_E_INVALID_STREAM_FLAG;
+#else
         return E_INVALIDARG;
+#endif
     }
+#ifdef __REACTOS__
+    /* A session that several programs share must have a name. */
+    if ((flags & AUDCLNT_STREAMFLAGS_CROSSPROCESS) && !sessionguid)
+        return E_INVALIDARG;
+    if (mode == AUDCLNT_SHAREMODE_SHARED && duration < 0)
+        return E_INVALIDARG;
+#endif
     if (flags & AUDCLNT_STREAMFLAGS_CROSSPROCESS)
         FIXME("Cross-process sessions not supported\n");
 
@@ -452,7 +466,11 @@ static HRESULT stream_init(struct audio_client *client, const BOOLEAN force_def_
 
     sessions_lock();
 
+#ifdef __REACTOS__
+    if (client->stream || client->initializing) {
+#else
     if (client->stream) {
+#endif
         sessions_unlock();
         return AUDCLNT_E_ALREADY_INITIALIZED;
     }
@@ -508,11 +526,17 @@ static HRESULT stream_init(struct audio_client *client, const BOOLEAN force_def_
     params.stream        = &stream;
 #ifdef __REACTOS__
     params.aligned_frames = 0;
+
+    /* A device can take seconds to open. Every other stream of the program needs this lock to go on playing */
+    client->initializing = TRUE;
+    sessions_unlock();
 #endif
 
     wine_unix_call(create_stream, &params);
 
 #ifdef __REACTOS__
+    sessions_lock();
+    client->initializing = FALSE;
     client->stream_flags = flags;
 #endif
     free(name);
@@ -823,6 +847,18 @@ static HRESULT WINAPI client_GetCurrentPadding(IAudioClient3 *iface, UINT32 *out
     return params.result;
 }
 
+#ifdef __REACTOS__
+static BOOL is_double_format(const WAVEFORMATEX *fmt)
+{
+    if (fmt->wBitsPerSample != 64)
+        return FALSE;
+    if (fmt->wFormatTag == WAVE_FORMAT_EXTENSIBLE)
+        return fmt->cbSize >= sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX) &&
+               IsEqualGUID(&((const WAVEFORMATEXTENSIBLE *)fmt)->SubFormat, &KSDATAFORMAT_SUBTYPE_IEEE_FLOAT);
+    return fmt->wFormatTag == WAVE_FORMAT_IEEE_FLOAT;
+}
+
+#endif
 static HRESULT WINAPI client_IsFormatSupported(IAudioClient3 *iface, AUDCLNT_SHAREMODE mode,
                                         const WAVEFORMATEX *fmt, WAVEFORMATEX **out)
 {
@@ -842,7 +878,11 @@ static HRESULT WINAPI client_IsFormatSupported(IAudioClient3 *iface, AUDCLNT_SHA
     dump_fmt(fmt);
 
     if (mode != AUDCLNT_SHAREMODE_SHARED && mode != AUDCLNT_SHAREMODE_EXCLUSIVE)
+#ifdef __REACTOS__
+        return AUDCLNT_E_UNSUPPORTED_FORMAT;
+#else
         return E_INVALIDARG;
+#endif
 
     if (mode == AUDCLNT_SHAREMODE_EXCLUSIVE) {
         compatible = TRUE;
@@ -861,6 +901,11 @@ static HRESULT WINAPI client_IsFormatSupported(IAudioClient3 *iface, AUDCLNT_SHA
 
     if (hr == S_OK && !compatible)
         hr = S_FALSE;
+#ifdef __REACTOS__
+    /* The engine cannot play 64-bit float, but another format can be offered. */
+    if (hr == AUDCLNT_E_UNSUPPORTED_FORMAT && mode == AUDCLNT_SHAREMODE_SHARED && is_double_format(fmt))
+        hr = S_FALSE;
+#endif
 
     if (FAILED(hr))
         return hr;
@@ -1241,6 +1286,17 @@ static HRESULT WINAPI client_InitializeSharedAudioStream(IAudioClient3 *iface, D
         return AUDCLNT_E_UNSUPPORTED_FORMAT;
     /* Round up, so a period of whole frames at or above the reported minimum is not below it in 100 ns units. */
     period = (period_frames * (REFERENCE_TIME)10000000 + format->nSamplesPerSec - 1) / format->nSamplesPerSec;
+#ifdef __REACTOS__
+    {
+        UINT32 def_frames, unit, min_frames, max_frames;
+        HRESULT hr;
+
+        if (FAILED(hr = client_GetSharedModeEnginePeriod(iface, format, &def_frames, &unit, &min_frames, &max_frames)))
+            return hr;
+        if (period_frames > max_frames)
+            return AUDCLNT_E_INVALID_DEVICE_PERIOD;
+    }
+#endif
 
     return stream_init(This, FALSE, AUDCLNT_SHAREMODE_SHARED, flags, 0, period, format, session_guid);
 }
@@ -1538,6 +1594,11 @@ static HRESULT WINAPI render_ReleaseBuffer(IAudioRenderClient *iface, UINT32 wri
 
     if (!This->stream)
         return AUDCLNT_E_NOT_INITIALIZED;
+
+#ifdef __REACTOS__
+    if (flags & ~(AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY | AUDCLNT_BUFFERFLAGS_SILENT | AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR))
+        return E_INVALIDARG;
+#endif
 
     params.stream         = This->stream;
     params.written_frames = written_frames;

@@ -368,11 +368,18 @@ IKsPin_PinPipeId(
 }
 
 
+/**
+ * @brief      Gives back the requests that still wait in the queue at a stop
+ *
+ * The request that the pin works on ends with success, even when nothing of it was used.
+ * All others are cancelled.
+ */
 static
 VOID
 IKsPin_FlushQueuedIrps(
     IN IKsPinImpl *This)
 {
+    NTSTATUS Status = This->LeadingEdgeStreamPointer.Irp ? STATUS_CANCELLED : STATUS_SUCCESS;
     PIRP Irp;
 
     while ((Irp = KsRemoveIrpFromCancelableQueue(&This->IrpList,
@@ -395,10 +402,13 @@ IKsPin_FlushQueuedIrps(
             Header = (PKSSTREAM_HEADER)Irp->UserBuffer;
         }
 
-        Header->DataUsed = 0;
-        Irp->IoStatus.Status = STATUS_SUCCESS;
+        if (IoGetCurrentIrpStackLocation(Irp)->Parameters.DeviceIoControl.IoControlCode == IOCTL_KS_READ_STREAM)
+            Header->DataUsed = 0;
+
+        Irp->IoStatus.Status = Status;
         Irp->IoStatus.Information = Header->Size;
         CompleteRequest(Irp, IO_NO_INCREMENT);
+        Status = STATUS_CANCELLED;
     }
 }
 

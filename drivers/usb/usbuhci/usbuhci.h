@@ -20,6 +20,7 @@
 extern USBPORT_REGISTRATION_PACKET RegPacket;
 
 #define UHCI_MAX_HC_SCHEDULE_ERRORS        16
+#define UHCI_FRAME_WAIT_COUNT              200
 
 #define UHCI_MAX_ISO_TRANSFER_SIZE         0x10000
 #define UHCI_MAX_BULK_TRANSFER_SIZE        0x1000
@@ -121,6 +122,8 @@ typedef struct _UHCI_ENDPOINT {
   ULONG AllocTdCounter;
   LIST_ENTRY ListTDs;
   BOOL DataToggle;
+  LONG ScheduleNumber;
+  BOOLEAN IsMemoryInUse;
 } UHCI_ENDPOINT, *PUHCI_ENDPOINT;
 
 /* UHCI Transfer follows USBPORT Transfer */
@@ -179,6 +182,7 @@ typedef struct _UHCI_EXTENSION {
   UHCI_USB_STATUS HcStatus;
   UCHAR SOF_Modify;
   UCHAR Padded2[3];
+  LONG ScheduleNumber;
 } UHCI_EXTENSION, *PUHCI_EXTENSION;
 
 /* roothub.c */

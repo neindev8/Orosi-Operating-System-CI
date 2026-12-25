@@ -1305,6 +1305,66 @@ USBPORT_DeviceHasTransfers(IN PDEVICE_OBJECT FdoDevice,
     return FALSE;
 }
 
+/* A USB 3 miniport is not asked to pause, its command would wait under the lock */
+static
+VOID
+USBPORT_NukeDeviceEndpoints(IN PDEVICE_OBJECT FdoDevice,
+                            IN PUSBPORT_DEVICE_HANDLE DeviceHandle)
+{
+    PUSBPORT_DEVICE_EXTENSION FdoExtension = FdoDevice->DeviceExtension;
+    PUSBPORT_REGISTRATION_PACKET Packet = &FdoExtension->MiniPortInterface->Packet;
+    PUSBPORT_PIPE_HANDLE PipeHandle;
+    PUSBPORT_ENDPOINT Endpoint;
+    PLIST_ENTRY HandleList;
+    BOOLEAN IsPaused = FALSE;
+    KIRQL OldIrql;
+
+    for (HandleList = DeviceHandle->PipeHandleList.Flink;
+         HandleList != &DeviceHandle->PipeHandleList;
+         HandleList = HandleList->Flink)
+    {
+        PipeHandle = CONTAINING_RECORD(HandleList, USBPORT_PIPE_HANDLE, PipeLink);
+        Endpoint = PipeHandle->Endpoint;
+
+        if ((PipeHandle->Flags & PIPE_HANDLE_FLAG_NULL_PACKET_SIZE) ||
+            !Endpoint ||
+            (Endpoint->Flags & (ENDPOINT_FLAG_NUKE | ENDPOINT_FLAG_ROOTHUB_EP0)) ||
+            (Packet->MiniPortFlags & USB_MINIPORT_FLAGS_USB3) ||
+            USBPORT_EndpointHasAsyncState(Endpoint, Packet))
+        {
+            continue;
+        }
+
+        KeAcquireSpinLock(&FdoExtension->MiniportSpinLock, &OldIrql);
+        Packet->SetEndpointState(FdoExtension->MiniPortExt, Endpoint + 1, USBPORT_ENDPOINT_PAUSED);
+        KeReleaseSpinLock(&FdoExtension->MiniportSpinLock, OldIrql);
+        IsPaused = TRUE;
+    }
+
+    /* The controller may use the endpoint until the frame after the next one begins */
+    if (IsPaused)
+        USBPORT_Wait(FdoDevice, 2);
+
+    for (HandleList = DeviceHandle->PipeHandleList.Flink;
+         HandleList != &DeviceHandle->PipeHandleList;
+         HandleList = HandleList->Flink)
+    {
+        PipeHandle = CONTAINING_RECORD(HandleList, USBPORT_PIPE_HANDLE, PipeLink);
+        Endpoint = PipeHandle->Endpoint;
+
+        if ((PipeHandle->Flags & PIPE_HANDLE_FLAG_NULL_PACKET_SIZE) ||
+            !Endpoint ||
+            USBPORT_EndpointHasAsyncState(Endpoint, Packet))
+        {
+            continue;
+        }
+
+        KeAcquireSpinLock(&Endpoint->EndpointSpinLock, &OldIrql);
+        Endpoint->Flags |= ENDPOINT_FLAG_NUKE;
+        KeReleaseSpinLock(&Endpoint->EndpointSpinLock, OldIrql);
+    }
+}
+
 VOID
 NTAPI
 USBPORT_AbortTransfers(IN PDEVICE_OBJECT FdoDevice,
@@ -1316,7 +1376,6 @@ USBPORT_AbortTransfers(IN PDEVICE_OBJECT FdoDevice,
     BOOLEAN Result;
     ULONG WaitCount;
     ULONG MaxWaitCount;
-    KIRQL OldIrql;
 
     DPRINT("USBPORT_AbortAllTransfers: ... \n");
 
@@ -1372,6 +1431,8 @@ USBPORT_AbortTransfers(IN PDEVICE_OBJECT FdoDevice,
             DPRINT1("USBPORT_AbortTransfers: still draining after %lu ms; retrying aborts\n",
                     WaitCount * 100);
 
+            USBPORT_NukeDeviceEndpoints(FdoDevice, DeviceHandle);
+
             HandleList = DeviceHandle->PipeHandleList.Flink;
 
             while (HandleList != &DeviceHandle->PipeHandleList)
@@ -1385,11 +1446,6 @@ USBPORT_AbortTransfers(IN PDEVICE_OBJECT FdoDevice,
                 if (!(PipeHandle->Flags & PIPE_HANDLE_FLAG_NULL_PACKET_SIZE) &&
                     PipeHandle->Endpoint)
                 {
-                    KeAcquireSpinLock(&PipeHandle->Endpoint->EndpointSpinLock, &OldIrql);
-                    if (!USBPORT_EndpointHasAsyncState(PipeHandle->Endpoint, &FdoExtension->MiniPortInterface->Packet))
-                        PipeHandle->Endpoint->Flags |= ENDPOINT_FLAG_NUKE;
-                    KeReleaseSpinLock(&PipeHandle->Endpoint->EndpointSpinLock, OldIrql);
-
                     /* Retry without bypassing hardware retirement. */
                     USBPORT_AbortEndpoint(FdoDevice, PipeHandle->Endpoint, NULL);
                 }
@@ -2960,6 +3016,21 @@ USBPORT_RestoreDevice(IN PDEVICE_OBJECT FdoDevice,
                         MiniportCloseEndpoint(FdoDevice, Endpoint);
 
                         RtlZeroMemory(Endpoint + 1, Packet->MiniPortEndpointSize);
+
+                        if (!Endpoint->HeaderBuffer && Endpoint->EndpointProperties.BufferLength)
+                        {
+                            Endpoint->HeaderBuffer = USBPORT_AllocateCommonBuffer(FdoDevice,
+                                                                                  Endpoint->EndpointProperties.BufferLength);
+                            if (!Endpoint->HeaderBuffer)
+                            {
+                                Status = STATUS_INSUFFICIENT_RESOURCES;
+                                continue;
+                            }
+
+                            Endpoint->EndpointProperties.BufferVA = Endpoint->HeaderBuffer->VirtualAddress;
+                            Endpoint->EndpointProperties.BufferPA = Endpoint->HeaderBuffer->PhysicalAddress;
+                            Endpoint->EndpointProperties.BufferLength = Endpoint->HeaderBuffer->BufferLength;
+                        }
 
                         RtlZeroMemory((PVOID)Endpoint->EndpointProperties.BufferVA,
                                       Endpoint->EndpointProperties.BufferLength);

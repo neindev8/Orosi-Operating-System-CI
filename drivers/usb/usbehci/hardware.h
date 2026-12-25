@@ -255,6 +255,12 @@ typedef struct _EHCI_ISOCHRONOUS_TD { // must be aligned on a 32-byte boundary
 
 C_ASSERT(sizeof(EHCI_ISOCHRONOUS_TD) == 92);
 
+/* Status of a transaction in an iTD */
+#define EHCI_ISO_STATUS_XACT_ERROR    1
+#define EHCI_ISO_STATUS_BABBLE        2
+#define EHCI_ISO_STATUS_BUFFER_ERROR  4
+#define EHCI_ISO_STATUS_ACTIVE        8
+
 /* Split Transaction Isochronous Transfer Descriptor (siTD) */
 typedef union _EHCI_FS_ENDPOINT_PARAMS {
   struct {

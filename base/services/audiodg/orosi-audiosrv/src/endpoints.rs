@@ -4,9 +4,9 @@
 // COPYRIGHT:   Copyright 2026 Leeway Open Software
 
 //! Opening a device calls its driver, and a driver may need long or never come back. So only this thread does it, and it
-//! alone closes handles of devices. The hub waits a limited time and goes on without a device if need be.
+//! alone closes handles of devices. The hub does not wait for it.
 
-use crate::desk::{Desk, End};
+use crate::desk::Desk;
 use crate::hub::{Device, DeviceNumber, NoPin, Note};
 use crate::leave::Leave;
 use crate::list::{List, Name, PLACES};
@@ -14,13 +14,11 @@ use crate::times::{Rarely, SLICE};
 use core::num::NonZeroU32;
 use orosi_audio_proto::message::HandleNumber;
 use orosi_audio_win::device::{give_pin, take_back, watch_arrivals, Devices, Holder, Watch, UNITS};
-use orosi_audio_win::events::report_error;
+use orosi_audio_win::events::{report, Kind};
 use orosi_audio_win::handle::{Event, Handle, SystemError};
 use orosi_audio_win::lock::{Lock, Once};
 use orosi_audio_win::wait::{milliseconds, wait};
 
-/// Slices that the hub waits for a pin.
-const PATIENCE: u32 = 10;
 /// Slices that Windows waits for the hub when it takes a device away.
 const FAREWELL: u32 = 30;
 /// While there is no device, one is looked for this often.
@@ -48,8 +46,9 @@ struct Placed {
 /// Entries that wait for the event log.
 #[derive(Clone, Copy, Default)]
 struct Notes {
-    engine: bool,
+    engine: Option<Option<u32>>,
     device: bool,
+    gaps: u32,
 }
 
 /// Hears what Windows says about the device in one place of the list.
@@ -69,7 +68,6 @@ pub struct Endpoints {
     left: Event,
     desk: Lock<Desk<Order, Placed>>,
     asked: Event,
-    done: Event,
     stopping: Lock<bool>,
 }
 
@@ -77,7 +75,7 @@ impl Endpoints {
     pub fn new() -> Result<Self, SystemError> {
         let mut seats = [const { Seat { place: 0, home: Once::new() } }; PLACES];
         seats.iter_mut().zip(0..).for_each(|(s, place)| s.place = place);
-        Ok(Self { notes: Lock::new(Notes::default()), list: Lock::new(List::new()), looks: Lock::new(1), missed: Lock::new(Rarely::default()), seats, left: Event::new()?, desk: Lock::new(Desk::Free), asked: Event::new()?, done: Event::new()?, stopping: Lock::new(false) })
+        Ok(Self { notes: Lock::new(Notes::default()), list: Lock::new(List::new()), looks: Lock::new(1), missed: Lock::new(Rarely::default()), seats, left: Event::new()?, desk: Lock::new(Desk::Free), asked: Event::new()?, stopping: Lock::new(false) })
     }
 
     /// What the last look has shown. Nothing while Windows takes the device away.
@@ -103,9 +101,9 @@ impl Endpoints {
         found
     }
 
-    /// For the hub: a device that it has to close.
-    pub fn due(&self) -> Option<DeviceNumber> {
-        self.list.lock().due()
+    /// For the hub: the devices that it has to close.
+    pub fn due(&self, at: usize) -> Option<DeviceNumber> {
+        self.list.lock().due(at)
     }
 
     /// For the hub: the engine has closed the device.
@@ -121,35 +119,35 @@ impl Endpoints {
         self.asked.set();
     }
 
-    /// For the hub: puts a pin of the device into the engine.
-    pub fn pin(&self, engine: &Handle, number: DeviceNumber, device: &Device) -> Result<HandleNumber, NoPin> {
+    /// For the hub: begins to put a pin of the device into the engine.
+    pub fn begin_pin(&self, engine: &Handle, number: DeviceNumber, device: &Device) -> Result<(), NoPin> {
         let order = Order { engine: engine.duplicate().map_err(|_| NoPin::Failed)?, number, device: *device };
         if !self.desk.lock().ask(order) {
             return Err(NoPin::Busy);
         }
         self.asked.set();
-        for _ in 0..PATIENCE {
-            wait(&self.done, SLICE);
-            // an old signal does no harm
-            let placed = self.desk.lock().collect();
-            if let Some(p) = placed {
-                return p.number;
-            }
-        }
+        Ok(())
+    }
+
+    /// For the hub: what has come out of it.
+    pub fn pin(&self) -> Option<Result<HandleNumber, NoPin>> {
+        let placed = self.desk.lock().collect();
+        placed.map(|p| p.number)
+    }
+
+    /// For the hub: the engine has ended, and a pin in it with it.
+    pub fn forget_pin(&self) {
         let placed = self.desk.lock().give_up();
-        match placed {
-            End::Done(p) => p.number,
-            End::NotBegun => Err(NoPin::Busy),
-            End::Begun => Err(NoPin::Failed),
-        }
+        drop(placed);
     }
 
     /// For the hub: this thread writes it into the event log.
     pub fn note(&self, what: Note) {
         let mut notes = self.notes.lock();
         match what {
-            Note::EngineFailed => notes.engine = true,
+            Note::EngineFailed(code) => notes.engine = Some(code.or(notes.engine.flatten())),
             Note::DeviceFailed => notes.device = true,
+            Note::Gaps(n) => notes.gaps = notes.gaps.saturating_add(n.get()),
         }
         drop(notes);
         self.asked.set();
@@ -157,11 +155,17 @@ impl Endpoints {
 
     fn write_notes(&self) {
         let notes = core::mem::take(&mut *self.notes.lock());
-        if notes.engine {
-            report_error("AudioSrv", 1, "The audio engine did not start, ended unexpectedly or did not answer. Programs that were playing have lost their sound. It starts again when a program plays.");
+        const LOST: &str = "Programs that were playing have lost their sound. It starts again when a program plays.";
+        match notes.engine {
+            Some(Some(code)) => report("AudioSrv", Kind::Error, 1, format_args!("The audio engine ended unexpectedly with exit code {code:#x}. {LOST}")),
+            Some(None) => report("AudioSrv", Kind::Error, 1, format_args!("The audio engine did not start or did not answer correctly. {LOST}")),
+            None => {}
         }
         if notes.device {
-            report_error("AudioSrv", 2, "The playback device could not be opened or failed while it was playing. It is tried again when a program plays.");
+            report("AudioSrv", Kind::Error, 2, format_args!("The playback device could not be opened or failed while it was playing. It is tried again when a program plays."));
+        }
+        if notes.gaps > 0 {
+            report("AudioSrv", Kind::Information, 3, format_args!("Breaks in the sound of a playback device, because it got no new sound in time: {}. The usual reason is that the computer was busy.", notes.gaps));
         }
     }
 
@@ -170,8 +174,8 @@ impl Endpoints {
         self.asked.set();
     }
 
-    /// The thread itself.
-    pub fn run(&'static self) {
+    /// The thread itself. It sets `ready` when there is a pin.
+    pub fn run(&'static self, ready: &'static Event) {
         let mut watches = [const { None }; PLACES];
         let mut arrivals = None;
         self.seats.iter().for_each(|s| {
@@ -183,7 +187,7 @@ impl Endpoints {
             }
             let order = self.desk.lock().take();
             if let Some(o) = order {
-                self.carry_out(o);
+                self.carry_out(o, ready);
                 continue;
             }
             self.write_notes();
@@ -234,14 +238,14 @@ impl Endpoints {
         }
     }
 
-    fn carry_out(&self, o: Order) {
+    fn carry_out(&self, o: Order, ready: &Event) {
         let number = self.place(&o);
         if number == Err(NoPin::Failed) {
             // it may have gone, or another one may have taken its place
             self.look_again(1);
         }
         let late = self.desk.lock().finish(Placed { engine: o.engine, number });
-        self.done.set();
+        ready.set();
         if let Some(Placed { engine, number: Ok(n) }) = late {
             take_back(&engine, n);
         }

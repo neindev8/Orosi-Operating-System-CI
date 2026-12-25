@@ -1223,7 +1223,7 @@ WdmAudGetPosition(
     if (!NT_SUCCESS(Status))
         return SetIrpIoStatus(Irp, STATUS_UNSUCCESSFUL, sizeof(WDMAUD_DEVICE_INFO));
 
-    DeviceInfo->u.Position = (ULONG)AudioPosition.PlayOffset;
+    DeviceInfo->u.Position = AudioPosition.PlayOffset;
     return SetIrpIoStatus(Irp, STATUS_SUCCESS, sizeof(WDMAUD_DEVICE_INFO));
 }
 

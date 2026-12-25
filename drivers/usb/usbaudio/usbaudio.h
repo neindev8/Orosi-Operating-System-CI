@@ -862,6 +862,10 @@ USBAudioPinSetDataFormat(
     _In_opt_ const KSATTRIBUTE_LIST *AttributeRange);
 
 NTSTATUS
+StartCaptureIsocTransfer(
+    IN PKSPIN Pin);
+
+NTSTATUS
 NTAPI
 USBAudioPinSetDeviceState(
     _In_ PKSPIN Pin,

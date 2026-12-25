@@ -78,6 +78,7 @@
 #define USBHUB_PDO_FLAG_OVERCURRENT_PORT  (1 << 14)
 #define USBHUB_PDO_FLAG_REMOVING_PORT_PDO (1 << 15)
 #define USBHUB_PDO_FLAG_INSUFFICIENT_PWR  (1 << 16)
+#define USBHUB_PDO_FLAG_REMOVED           (1 << 17) // removed, but still plugged in
 #define USBHUB_PDO_FLAG_ALLOC_BNDW_FAILED (1 << 18)
 #define USBHUB_PDO_FLAG_PORT_RESSETING    (1 << 19)
 #define USBHUB_PDO_FLAG_IDLE_NOTIFICATION (1 << 22)
@@ -820,6 +821,17 @@ VOID
 NTAPI
 USBH_CheckHubIdle(
   IN PUSBHUB_FDO_EXTENSION HubExtension);
+
+BOOLEAN
+USBH_IsRemovedDeviceOnPort(
+  _In_ PUSBHUB_FDO_EXTENSION HubExtension,
+  _In_ USHORT Port);
+
+BOOLEAN
+USBH_GiveUpRemovedDevice(
+  _In_ PUSBHUB_FDO_EXTENSION HubExtension,
+  _In_ USHORT Port,
+  _In_ USB_CONNECTION_STATUS ConnectionStatus);
 
 VOID
 NTAPI

@@ -776,7 +776,7 @@ static LONG WriteProductValues(const Key &Target, const MSIUSER_PRODUCT &Product
         bool Write;
     } Numbers[] =
     {
-        { L"EstimatedSize", 0, true },
+        { L"EstimatedSize", Product.EstimatedSize, true },
         { L"Language", Product.Language, true },
         { L"Version", Product.Version, true },
         { L"VersionMajor", Product.Version >> 24, true },

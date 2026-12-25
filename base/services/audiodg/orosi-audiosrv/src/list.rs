@@ -131,9 +131,9 @@ impl List {
         self.places.iter().flatten().find(|p| p.number == number)
     }
 
-    /// A device that the hub has to close.
-    pub fn due(&self) -> Option<DeviceNumber> {
-        self.places.iter().flatten().find(|p| p.leave.is_due()).map(|p| p.number)
+    /// The devices that the hub has to close.
+    pub fn due(&self, at: usize) -> Option<DeviceNumber> {
+        self.places.iter().flatten().filter(|p| p.leave.is_due()).nth(at).map(|p| p.number)
     }
 
     /// The hub has closed it.
@@ -251,13 +251,13 @@ mod tests {
         let (a, b) = (l.first(0).unwrap(), l.find(&name(r"\\?\b", 1)).unwrap());
         assert_eq!([l.watched(0), l.watched(0), l.watched(5)], [(true, Some(0)), (false, Some(0)), (true, None)]);
         l.set_leave(1, Leave::Asked);
-        assert_eq!((l.due(), l.device(a, 0).is_some(), l.device(b, 0)), (Some(b), true, None));
+        assert_eq!((l.due(0), l.device(a, 0).is_some(), l.device(b, 0)), (Some(b), true, None));
         l.closed(b, 5);
-        assert_eq!((l.due(), l.leave(1), l.device(b, 6)), (None, Leave::Closed(5), None));
+        assert_eq!((l.due(0), l.leave(1), l.device(b, 6)), (None, Leave::Closed(5), None));
         l.set_leave(1, Leave::Stays);
         assert!(l.device(b, 6).is_some());
         l.set_leave(1, Leave::Gone);
-        assert_eq!((l.due(), l.index(b)), (Some(b), None));
+        assert_eq!((l.due(0), l.index(b)), (Some(b), None));
         // it is back before anybody has looked after it
         look(&mut l, &[(r"\\?\a", 1), (r"\\?\b", 1)]);
         assert_eq!(l.device(b, 7), None, "the old one is still open");
@@ -265,6 +265,6 @@ mod tests {
         assert!(l.device(b, 7).is_some());
         assert_eq!([l.watched(1), l.watched(1)], [(true, Some(1)), (false, Some(1))], "watch the new one");
         l.set_leave(PLACES, Leave::Asked);
-        assert_eq!(l.due(), None);
+        assert_eq!(l.due(0), None);
     }
 }

@@ -4613,6 +4613,8 @@ PNP_QueryRemove(
         *pVetoType = PlugPlayData.VetoType;
     if (!NT_SUCCESS(Status))
         ret = NtStatusToCrError(Status);
+    else if (ulFlags & CM_REMOVE_NO_RESTART)
+        SetDeviceStatus(pszDeviceID, DN_HAS_PROBLEM, CM_PROB_WILL_BE_REMOVED); /* it stays off until it is plugged in again */
     FinishRemovalApplications(&Devices, NT_SUCCESS(Status));
 
     return ret;
@@ -4670,6 +4672,8 @@ PNP_RequestDeviceEject(
         *pVetoType = PlugPlayData.VetoType;
     if (!NT_SUCCESS(Status))
         ret = NtStatusToCrError(Status);
+    else
+        SetDeviceStatus(pszDeviceID, DN_HAS_PROBLEM, CM_PROB_HELD_FOR_EJECT); /* it stays off until it is pulled out */
     FinishRemovalApplications(&Devices, NT_SUCCESS(Status));
 
     return ret;

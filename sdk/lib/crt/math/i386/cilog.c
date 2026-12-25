@@ -1,4 +1,4 @@
-#include <precomp.h>
+#include "ci.h"
 
 #if defined(_MSC_VER) && !defined(__clang__)
 #pragma function(log)
@@ -10,5 +10,5 @@
 double	CDECL	_CIlog(void)
 {
 	FPU_DOUBLE(x);
-	return log(x);
+	CI_RETURN(log(x));
 }

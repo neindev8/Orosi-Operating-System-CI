@@ -1448,7 +1448,8 @@ EnumStart:
 
         /* If change worker latched a connect, trust it even if status read shows 0. */
         if (PortData->ConnectionStatus == DeviceConnected &&
-            !USBH_PortStatusIsConnected(&PortData->PortStatus))
+            !USBH_PortStatusIsConnected(&PortData->PortStatus) &&
+            !USBH_IsRemovedDeviceOnPort(HubExtension, Port))
         {
             USBH_PortStatusForceConnected(&PortData->PortStatus);
             USBH_PortChangeMarkConnect(&PortData->PortStatus);
@@ -1551,6 +1552,11 @@ EnumStart:
             }
             else
             {
+                if (USBH_GiveUpRemovedDevice(HubExtension, Port, NoDeviceConnected))
+                {
+                    continue;
+                }
+
                 if (PdoDevice)
                 {
                     PdoExtension = PdoDevice->DeviceExtension;
@@ -2117,7 +2123,14 @@ RelationsWorker:
 
         PdoExtension->EnumFlags &= ~USBHUB_ENUM_FLAG_DEVICE_PRESENT;
 
-        if (PdoExtension->EnumFlags & USBHUB_ENUM_FLAG_GHOST_DEVICE)
+        if (PdoExtension->PortPdoFlags & USBHUB_PDO_FLAG_REMOVED)
+        {
+            /* It is not reported any more, so the Plug and Play manager removes it once more, and then it is deleted. */
+            PdoExtension->PortPdoFlags &= ~USBHUB_PDO_FLAG_REMOVED;
+            PdoExtension->EnumFlags &= ~USBHUB_ENUM_FLAG_GHOST_DEVICE;
+            PdoExtension->HubExtension = NULL;
+        }
+        else if (PdoExtension->EnumFlags & USBHUB_ENUM_FLAG_GHOST_DEVICE)
         {
             InsertTailList(&GhostPdoList, &PdoExtension->PortLink);
         }
@@ -2179,6 +2192,67 @@ USBH_FdoStopDevice(IN PUSBHUB_FDO_EXTENSION HubExtension,
     return USBH_PassIrp(HubExtension->LowerDevice, Irp);
 }
 
+/* USBH_GiveUpRemovedDevice took the device off its port: takes it off PdoList too. Otherwise EndRemoved ends the removed state. */
+static
+BOOLEAN
+USBH_TakeGivenUpDevice(
+    _In_ PUSBHUB_FDO_EXTENSION HubExtension,
+    _In_ PUSBHUB_PORT_PDO_EXTENSION PortExtension,
+    _In_ BOOLEAN EndRemoved)
+{
+    BOOLEAN GivenUp;
+    KIRQL Irql;
+
+    KeAcquireSpinLock(&HubExtension->RelationsWorkerSpinLock, &Irql);
+
+    GivenUp = (PortExtension->PortPdoFlags & USBHUB_PDO_FLAG_REMOVED) &&
+              (PortExtension->PortPdoFlags & USBHUB_PDO_FLAG_DELETE_PENDING);
+
+    if (GivenUp)
+    {
+        RemoveEntryList(&PortExtension->PortLink);
+    }
+
+    if (GivenUp || EndRemoved)
+    {
+        PortExtension->PortPdoFlags &= ~USBHUB_PDO_FLAG_REMOVED;
+    }
+
+    KeReleaseSpinLock(&HubExtension->RelationsWorkerSpinLock, Irql);
+
+    return GivenUp;
+}
+
+/* The next one in PdoList, taken off the list. */
+static
+PUSBHUB_PORT_PDO_EXTENSION
+USBH_NextGivenUpDevice(
+    _In_ PUSBHUB_FDO_EXTENSION HubExtension)
+{
+    PUSBHUB_PORT_PDO_EXTENSION PortExtension, Found = NULL;
+    PLIST_ENTRY Entry;
+    KIRQL Irql;
+
+    KeAcquireSpinLock(&HubExtension->RelationsWorkerSpinLock, &Irql);
+
+    for (Entry = HubExtension->PdoList.Flink; Entry != &HubExtension->PdoList; Entry = Entry->Flink)
+    {
+        PortExtension = CONTAINING_RECORD(Entry, USBHUB_PORT_PDO_EXTENSION, PortLink);
+
+        if (PortExtension->PortPdoFlags & USBHUB_PDO_FLAG_REMOVED)
+        {
+            RemoveEntryList(Entry);
+            PortExtension->PortPdoFlags &= ~USBHUB_PDO_FLAG_REMOVED;
+            Found = PortExtension;
+            break;
+        }
+    }
+
+    KeReleaseSpinLock(&HubExtension->RelationsWorkerSpinLock, Irql);
+
+    return Found;
+}
+
 NTSTATUS
 NTAPI
 USBH_FdoRemoveDevice(IN PUSBHUB_FDO_EXTENSION HubExtension,
@@ -2216,6 +2290,11 @@ USBH_FdoRemoveDevice(IN PUSBHUB_FDO_EXTENSION HubExtension,
 
                 USBH_PdoRemoveDevice(PortExtension, HubExtension);
             }
+        }
+
+        while ((PortExtension = USBH_NextGivenUpDevice(HubExtension)) != NULL)
+        {
+            USBH_PdoRemoveDevice(PortExtension, HubExtension);
         }
     }
 
@@ -2256,6 +2335,7 @@ USBH_FdoSurpriseRemoveDevice(IN PUSBHUB_FDO_EXTENSION HubExtension,
     PUSBHUB_PORT_DATA PortData;
     ULONG NumberPorts;
     ULONG Port;
+    KIRQL Irql;
 
     DPRINT("USBH_FdoSurpriseRemoveDevice: HubExtension - %p, Irp - %p\n",
            HubExtension,
@@ -2270,11 +2350,20 @@ USBH_FdoSurpriseRemoveDevice(IN PUSBHUB_FDO_EXTENSION HubExtension,
     PortData = HubExtension->PortData;
     NumberPorts = HubExtension->HubDescriptor->bNumberOfPorts;
 
+    KeAcquireSpinLock(&HubExtension->RelationsWorkerSpinLock, &Irql);
+
     for (Port = 0; Port < NumberPorts; Port++)
     {
         if (PortData[Port].DeviceObject)
         {
             PortExtension = PdoExt(PortData[Port].DeviceObject);
+
+            /* The Plug and Play manager sends nothing more to a removed device: USBH_FdoRemoveDevice deletes it. */
+            if (PortExtension->PortPdoFlags & USBHUB_PDO_FLAG_REMOVED)
+            {
+                continue;
+            }
+
             PortExtension->PortPdoFlags |= USBHUB_PDO_FLAG_DELETE_PENDING;
             PortExtension->EnumFlags &= ~USBHUB_ENUM_FLAG_DEVICE_PRESENT;
 
@@ -2282,6 +2371,8 @@ USBH_FdoSurpriseRemoveDevice(IN PUSBHUB_FDO_EXTENSION HubExtension,
             PortData[Port].ConnectionStatus = NoDeviceConnected;
         }
     }
+
+    KeReleaseSpinLock(&HubExtension->RelationsWorkerSpinLock, Irql);
 }
 
 NTSTATUS
@@ -2785,7 +2876,7 @@ USBH_PdoQueryDeviceText(IN PUSBHUB_PORT_PDO_EXTENSION PortExtension,
 
     iProduct = PortExtension->DeviceDescriptor.iProduct;
 
-    if (PortExtension->DeviceHandle && iProduct &&
+    if ((PortExtension->DeviceHandle || PortExtension->ProductString) && iProduct &&
         !PortExtension->IgnoringHwSerial &&
         !(PortExtension->PortPdoFlags & USBHUB_PDO_FLAG_INIT_PORT_FAILED))
     {
@@ -3036,8 +3127,29 @@ USBH_PdoStartDevice(IN PUSBHUB_PORT_PDO_EXTENSION PortExtension,
     const GUID * Guid;
     NTSTATUS Status;
     NTSTATUS WmiStatus;
+    KIRQL Irql;
 
     DPRINT("USBH_PdoStartDevice: PortExtension - %p\n", PortExtension);
+
+    HubExtension = PortExtension->HubExtension;
+
+    if (HubExtension)
+    {
+        KeAcquireSpinLock(&HubExtension->RelationsWorkerSpinLock, &Irql);
+
+        if (!(PortExtension->PortPdoFlags & USBHUB_PDO_FLAG_DELETE_PENDING))
+        {
+            PortExtension->PortPdoFlags &= ~USBHUB_PDO_FLAG_REMOVED;
+        }
+
+        KeReleaseSpinLock(&HubExtension->RelationsWorkerSpinLock, Irql);
+    }
+
+    if (PortExtension->PortPdoFlags & USBHUB_PDO_FLAG_DELETE_PENDING)
+    {
+        DPRINT1("USBH_PdoStartDevice: the device of port %u was pulled out\n", PortExtension->PortNumber);
+        return STATUS_NO_SUCH_DEVICE;
+    }
 
     if (!PortExtension->HubExtension &&
         PortExtension->PortPdoFlags & USBHUB_PDO_FLAG_POWER_D3)
@@ -3075,6 +3187,13 @@ USBH_PdoStartDevice(IN PUSBHUB_PORT_PDO_EXTENSION PortExtension,
     if (PortExtension->PortPdoFlags & USBHUB_PDO_FLAG_POWER_D3)
     {
         Status = USBH_RestoreDevice(PortExtension, 0);
+
+        if (NT_SUCCESS(Status))
+        {
+            USBHUB_SetDeviceHandleData(HubExtension,
+                                       PortExtension->Common.SelfDevice,
+                                       PortExtension->DeviceHandle);
+        }
     }
     else if ((PortExtension->PortPdoFlags & USBHUB_PDO_FLAG_PORT_SUSPENDED) && HubExtension)
     {
@@ -3114,6 +3233,8 @@ USBH_PdoRemoveDevice(IN PUSBHUB_PORT_PDO_EXTENSION PortExtension,
     PIRP WakeIrp;
     PVOID DeviceHandle;
     PDEVICE_OBJECT Pdo;
+    USB_PORT_STATUS_AND_CHANGE PortStatus;
+    BOOLEAN Stays = FALSE;
     USHORT Port;
     KIRQL Irql;
 
@@ -3217,7 +3338,8 @@ USBH_PdoRemoveDevice(IN PUSBHUB_PORT_PDO_EXTENSION PortExtension,
     {
         PortExtension->PortPdoFlags &= ~USBHUB_PDO_FLAG_DEVICE_STARTED;
 
-        if (HubExtension && HubExtension->PortData)
+        /* If the device was taken off its port already, the port may have a new one. */
+        if (HubExtension && HubExtension->PortData && !USBH_TakeGivenUpDevice(HubExtension, PortExtension, TRUE))
         {
             PortData = &HubExtension->PortData[Port - 1];
 
@@ -3241,27 +3363,39 @@ USBH_PdoRemoveDevice(IN PUSBHUB_PORT_PDO_EXTENSION PortExtension,
             }
             else if (PortData->DeviceObject == PortDevice)
             {
-                /*
-                 * A Safely-Remove eject completes IRP_MN_REMOVE_DEVICE while
-                 * the device is still physically attached, so DELETE_PENDING
-                 * was never set by a port disconnect.  The xHC slot is already
-                 * disabled, and the later pull may raise no port-disconnect, so
-                 * leaving this torn-down PDO on the port lets the next connect
-                 * change hand it back to the PnP manager, which then tries to
-                 * start a removed device stack and fails (c0000001 -> "already
-                 * started", problem 10; the stick is then lost until reboot).
-                 * Detach it and re-arm the port as empty so a re-plug
-                 * enumerates a fresh PDO; the deletion path below reclaims this
-                 * stale device and releases its serial.
-                 */
-                PortData->DeviceObject = NULL;
-                PortData->ConnectionStatus = NoDeviceConnected;
+                KeAcquireSpinLock(&HubExtension->RelationsWorkerSpinLock, &Irql);
 
-                PortExtension->EnumFlags &= ~USBHUB_ENUM_FLAG_DEVICE_PRESENT;
+                if (PortExtension->EnumFlags & USBHUB_ENUM_FLAG_DEVICE_PRESENT)
+                {
+                    /* Its object stays on the port and answers queries, so that it can be started again. */
+                    PortExtension->PortPdoFlags |= USBHUB_PDO_FLAG_REMOVED;
+                    PortExtension->HubExtension = HubExtension;
+                    Stays = TRUE;
+                }
+                else
+                {
+                    PortData->DeviceObject = NULL;
+                    PortData->ConnectionStatus = NoDeviceConnected;
+                }
+
+                KeReleaseSpinLock(&HubExtension->RelationsWorkerSpinLock, Irql);
+
+                /* The status is read after the flag is set: a device pulled out later is seen by the change worker. */
+                if (!NT_SUCCESS(USBH_SyncGetPortStatus(HubExtension, Port, &PortStatus, sizeof(PortStatus))) ||
+                    !USBH_PortStatusIsConnected(&PortStatus))
+                {
+                    USBH_GiveUpRemovedDevice(HubExtension, Port, NoDeviceConnected);
+                }
+
+                if (USBH_TakeGivenUpDevice(HubExtension, PortExtension, FALSE))
+                {
+                    Stays = FALSE;
+                }
             }
         }
 
-        if (!(PortExtension->EnumFlags & USBHUB_ENUM_FLAG_DEVICE_PRESENT) &&
+        if (!Stays &&
+            !(PortExtension->EnumFlags & USBHUB_ENUM_FLAG_DEVICE_PRESENT) &&
             !(PortExtension->PortPdoFlags & USBHUB_PDO_FLAG_NOT_CONNECTED))
         {
             PortExtension->PortPdoFlags |= USBHUB_PDO_FLAG_NOT_CONNECTED;

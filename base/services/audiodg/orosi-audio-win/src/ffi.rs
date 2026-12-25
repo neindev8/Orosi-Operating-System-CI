@@ -51,7 +51,6 @@ pub const PROCESS_QUERY_INFORMATION: u32 = 0x400;
 pub const SYNCHRONIZE: u32 = 0x10_0000;
 pub const DUPLICATE_SAME_ACCESS: u32 = 2;
 pub const PAGE_READWRITE: u32 = 4;
-pub const EVENTLOG_ERROR_TYPE: u16 = 1;
 pub const DUPLICATE_CLOSE_SOURCE: u32 = 1;
 pub const FILE_SHARE_READ: u32 = 1;
 pub const FILE_SHARE_WRITE: u32 = 2;
@@ -266,6 +265,7 @@ extern "system" {
     pub fn GetSystemDirectoryW(to: *mut u16, chars: u32) -> u32;
     pub fn GetTickCount64() -> u64;
     pub fn HeapAlloc(heap: Raw, flags: u32, bytes: usize) -> Raw;
+    pub fn GetExitCodeProcess(h: Raw, code: *mut u32) -> i32;
     pub fn HeapFree(heap: Raw, flags: u32, p: Raw) -> i32;
     pub fn InitializeProcThreadAttributeList(list: *mut c_void, count: u32, flags: u32, bytes: *mut usize) -> i32;
     pub fn LocalFree(p: Raw) -> Raw;

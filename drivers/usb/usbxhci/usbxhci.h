@@ -298,6 +298,9 @@ typedef struct _XHCI_EXTENSION {
   ULONG DebugHubRoute[KD_USB_SHARE_MAX_SLOTS];
   volatile LONG DebugPortChange[KD_USB_SHARE_MAX_SLOTS];
   XHCI_COMMAND_CONTEXT FrozenCommand;
+  volatile LONG ResetCount;
+  LIST_ENTRY KeptMemoryList;
+  KSPIN_LOCK KeptMemoryLock;
 } XHCI_EXTENSION, *PXHCI_EXTENSION;
 
 typedef struct _XHCI_ENDPOINT {
@@ -343,8 +346,23 @@ typedef struct _XHCI_ENDPOINT {
     BOOLEAN DefaultControl;
     BOOLEAN UsesStaticRing;
     BOOLEAN Isochronous;
+    BOOLEAN DropFailed;
+    LONG ResetCount;
     ULONGLONG TotalBytesTransferred;
 } XHCI_ENDPOINT, *PXHCI_ENDPOINT;
+
+typedef struct _XHCI_ENDPOINT_MEMORY {
+    PXHCI_TRB TransferRing;
+    PXHCI_RING StreamRings;
+    ULONG StreamRingCount;
+    PXHCI_STREAM_CONTEXT StreamContexts;
+    LONG ResetCount;
+} XHCI_ENDPOINT_MEMORY, *PXHCI_ENDPOINT_MEMORY;
+
+typedef struct _XHCI_KEPT_MEMORY {
+    LIST_ENTRY ListEntry;
+    PVOID Base;
+} XHCI_KEPT_MEMORY, *PXHCI_KEPT_MEMORY;
 
 typedef struct _XHCI_TRANSFER {
     LIST_ENTRY ListEntry;

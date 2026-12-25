@@ -15,6 +15,8 @@
 #define SC_ALL_GROUP        "SCard$AllReaders"
 
 static ULONGLONG ScNextId = 0x5C000001;
+static ULONG_PTR ScNextSession;
+static LIST_ENTRY ScSessions = { &ScSessions, &ScSessions };
 
 void __RPC_FAR * __RPC_USER
 midl_user_allocate(SIZE_T Length)
@@ -43,12 +45,31 @@ ScStartRpcServer(VOID)
     return RpcServerListen(1, RPC_C_LISTEN_MAX_CALLS_DEFAULT, TRUE);
 }
 
+/* The handle of a session is its number. The caller holds ScLock */
+static
+SC_SESSION *
+ScFindSession(
+    _In_opt_ SCARDSVR_SESSION Handle)
+{
+    PLIST_ENTRY Entry;
+
+    for (Entry = ScSessions.Flink; Entry != &ScSessions; Entry = Entry->Flink)
+    {
+        SC_SESSION *Session = CONTAINING_RECORD(Entry, SC_SESSION, Entry);
+
+        if (Session->Id == (ULONG_PTR)Handle)
+            return Session;
+    }
+    return NULL;
+}
+
 static
 SC_CONTEXT *
 ScFindContext(
-    _In_ SC_SESSION *Session,
+    _In_opt_ SCARDSVR_SESSION Handle,
     _In_ ULONGLONG Id)
 {
+    SC_SESSION *Session = ScFindSession(Handle);
     PLIST_ENTRY Entry;
 
     if (!Session)
@@ -66,9 +87,10 @@ ScFindContext(
 static
 SC_CARD *
 ScFindCard(
-    _In_ SC_SESSION *Session,
+    _In_opt_ SCARDSVR_SESSION Handle,
     _In_ ULONGLONG Id)
 {
+    SC_SESSION *Session = ScFindSession(Handle);
     PLIST_ENTRY Entry, CardEntry;
 
     if (!Session)
@@ -156,9 +178,11 @@ ScDetachCard(
 
 static
 VOID
-ScFreeCard(
+ScDereferenceCard(
     _Inout_ SC_CARD *Card)
 {
+    if (InterlockedDecrement(&Card->References))
+        return;
     ScDereferenceReader(Card->Reader);
     HeapFree(GetProcessHeap(), 0, Card);
 }
@@ -169,16 +193,16 @@ ScReleaseContextLocked(
     _Inout_ SC_CONTEXT *Context)
 {
     Context->Released = TRUE;
+    RemoveEntryList(&Context->Entry);
     while (!IsListEmpty(&Context->Cards))
     {
         SC_CARD *Card = CONTAINING_RECORD(Context->Cards.Flink, SC_CARD, Entry);
 
         ScDetachCard(Card);
         LeaveCriticalSection(&ScLock);
-        ScFreeCard(Card);
+        ScDereferenceCard(Card);
         EnterCriticalSection(&ScLock);
     }
-    RemoveEntryList(&Context->Entry);
     WakeAllConditionVariable(&ScChanged);
     if (!--Context->References)
         HeapFree(GetProcessHeap(), 0, Context);
@@ -196,16 +220,32 @@ ScOpenSession(
     if (!New)
         return SCARD_E_NO_MEMORY;
     InitializeListHead(&New->Contexts);
-    *Session = New;
+    EnterCriticalSection(&ScLock);
+    do
+    {
+        New->Id = ++ScNextSession;
+    } while (!New->Id || ScFindSession((SCARDSVR_SESSION)New->Id));
+    InsertTailList(&ScSessions, &New->Entry);
+    *Session = (SCARDSVR_SESSION)New->Id;
+    LeaveCriticalSection(&ScLock);
     return SCARD_S_SUCCESS;
 }
 
 static
 VOID
 ScDestroySession(
-    _In_ SC_SESSION *Session)
+    _In_ SCARDSVR_SESSION Handle)
 {
+    SC_SESSION *Session;
+
     EnterCriticalSection(&ScLock);
+    Session = ScFindSession(Handle);
+    if (!Session)
+    {
+        LeaveCriticalSection(&ScLock);
+        return;
+    }
+    RemoveEntryList(&Session->Entry);
     while (!IsListEmpty(&Session->Contexts))
         ScReleaseContextLocked(CONTAINING_RECORD(Session->Contexts.Flink, SC_CONTEXT, Entry));
     LeaveCriticalSection(&ScLock);
@@ -235,7 +275,7 @@ ScEstablishContext(
     DWORD Scope,
     ULONGLONG *Context)
 {
-    SC_SESSION *Owner = Session;
+    SC_SESSION *Owner;
     SC_CONTEXT *New;
 
     *Context = 0;
@@ -245,9 +285,15 @@ ScEstablishContext(
     if (!New)
         return SCARD_E_NO_MEMORY;
     InitializeListHead(&New->Cards);
-    New->Session = Owner;
     New->References = 1;
     EnterCriticalSection(&ScLock);
+    Owner = ScFindSession(Session);
+    if (!Owner)
+    {
+        LeaveCriticalSection(&ScLock);
+        HeapFree(GetProcessHeap(), 0, New);
+        return ERROR_INVALID_HANDLE;
+    }
     New->Id = ScNextId++;
     InsertTailList(&Owner->Contexts, &New->Entry);
     *Context = New->Id;
@@ -604,6 +650,7 @@ ScConnect(
         Result = SCARD_E_SHARING_VIOLATION;
     if (Result == SCARD_S_SUCCESS)
     {
+        Card->References = 1;
         Card->Id = ScNextId++;
         Card->Context = Context;
         Card->Reader = Reader;
@@ -632,7 +679,7 @@ ScConnect(
 static
 LONG
 ScAcquireCard(
-    _In_ SC_SESSION *Session,
+    _In_opt_ SCARDSVR_SESSION Session,
     _In_ ULONGLONG Id,
     _Out_ SC_CARD **Card,
     _In_ BOOL Check)
@@ -646,7 +693,7 @@ ScAcquireCard(
     else if (Check)
         Result = ScCheckCard(*Card);
     if (Result == SCARD_S_SUCCESS)
-        ScReferenceReader((*Card)->Reader);
+        InterlockedIncrement(&(*Card)->References);
     LeaveCriticalSection(&ScLock);
     return Result;
 }
@@ -668,11 +715,15 @@ ScReconnect(
     *Protocol = 0;
     if (ShareMode != SCARD_SHARE_SHARED && ShareMode != SCARD_SHARE_EXCLUSIVE && ShareMode != SCARD_SHARE_DIRECT)
         return SCARD_E_INVALID_VALUE;
-    Result = ScAcquireCard(Session, Id, &Card, FALSE);
-    if (Result != SCARD_S_SUCCESS)
-        return Result;
-    Reader = Card->Reader;
     EnterCriticalSection(&ScLock);
+    Card = ScFindCard(Session, Id);
+    if (!Card)
+    {
+        LeaveCriticalSection(&ScLock);
+        return ERROR_INVALID_HANDLE;
+    }
+    InterlockedIncrement(&Card->References);
+    Reader = Card->Reader;
     if (Reader->Removed)
         Result = SCARD_E_READER_UNAVAILABLE;
     else if (ShareMode != SCARD_SHARE_DIRECT && Reader->State <= SCARD_ABSENT)
@@ -698,7 +749,7 @@ ScReconnect(
         LeaveCriticalSection(&ScLock);
         *Protocol = Selected;
     }
-    ScDereferenceReader(Reader);
+    ScDereferenceCard(Card);
     return Result;
 }
 
@@ -741,7 +792,7 @@ ScDisconnect(
     LeaveCriticalSection(&ScLock);
     if (!Reader->Removed && Card->ShareMode != SCARD_SHARE_DIRECT)
         ScApplyDisposition(Reader, Disposition);
-    ScFreeCard(Card);
+    ScDereferenceCard(Card);
     return SCARD_S_SUCCESS;
 }
 
@@ -796,7 +847,7 @@ ScEndTransaction(
         return Card ? SCARD_E_NOT_TRANSACTED : ERROR_INVALID_HANDLE;
     }
     Reader = Card->Reader;
-    ScReferenceReader(Reader);
+    InterlockedIncrement(&Card->References);
     LeaveCriticalSection(&ScLock);
     if (Card->ShareMode != SCARD_SHARE_DIRECT)
         Result = ScApplyDisposition(Reader, Disposition);
@@ -805,7 +856,7 @@ ScEndTransaction(
         Reader->Transaction = NULL;
     WakeAllConditionVariable(&ScChanged);
     LeaveCriticalSection(&ScLock);
-    ScDereferenceReader(Reader);
+    ScDereferenceCard(Card);
     return Result;
 }
 
@@ -859,8 +910,9 @@ ScStatus(
 static
 LONG
 ScWaitTransaction(
-    _In_ SC_SESSION *Session,
-    _In_ ULONGLONG Id)
+    _In_opt_ SCARDSVR_SESSION Session,
+    _In_ ULONGLONG Id,
+    _Out_ SC_CARD **Found)
 {
     SC_CARD *Card;
     LONG Result;
@@ -879,8 +931,11 @@ ScWaitTransaction(
             break;
         SleepConditionVariableCS(&ScChanged, &ScLock, INFINITE);
     }
+    if (Result == SCARD_S_SUCCESS && (Card->ShareMode == SCARD_SHARE_DIRECT || !Card->Protocol))
+        Result = SCARD_E_NOT_READY;
     if (Result == SCARD_S_SUCCESS)
-        ScReferenceReader(Card->Reader);
+        InterlockedIncrement(&Card->References);
+    *Found = Card;
     LeaveCriticalSection(&ScLock);
     return Result;
 }
@@ -908,23 +963,10 @@ ScTransmit(
 
     UNREFERENCED_PARAMETER(SendPciLength);
     *Received = *ReceiveProtocol = *ReceivePciLength = *Needed = 0;
-    Result = ScWaitTransaction(Session, Id);
+    Result = ScWaitTransaction(Session, Id, &Card);
     if (Result != SCARD_S_SUCCESS)
         return Result;
-    EnterCriticalSection(&ScLock);
-    Card = ScFindCard(Session, Id);
-    Reader = Card ? Card->Reader : NULL;
-    if (!Card)
-        Result = ERROR_INVALID_HANDLE;
-    else if (Card->ShareMode == SCARD_SHARE_DIRECT || !Card->Protocol)
-        Result = SCARD_E_NOT_READY;
-    LeaveCriticalSection(&ScLock);
-    if (Result != SCARD_S_SUCCESS)
-    {
-        if (Reader)
-            ScDereferenceReader(Reader);
-        return Result;
-    }
+    Reader = Card->Reader;
 
     Request = HeapAlloc(GetProcessHeap(), 0, sizeof(*Request) + SendLength);
     Reply = HeapAlloc(GetProcessHeap(), 0, sizeof(*Reply) + SCARDSVR_MAX_BUFFER);
@@ -961,7 +1003,7 @@ ScTransmit(
         HeapFree(GetProcessHeap(), 0, Request);
     if (Reply)
         HeapFree(GetProcessHeap(), 0, Reply);
-    ScDereferenceReader(Reader);
+    ScDereferenceCard(Card);
     return Result;
 }
 
@@ -989,7 +1031,7 @@ ScControl(
     EnterCriticalSection(&Reader->IoLock);
     Error = ScIoctl(Reader, Code, In, InLength, Out, OutSize, Returned);
     LeaveCriticalSection(&Reader->IoLock);
-    ScDereferenceReader(Reader);
+    ScDereferenceCard(Card);
     return Error == ERROR_SUCCESS ? SCARD_S_SUCCESS : (LONG)Error;
 }
 
@@ -1060,7 +1102,7 @@ ScGetAttrib(
             *Length = *Returned;
             break;
     }
-    ScDereferenceReader(Reader);
+    ScDereferenceCard(Card);
     return Result;
 }
 
@@ -1085,7 +1127,7 @@ ScSetAttrib(
     Request = HeapAlloc(GetProcessHeap(), 0, sizeof(DWORD) + Length);
     if (!Request)
     {
-        ScDereferenceReader(Reader);
+        ScDereferenceCard(Card);
         return SCARD_E_NO_MEMORY;
     }
     memcpy(Request, &AttributeId, sizeof(DWORD));
@@ -1094,6 +1136,6 @@ ScSetAttrib(
     Error = ScIoctl(Reader, IOCTL_SMARTCARD_SET_ATTRIBUTE, Request, sizeof(DWORD) + Length, NULL, 0, &Returned);
     LeaveCriticalSection(&Reader->IoLock);
     HeapFree(GetProcessHeap(), 0, Request);
-    ScDereferenceReader(Reader);
+    ScDereferenceCard(Card);
     return Error == ERROR_SUCCESS ? SCARD_S_SUCCESS : (LONG)Error;
 }
