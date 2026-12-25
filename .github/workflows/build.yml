@@ -835,15 +835,14 @@ jobs:
         UBSAN_OPTIONS: print_stacktrace=1
         NTFSLIB_KEEP_FAILED: ${{ runner.temp }}/ntfslib-failed
         # Raise it with every new test: CMake leaves tests out when a tool is missing.
-        NTFSLIB_TESTS: 62
-      # All tests but create, which fails on a known bug (ntfslib-create-rollback-bitmap).
+        NTFSLIB_TESTS: 68
       run: |
-        mounts='linux_(compressed_write|crash_consistency|mount_write|security_write|sparse_write)$'
-        ctest --test-dir build/ntfslib-linux -N -E "linux_create$" -O "$RUNNER_TEMP/list.txt"
+        mounts='linux_(compressed_write|crash_consistency|create|mount_write|security_write|sparse_write)$'
+        ctest --test-dir build/ntfslib-linux -N -O "$RUNNER_TEMP/list.txt"
         n=$(sed -n 's/^Total Tests: //p' "$RUNNER_TEMP/list.txt")
         [ "$n" -ge "$NTFSLIB_TESTS" ] || { echo "::error::$n NTFS host tests, expected at least $NTFSLIB_TESTS: a tool is missing"; exit 1; }
         status=0
-        ctest --test-dir build/ntfslib-linux -j3 --output-on-failure --no-tests=error -E "linux_create$|$mounts" -O "$RUNNER_TEMP/user.txt" || status=1
+        ctest --test-dir build/ntfslib-linux -j3 --output-on-failure --no-tests=error -E "$mounts" -O "$RUNNER_TEMP/user.txt" || status=1
         # NTFS-3G may mount only as root here.
         sudo --preserve-env=ASAN_OPTIONS,UBSAN_OPTIONS,NTFSLIB_KEEP_FAILED "$(command -v ctest)" --test-dir build/ntfslib-linux -V --no-tests=error -R "$mounts" -O "$RUNNER_TEMP/root.txt" || status=1
         if [ -d "$NTFSLIB_KEEP_FAILED" ]; then sudo chmod -R a+rX "$NTFSLIB_KEEP_FAILED"; fi
