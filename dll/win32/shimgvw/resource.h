@@ -7,6 +7,10 @@
 #define IDI_JPG_ICON 4
 #define IDI_PNG_ICON 5
 
+/* FriendlyAppName */
+#define IDS_FRIENDLY_APP_NAME 11
+
+
 /* Cursors */
 #define IDC_HANDDRAG 100
 

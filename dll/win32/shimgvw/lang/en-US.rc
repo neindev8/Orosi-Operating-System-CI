@@ -2,6 +2,7 @@ LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
 STRINGTABLE
 BEGIN
+    11 "Image Viewer"
     IDS_APPTITLE "Orosi Picture and Fax Viewer"
     IDS_SETASDESKBG "Set as Desktop Background"
     IDS_NOPREVIEW "No preview available."

@@ -4,6 +4,7 @@ LANGUAGE LANG_SPANISH, SUBLANG_NEUTRAL
 
 STRINGTABLE
 BEGIN
+    11 "Visor de Imágenes"
     IDS_APPTITLE "Visor de imágenes y fax de Orosi"
     IDS_SETASDESKBG "Establecer como fondo de escritorio"
     IDS_NOPREVIEW "Vista previa no disponible."
