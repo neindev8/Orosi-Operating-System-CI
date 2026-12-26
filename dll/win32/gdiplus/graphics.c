@@ -43,6 +43,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(gdiplus);
 
+
 /* looks-right constants */
 #define ANCHOR_WIDTH (2.0)
 #define MAX_ITERS (50)
@@ -6362,27 +6363,6 @@ static REAL get_font_em_world(GpGraphics *graphics, GDIPCONST GpFont *font)
     return em;
 }
 
-static HFONT get_font_design_hfont(GpGraphics *graphics, GDIPCONST GpFont *font, REAL *scale)
-{
-    LOGFONTW lfw;
-    UINT16 em_height;
-    REAL rel_width;
-    INT style;
-
-    if (GdipGetFontStyle((GpFont *)font, &style) != Ok ||
-        GdipGetEmHeight(font->family, style, &em_height) != Ok || !em_height)
-        return NULL;
-
-    get_log_fontW(font, graphics, &lfw);
-    lfw.lfHeight = -(LONG)em_height;
-    lfw.lfWidth = 0;
-    lfw.lfEscapement = lfw.lfOrientation = 0;
-
-    transform_properties(graphics, NULL, TRUE, &rel_width, NULL, NULL);
-    *scale = get_font_em_world(graphics, font) * rel_width / em_height;
-
-    return CreateFontIndirectW(&lfw);
-}
 
 static void font_link_get_text_extent_point(struct gdip_format_string_info *info,
                                             INT index, int length, REAL max_ext, LPINT fit, REAL *width)
@@ -6392,7 +6372,6 @@ static void font_link_get_text_extent_point(struct gdip_format_string_info *info
     SIZE sizeaux = { 0 };
     int i = index, fitaux = 0;
     struct gdip_font_link_section *section;
-    REAL scale = 1.0f, max_design;
     INT max_fit;
 
     *width = 0.0f;
@@ -6406,29 +6385,23 @@ static void font_link_get_text_extent_point(struct gdip_format_string_info *info
 
         to_measure_length = min(length - (i - index), section->end - i);
 
-        hfont = get_font_design_hfont(info->graphics, section->font, &scale);
-        if (hfont && !(scale > 0.0f && scale < 1e30f))
-        {
-            DeleteObject(hfont);
-            hfont = NULL;
-        }
-        if (!hfont)
-        {
-            scale = 1.0f;
-            get_font_hfont(info->graphics, section->font, NULL, &hfont, NULL, NULL);
-        }
-        max_design = max(max_ext / scale, 0.0f);
-        max_fit = (INT)min(max_design, 2147483520.0f);
+        /* Orosi: measuring with the design-size font (em_height pixels) is
+         * pathologically slow in the GDI text engine. Measure with the
+         * realized pixel-size font instead; the returned extents are then
+         * already in device pixels (scale 1), which also matches the font
+         * used by draw_driver_string when the text is actually rendered. */
+        get_font_hfont(info->graphics, section->font, NULL, &hfont, NULL, NULL);
+        max_fit = (INT)min(max(max_ext, 0.0f), 2147483520.0f);
         oldhfont = SelectObject(info->hdc, hfont);
         GetTextExtentExPointW(info->hdc, &info->string[i], to_measure_length,
                               max_fit, &fitaux, NULL, &sizeaux);
         SelectObject(info->hdc, oldhfont);
         DeleteObject(hfont);
 
-        max_ext -= sizeaux.cx * scale;
+        max_ext -= sizeaux.cx;
         if (fit)
             *fit += fitaux;
-        *width += sizeaux.cx * scale;
+        *width += sizeaux.cx;
 
         i += to_measure_length;
         if ((i - index) >= length || fitaux < to_measure_length) break;
