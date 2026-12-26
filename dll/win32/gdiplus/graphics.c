@@ -43,7 +43,6 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(gdiplus);
 
-
 /* looks-right constants */
 #define ANCHOR_WIDTH (2.0)
 #define MAX_ITERS (50)
@@ -6363,7 +6362,6 @@ static REAL get_font_em_world(GpGraphics *graphics, GDIPCONST GpFont *font)
     return em;
 }
 
-
 static void font_link_get_text_extent_point(struct gdip_format_string_info *info,
                                             INT index, int length, REAL max_ext, LPINT fit, REAL *width)
 {
@@ -6385,11 +6383,7 @@ static void font_link_get_text_extent_point(struct gdip_format_string_info *info
 
         to_measure_length = min(length - (i - index), section->end - i);
 
-        /* Orosi: measuring with the design-size font (em_height pixels) is
-         * pathologically slow in the GDI text engine. Measure with the
-         * realized pixel-size font instead; the returned extents are then
-         * already in device pixels (scale 1), which also matches the font
-         * used by draw_driver_string when the text is actually rendered. */
+        /* Orosi: the realized font gives extents in device pixels; a design-size font is very slow in the GDI text engine */
         get_font_hfont(info->graphics, section->font, NULL, &hfont, NULL, NULL);
         max_fit = (INT)min(max(max_ext, 0.0f), 2147483520.0f);
         oldhfont = SelectObject(info->hdc, hfont);
