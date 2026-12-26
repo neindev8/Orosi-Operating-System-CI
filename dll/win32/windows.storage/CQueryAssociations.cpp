@@ -344,6 +344,28 @@ HRESULT STDMETHODCALLTYPE CQueryAssociations::GetString(
             WCHAR *bufW;
             WCHAR fileDescW[41];
 
+            {
+                /* The verb names its application first, as on Windows: shell\<verb>\FriendlyAppName. A host
+                 * such as rundll32 would otherwise give its own name. */
+                HKEY hkeyVerb;
+                WCHAR friendly[MAX_PATH], loaded[MAX_PATH];
+                DWORD friendlySize = sizeof(friendly);
+
+                if (SUCCEEDED(this->GetVerbKey(pszExtra, &hkeyVerb)))
+                {
+                    LONG ret = RegGetValueW(hkeyVerb, NULL, L"FriendlyAppName", RRF_RT_REG_SZ, NULL, friendly,
+                                            &friendlySize);
+
+                    RegCloseKey(hkeyVerb);
+                    if (ret == ERROR_SUCCESS && friendly[0])
+                    {
+                        if (friendly[0] != L'@')
+                            return this->ReturnString(flags, pszOut, pcchOut, friendly, (DWORD)wcslen(friendly) + 1);
+                        if (SUCCEEDED(SHLoadIndirectString(friendly, loaded, _countof(loaded), NULL)) && loaded[0])
+                            return this->ReturnString(flags, pszOut, pcchOut, loaded, (DWORD)wcslen(loaded) + 1);
+                    }
+                }
+            }
             hr = this->GetExecutable(pszExtra, path, MAX_PATH, &len);
             if (FAILED(hr))
             {
@@ -713,9 +735,9 @@ HRESULT CQueryAssociations::GetValue(HKEY hkey, const WCHAR *name, void **data, 
     return S_OK;
 }
 
-HRESULT CQueryAssociations::GetCommand(const WCHAR *extra, WCHAR **command)
+/* Opens shell\<verb> of the association; with no verb, the default verb, open or the first verb. */
+HRESULT CQueryAssociations::GetVerbKey(const WCHAR *extra, HKEY *verb)
 {
-    HKEY hkeyCommand;
     HKEY hkeyShell;
     HKEY hkeyVerb;
     HRESULT hr;
@@ -807,6 +829,22 @@ HRESULT CQueryAssociations::GetCommand(const WCHAR *extra, WCHAR **command)
     if (ret)
     {
         return HRESULT_FROM_WIN32(ret);
+    }
+    *verb = hkeyVerb;
+    return S_OK;
+}
+
+HRESULT CQueryAssociations::GetCommand(const WCHAR *extra, WCHAR **command)
+{
+    HKEY hkeyCommand;
+    HKEY hkeyVerb;
+    HRESULT hr;
+    LONG ret;
+
+    hr = this->GetVerbKey(extra, &hkeyVerb);
+    if (FAILED(hr))
+    {
+        return hr;
     }
     /* open command subkey */
     ret = RegOpenKeyExW(hkeyVerb, L"command", 0, KEY_READ, &hkeyCommand);

@@ -11,6 +11,7 @@ private:
     BOOL bByExeName;
 
     HRESULT GetValue(HKEY hkey, const WCHAR *name, void **data, DWORD *data_size);
+    HRESULT GetVerbKey(const WCHAR *extra, HKEY *verb);
     HRESULT GetCommand(const WCHAR *extra, WCHAR **command);
     HRESULT GetExecutable(LPCWSTR pszExtra, LPWSTR path, DWORD pathlen, DWORD *len);
     HRESULT ReturnData(void *out, DWORD *outlen, const void *data, DWORD datalen);
