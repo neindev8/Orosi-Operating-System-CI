@@ -179,6 +179,45 @@ NdisReturnNetBufferLists(
     }
 }
 
+/* OID_GEN_CURRENT_PACKET_FILTER from a protocol sets that binding's filter only.
+ * Record it and point the request at the OR of every open binding's filter, so the
+ * miniport keeps receiving what any binding still wants. A protocol that sets 0,
+ * as the LLTD drivers do when they bind, no longer stops broadcast receives for
+ * TCP/IP. The caller's buffer is restored by Ndis6ClearPendingOidContext. */
+static VOID
+Ndis6CombineBindingPacketFilter(
+    _In_ PNDIS6_PROTOCOL_BINDING Binding,
+    _In_ PNDIS6_ADAPTER_EXT Ext,
+    _Inout_ PNDIS_OID_REQUEST OidRequest,
+    _Inout_ PNDIS6_PROTOCOL_PENDING_OID Pending)
+{
+    PLIST_ENTRY Entry;
+    ULONG Combined = 0;
+    KIRQL OldIrql;
+
+    if (OidRequest->RequestType != NdisRequestSetInformation ||
+        OidRequest->DATA.SET_INFORMATION.Oid != OID_GEN_CURRENT_PACKET_FILTER ||
+        OidRequest->DATA.SET_INFORMATION.InformationBuffer == NULL ||
+        OidRequest->DATA.SET_INFORMATION.InformationBufferLength < sizeof(ULONG))
+        return;
+
+    KeAcquireSpinLock(&Ext->ProtocolBindingListLock, &OldIrql);
+    Binding->PacketFilter = *(PULONG)OidRequest->DATA.SET_INFORMATION.InformationBuffer;
+    for (Entry = Ext->ProtocolBindingList.Flink; Entry != &Ext->ProtocolBindingList; Entry = Entry->Flink)
+    {
+        PNDIS6_PROTOCOL_BINDING Other = CONTAINING_RECORD(Entry, NDIS6_PROTOCOL_BINDING, AdapterLink);
+        if (!Other->Closing)
+            Combined |= Other->PacketFilter;
+    }
+    Combined |= Binding->PacketFilter;
+    KeReleaseSpinLock(&Ext->ProtocolBindingListLock, OldIrql);
+
+    Pending->FilterCombined = Combined;
+    Pending->FilterCallerBuffer = OidRequest->DATA.SET_INFORMATION.InformationBuffer;
+    Pending->FilterSwapped = TRUE;
+    OidRequest->DATA.SET_INFORMATION.InformationBuffer = &Pending->FilterCombined;
+}
+
 NDIS_STATUS
 EXPORT
 NdisOidRequest(
@@ -240,6 +279,7 @@ NdisOidRequest(
         /* NdisReserved belongs to NDIS; RequestId remains caller-opaque all
          * the way through filters and the miniport. */
         Ndis6SetPendingOidContext(OidRequest, Pending);
+        Ndis6CombineBindingPacketFilter(Binding, Ext, OidRequest, Pending);
     }
 
     Status = Ndis6FilterDispatchOidRequest(Adapter, OidRequest);

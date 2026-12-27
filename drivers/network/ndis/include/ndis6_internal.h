@@ -1106,6 +1106,11 @@ typedef struct _NDIS6_PROTOCOL_BINDING
     EX_RUNDOWN_REF                          RundownRef;
     volatile LONG                           Closing;
     volatile LONG                           State;
+    /* The packet filter this binding asked for with OID_GEN_CURRENT_PACKET_FILTER.
+     * The miniport is given the OR of every open binding's filter, as on Windows,
+     * so one protocol cannot take broadcast or multicast receives away from another.
+     * Guarded by the adapter's ProtocolBindingListLock. */
+    ULONG                                   PacketFilter;
 } NDIS6_PROTOCOL_BINDING, *PNDIS6_PROTOCOL_BINDING;
 
 #define NDIS6_PROTOCOL_BINDING_SIGNATURE 'bPNn'
@@ -1161,6 +1166,11 @@ typedef struct _NDIS6_PROTOCOL_PENDING_OID
     volatile LONG                           References;
     BOOLEAN                                 Listed;
     BOOLEAN                                 DirectRequest;
+    /* A packet filter set goes to the miniport with the combined filter of all
+     * bindings; the caller's buffer is put back when the request completes. */
+    BOOLEAN                                 FilterSwapped;
+    PVOID                                   FilterCallerBuffer;
+    ULONG                                   FilterCombined;
 } NDIS6_PROTOCOL_PENDING_OID, *PNDIS6_PROTOCOL_PENDING_OID;
 
 #define NDIS6_PROTOCOL_PENDING_OID_SIGNATURE 'dOPn'
@@ -1198,6 +1208,13 @@ Ndis6ClearPendingOidContext(
     PNDIS_OID_REQUEST OidRequest)
 {
     PVOID Empty = NULL;
+    PNDIS6_PROTOCOL_PENDING_OID Pending = Ndis6GetPendingOidContext(OidRequest);
+
+    if (Pending != NULL && Pending->FilterSwapped)
+    {
+        OidRequest->DATA.SET_INFORMATION.InformationBuffer = Pending->FilterCallerBuffer;
+        Pending->FilterSwapped = FALSE;
+    }
 
     RtlCopyMemory(&OidRequest->NdisReserved[2 * sizeof(PVOID)], &Empty, sizeof(Empty));
     RtlCopyMemory(&OidRequest->NdisReserved[3 * sizeof(PVOID)], &Empty, sizeof(Empty));
