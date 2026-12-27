@@ -64,8 +64,15 @@ static void test_MediaControlStatics(void)
     ISystemMediaTransportControlsInterop *media_control_interop_statics = NULL;
     ISystemMediaTransportControlsDisplayUpdater *display_updater = NULL;
     ISystemMediaTransportControls *media_control_statics = NULL;
+    static const WCHAR *timeline_name = L"Windows.Media.SystemMediaTransportControlsTimelineProperties";
+    ISystemMediaTransportControlsTimelineProperties *timeline;
+    ISystemMediaTransportControls2 *media_control2;
+    MediaPlaybackAutoRepeatMode repeat_mode;
     ISystemMediaTransportControls *resolved;
     IWeakReferenceSource *weak_source;
+    IInspectable *inspectable;
+    TimeSpan span;
+    DOUBLE rate;
     IWeakReference *weak_reference;
     IMusicDisplayProperties2 *music_properties2 = NULL;
     IMusicDisplayProperties *music_properties = NULL;
@@ -128,6 +135,48 @@ static void test_MediaControlStatics(void)
         ok( resolved == media_control_statics, "got %p, expected %p.\n", resolved, media_control_statics );
         if (resolved) ISystemMediaTransportControls_Release( resolved );
         IWeakReference_Release( weak_reference );
+    }
+
+    hr = ISystemMediaTransportControls_QueryInterface( media_control_statics, &IID_ISystemMediaTransportControls2, (void **)&media_control2 );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    if (SUCCEEDED(hr))
+    {
+        rate = 0.0;
+        hr = ISystemMediaTransportControls2_get_PlaybackRate( media_control2, &rate );
+        ok( hr == S_OK, "got hr %#lx.\n", hr );
+        ok( rate == 1.0, "got rate %f.\n", rate );
+        hr = ISystemMediaTransportControls2_put_AutoRepeatMode( media_control2, MediaPlaybackAutoRepeatMode_Track );
+        ok( hr == S_OK, "got hr %#lx.\n", hr );
+        repeat_mode = MediaPlaybackAutoRepeatMode_None;
+        hr = ISystemMediaTransportControls2_get_AutoRepeatMode( media_control2, &repeat_mode );
+        ok( hr == S_OK, "got hr %#lx.\n", hr );
+        ok( repeat_mode == MediaPlaybackAutoRepeatMode_Track, "got mode %d.\n", repeat_mode );
+
+        hr = WindowsCreateString( timeline_name, wcslen( timeline_name ), &str );
+        ok( hr == S_OK, "got hr %#lx.\n", hr );
+        hr = RoActivateInstance( str, &inspectable );
+        WindowsDeleteString( str );
+        ok( hr == S_OK, "got hr %#lx.\n", hr );
+        if (SUCCEEDED(hr))
+        {
+            hr = IInspectable_QueryInterface( inspectable, &IID_ISystemMediaTransportControlsTimelineProperties, (void **)&timeline );
+            ok( hr == S_OK, "got hr %#lx.\n", hr );
+            IInspectable_Release( inspectable );
+            if (SUCCEEDED(hr))
+            {
+                span.Duration = 50000000;
+                hr = ISystemMediaTransportControlsTimelineProperties_put_Position( timeline, span );
+                ok( hr == S_OK, "got hr %#lx.\n", hr );
+                span.Duration = 0;
+                hr = ISystemMediaTransportControlsTimelineProperties_get_Position( timeline, &span );
+                ok( hr == S_OK, "got hr %#lx.\n", hr );
+                ok( span.Duration == 50000000, "got position %I64d.\n", span.Duration );
+                hr = ISystemMediaTransportControls2_UpdateTimelineProperties( media_control2, timeline );
+                ok( hr == S_OK, "got hr %#lx.\n", hr );
+                ISystemMediaTransportControlsTimelineProperties_Release( timeline );
+            }
+        }
+        ISystemMediaTransportControls2_Release( media_control2 );
     }
 
     hr = ISystemMediaTransportControls_put_PlaybackStatus( media_control_statics, -1 );

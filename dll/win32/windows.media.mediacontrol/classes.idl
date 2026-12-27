@@ -26,4 +26,5 @@ import "windows.media.idl";
 
 namespace Windows.Media {
     runtimeclass SystemMediaTransportControls;
+    runtimeclass SystemMediaTransportControlsTimelineProperties;
 }
