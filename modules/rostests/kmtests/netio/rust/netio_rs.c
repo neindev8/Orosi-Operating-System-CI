@@ -30,6 +30,7 @@ TestMessageHandler(
     ok_eq_ulong(KeGetCurrentIrql(), PASSIVE_LEVEL);
     /* The number of the first failed check, see netio_rs lib.rs */
     ok_eq_ulong(NetioRsSelfTest(), 0UL);
+    NetioRsTimerWheelTest();
     ok_eq_ulong(KeGetCurrentIrql(), PASSIVE_LEVEL);
     return STATUS_SUCCESS;
 }

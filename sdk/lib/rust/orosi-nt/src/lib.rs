@@ -20,9 +20,12 @@ pub mod lock;
 pub mod pool;
 pub mod refcount;
 pub mod status;
+pub mod timerwheel;
 mod sys;
 #[cfg(all(test, feature = "host"))]
 mod tests;
+#[cfg(all(test, feature = "host"))]
+mod timerwheel_tests;
 
 pub use irql::{Apc, Dispatch, Irql, Level, Passive};
 pub use lock::{SpinGuard, SpinLock};

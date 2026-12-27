@@ -16,6 +16,23 @@ if(LIBERNT_NETIO_RUST)
     set(_netio_rust_spec ${CMAKE_CURRENT_BINARY_DIR}/netio.rust.spec)
     configure_file(${CMAKE_CURRENT_SOURCE_DIR}/netio.spec ${_netio_rust_spec} COPYONLY)
     file(APPEND ${_netio_rust_spec} "\n@ cdecl NetioRsSelfTest()\n")
+    file(APPEND ${_netio_rust_spec} "
+@ stdcall RtlInitializeTimerWheel(ptr long long long long)
+@ stdcall RtlCleanupTimerWheel(ptr)
+@ stdcall RtlInitializeTimerWheelEntry(ptr ptr long long)
+@ stdcall RtlIndicateTimerWheelEntryTimerStart(ptr ptr)
+@ stdcall RtlCleanupTimerWheelEntry(ptr ptr ptr)
+@ stdcall RtlUpdateCurrentTimerWheelTick(ptr long)
+@ stdcall RtlGetNextExpiredTimerWheelEntry(ptr)
+@ stdcall RtlReturnTimerWheelEntry(ptr ptr)
+@ stdcall RtlGetNextExpirationTimerWheelTick(ptr)
+@ stdcall RtlSuspendTimerWheel(ptr)
+@ stdcall RtlResumeTimerWheel(ptr long)
+@ stdcall RtlIsTimerWheelSuspended(ptr)
+@ stdcall RtlInitializeTimerWheelEnumeration(ptr)
+@ stdcall RtlEnumerateNextTimerWheelEntry(ptr)
+@ stdcall RtlEndTimerWheelEnumeration(ptr)
+")
     file(RELATIVE_PATH _NETIO_SPEC ${CMAKE_CURRENT_SOURCE_DIR} ${_netio_rust_spec})
 endif()
 
@@ -54,10 +71,10 @@ if(LIBERNT_NETIO_RUST)
     if(ARCH STREQUAL "i386")
         set(_netio_rs_externs @KfAcquireSpinLock@4 @KfReleaseSpinLock@8 _ExAllocatePoolWithTag@12
                               _ExFreePoolWithTag@8 _KeGetCurrentIrql@0 @ObfReferenceObject@4
-                              @ObfDereferenceObject@4 _NetioRsFatalStop)
+                              @ObfDereferenceObject@4 _NetioRsFatalStop _memset)
     else()
         set(_netio_rs_externs ExAllocatePoolWithTag ExFreePoolWithTag KeGetCurrentIrql KfAcquireSpinLock
-                              KfReleaseSpinLock ObfReferenceObject ObfDereferenceObject NetioRsFatalStop)
+                              KfReleaseSpinLock ObfReferenceObject ObfDereferenceObject NetioRsFatalStop memset)
     endif()
     add_rust_staticlib(netio_rs
         MANIFEST_DIR ${CMAKE_CURRENT_SOURCE_DIR}/rust
