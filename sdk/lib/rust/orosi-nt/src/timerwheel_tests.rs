@@ -237,11 +237,31 @@ fn cleanup_entry_hint_rules() {
     assert!(!unsafe { cleanup_entry(w.w(), u.p(), &mut hc) });
     assert_eq!(hc, 0);
     assert!(unsafe { cleanup_entry(w.w(), b.p(), &mut hc) });
-    assert_eq!(hc, 0, "not the hint");
-    b.start(&mut w, 120);
+    assert_eq!((hc, w.wheel().hint), (0, 110));
     assert!(unsafe { cleanup_entry(w.w(), a.p(), &mut hc) });
-    assert_eq!(hc, 1);
-    assert_eq!(w.wheel().hint, 120);
+    assert_eq!((hc, w.wheel().hint), (0, 110), "the hint stays stale when its bucket empties");
+}
+
+#[test]
+fn cleanup_entry_same_bucket_recomputes() {
+    let mut w = World::new(16, 1, 100);
+    let (mut a, mut c) = (Ent::new(&mut w), Ent::new(&mut w));
+    a.start(&mut w, 110);
+    c.start(&mut w, 126);
+    let mut hc = 0u8;
+    assert!(unsafe { cleanup_entry(w.w(), a.p(), &mut hc) });
+    assert_eq!((hc, w.wheel().hint), (1, 126));
+}
+
+#[test]
+fn cleanup_entry_not_bucket_min_leaves_hint() {
+    let mut w = World::new(16, 1, 100);
+    let (mut a, mut c) = (Ent::new(&mut w), Ent::new(&mut w));
+    a.start(&mut w, 110);
+    c.start(&mut w, 126);
+    let mut hc = 0u8;
+    assert!(unsafe { cleanup_entry(w.w(), c.p(), &mut hc) });
+    assert_eq!((hc, w.wheel().hint), (0, 110));
 }
 
 #[test]

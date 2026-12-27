@@ -314,24 +314,47 @@ pub unsafe fn cleanup_entry(w: *mut Wheel, e: *mut Entry, hint_changed: *mut u8)
     (*e).due = 0;
     unlink_entry(w, e);
     let b = bucket(w, old);
-    if (*b).min_due == old {
-        let floor = if is_idle(w) { (*w).current } else { (*w).processed };
-        let head = addr_of_mut!((*b).list);
-        let mut best = 0u32;
-        let mut l = (*head).flink;
-        while l != head {
-            let d = (*(l as *mut Entry)).due;
-            if !at_or_before(d, floor) && (best == 0 || before(d, best)) {
-                best = d;
-            }
-            l = (*l).flink;
-        }
-        (*b).min_due = best;
+    if (*b).min_due != old {
+        return true;
     }
-    if is_idle(w) && (*w).hint == old {
-        let nh = min_due_of_all(w);
-        if nh != (*w).hint {
-            (*w).hint = nh;
+    let idle = is_idle(w);
+    if !idle {
+        // The running walk still rebuilds a bucket that lies ahead of it up to the bucket of the current tick.
+        let m = u32::from((*w).mask);
+        let dp = (old & m).wrapping_sub((*w).processed & m) & m;
+        let dc = ((*w).current & m).wrapping_sub((*w).processed & m) & m;
+        if dp > 0 && dp <= dc {
+            return true;
+        }
+    }
+    let c = (*w).current;
+    let head = addr_of_mut!((*b).list);
+    let mut min = 0u32;
+    let mut l = (*head).flink;
+    while l != head {
+        let d = (*(l as *mut Entry)).due;
+        if !at_or_before(d, c) {
+            if !before(old, d) {
+                // Equal, or earlier than the removed Due (an inconsistency): the scan ends here.
+                min = d;
+                break;
+            }
+            if min == 0 || before(d, min) {
+                min = d;
+            }
+        }
+        l = (*l).flink;
+    }
+    (*b).min_due = min;
+    if idle {
+        let h = (*w).hint;
+        if before(h, old) {
+            if min != 0 && (h == 0 || before(min, h)) {
+                (*w).hint = min;
+                *hint_changed = 1;
+            }
+        } else if before(old, min) {
+            (*w).hint = min_due_of_all(w);
             *hint_changed = 1;
         }
     }
