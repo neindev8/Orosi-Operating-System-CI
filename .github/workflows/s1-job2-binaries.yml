@@ -75,6 +75,12 @@ jobs:
         echo "CCACHE_MAXSIZE=1G" >> $GITHUB_ENV
         echo "CCACHE_SLOPPINESS=time_macros" >> $GITHUB_ENV
 
+    - name: Install pinned Rust toolchain
+      run: |
+        TC=$(sed -n 's/^set(LIBERNT_RUST_TOOLCHAIN "\([^"]*\)".*/\1/p' sdk/cmake/rust.cmake)
+        rustup toolchain install "$TC" --profile minimal --component llvm-tools --target x86_64-pc-windows-gnu
+        rustc +"$TC" --version --verbose
+
     - name: Configure
       id: configure
       env:
