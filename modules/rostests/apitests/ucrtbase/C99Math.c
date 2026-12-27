@@ -10,6 +10,7 @@
 #include <windows.h>
 #include <errno.h>
 #include <float.h>
+#include <limits.h>
 #include <math.h>
 #include <string.h>
 
@@ -144,6 +145,41 @@ static void CheckMatherrIsolation(HMODULE Module)
     SetUserMatherr(NULL);
 }
 
+typedef int (__cdecl *PILOGB)(double);
+typedef int (__cdecl *PILOGBF)(float);
+
+static void CheckIlogb(HMODULE Module)
+{
+    PILOGB Ilogb = (PILOGB)(PVOID)RequireExport(Module, "ilogb");
+    PILOGB IlogbLong = (PILOGB)(PVOID)RequireExport(Module, "ilogbl");
+    PILOGBF IlogbFloat = (PILOGBF)(PVOID)RequireExport(Module, "ilogbf");
+
+    if (Ilogb)
+    {
+        ok_int(Ilogb(1.0), 0);
+        ok_int(Ilogb(8.0), 3);
+        ok_int(Ilogb(-8.0), 3);
+        ok_int(Ilogb(0.5), -1);
+        ok_int(Ilogb(DBL_MAX), 1023);
+        ok_int(Ilogb(DBL_MIN), -1022);
+        ok_int(Ilogb(DBL_MIN / 4.0), -1024);
+        ok_int(Ilogb(0.0), FP_ILOGB0);
+        ok_int(Ilogb(INFINITY), INT_MAX);
+        ok_int(Ilogb(NAN), FP_ILOGBNAN);
+    }
+    if (IlogbLong) ok_int(IlogbLong(8.0), 3);
+    if (IlogbFloat)
+    {
+        ok_int(IlogbFloat(8.0f), 3);
+        ok_int(IlogbFloat(0.25f), -2);
+        ok_int(IlogbFloat(FLT_MIN), -126);
+        ok_int(IlogbFloat(FLT_MIN / 2.0f), -127);
+        ok_int(IlogbFloat(0.0f), FP_ILOGB0);
+        ok_int(IlogbFloat(INFINITY), INT_MAX);
+        ok_int(IlogbFloat(NAN), FP_ILOGBNAN);
+    }
+}
+
 START_TEST(C99Math)
 {
     static const char *const AcoshNames[] = {"acosh", "acoshl"};
@@ -192,4 +228,5 @@ START_TEST(C99Math)
 
     CheckDomainErrors(Module);
     CheckMatherrIsolation(Module);
+    CheckIlogb(Module);
 }

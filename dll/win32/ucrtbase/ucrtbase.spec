@@ -85,7 +85,8 @@
 @ cdecl -norelay __CxxFrameHandler(ptr ptr ptr ptr)
 @ cdecl -norelay __CxxFrameHandler2(ptr ptr ptr ptr) __CxxFrameHandler
 @ cdecl -norelay __CxxFrameHandler3(ptr ptr ptr ptr) __CxxFrameHandler
-@ cdecl -stub -arch=win64 __CxxFrameHandler4(ptr long ptr ptr)
+@ cdecl -arch=x86_64 __CxxFrameHandler4(ptr long ptr ptr)
+@ cdecl -stub -arch=arm64 __CxxFrameHandler4(ptr long ptr ptr)
 @ stdcall -arch=i386 __CxxLongjmpUnwind(ptr)
 @ cdecl __CxxQueryExceptionSize()
 @ cdecl __CxxRegisterExceptionObject(ptr ptr)
@@ -212,7 +213,7 @@
 @ cdecl __unDName(ptr str long ptr ptr long)
 @ cdecl __unDNameEx(ptr str long ptr ptr ptr long)
 @ cdecl __uncaught_exception()
-@ cdecl -stub __uncaught_exceptions()
+@ cdecl __uncaught_exceptions()
 @ cdecl __wcserror(wstr)
 @ cdecl __wcserror_s(ptr long wstr)
 @ cdecl __wcsncnt(wstr long)
@@ -2418,8 +2419,8 @@
 @ cdecl getwc(ptr)
 @ cdecl getwchar()
 @ cdecl hypot(double double) _hypot
-@ cdecl -stub ilogb(double)
-@ cdecl -stub ilogbf(float)
+@ cdecl ilogb(double)
+@ cdecl ilogbf(float)
 @ cdecl ilogbl(double) ilogb
 @ cdecl -ret64 imaxabs(int64)
 @ cdecl -ret64 imaxdiv(int64 int64)

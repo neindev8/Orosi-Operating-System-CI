@@ -20,7 +20,7 @@
 
 #include "include/corecrt.h"
 
-#if defined(__x86_64__) && _MSVCR_VER>=140
+#if defined(__x86_64__) && (_MSVCR_VER>=140 || (defined(__UCRTSUPPORT__) && !defined(__arm64ec__)))
 
 #include <stdarg.h>
 #include "include/stdlib.h"
@@ -36,6 +36,40 @@
 WINE_DEFAULT_DEBUG_CHANNEL(seh);
 
 static DWORD fls_index;
+
+#ifdef __UCRTSUPPORT__
+/* ucrtbase has no thread attach hook for this slot: allocate it on first use and keep
+ * the try level biased by 2, so that a thread that never set it reads -2 */
+static INIT_ONCE fls_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK fls_alloc_once(INIT_ONCE *once, void *param, void **context)
+{
+    fls_index = FlsAlloc(NULL);
+    return fls_index != FLS_OUT_OF_INDEXES;
+}
+
+static int get_trylevel(void)
+{
+    if (!InitOnceExecuteOnce(&fls_once, fls_alloc_once, NULL, NULL)) return -2;
+    return (int)(INT_PTR)FlsGetValue(fls_index) - 2;
+}
+
+static void set_trylevel(int level)
+{
+    if (InitOnceExecuteOnce(&fls_once, fls_alloc_once, NULL, NULL))
+        FlsSetValue(fls_index, (void *)(INT_PTR)(level + 2));
+}
+#else
+static int get_trylevel(void)
+{
+    return (DWORD_PTR)FlsGetValue(fls_index);
+}
+
+static void set_trylevel(int level)
+{
+    FlsSetValue(fls_index, (void *)(DWORD_PTR)level);
+}
+#endif
 
 typedef struct
 {
@@ -385,7 +419,7 @@ static LONG CALLBACK cxx_rethrow_filter(PEXCEPTION_POINTERS eptrs, void *c)
     if (rec->ExceptionCode == CXX_EXCEPTION && !rec->ExceptionInformation[1] && !rec->ExceptionInformation[2])
         return EXCEPTION_EXECUTE_HANDLER;
 
-    FlsSetValue(fls_index, (void*)(DWORD_PTR)ctx->search_state);
+    set_trylevel(ctx->search_state);
     if (rec->ExceptionCode != CXX_EXCEPTION)
         return EXCEPTION_CONTINUE_SEARCH;
     if (rec->ExceptionInformation[1] == ctx->prev_rec->ExceptionInformation[1])
@@ -398,7 +432,7 @@ static void CALLBACK cxx_catch_cleanup(BOOL normal, void *c)
     cxx_catch_ctx *ctx = c;
     __CxxUnregisterExceptionObject(&ctx->frame_info, ctx->rethrow);
 
-    FlsSetValue(fls_index, (void*)(DWORD_PTR)ctx->unwind_state);
+    set_trylevel(ctx->unwind_state);
 }
 
 static void* WINAPI call_catch_block4(EXCEPTION_RECORD *rec)
@@ -426,7 +460,7 @@ static void* WINAPI call_catch_block4(EXCEPTION_RECORD *rec)
         {
             TRACE("detect rethrow: exception code: %lx\n", prev_rec->ExceptionCode);
             ctx.rethrow = TRUE;
-            FlsSetValue(fls_index, (void*)(DWORD_PTR)ctx.search_state);
+            set_trylevel(ctx.search_state);
 
             if (untrans_rec)
             {
@@ -444,7 +478,7 @@ static void* WINAPI call_catch_block4(EXCEPTION_RECORD *rec)
     }
     __FINALLY_CTX(cxx_catch_cleanup, &ctx)
 
-    FlsSetValue(fls_index, (void*)-2);
+    set_trylevel(-2);
     TRACE("handler returned %p, ret_addr[0] %#Ix, ret_addr[1] %#Ix.\n",
           ret_addr, rec->ExceptionInformation[8], rec->ExceptionInformation[9]);
 
@@ -683,8 +717,8 @@ EXCEPTION_DISPOSITION __cdecl __CxxFrameHandler4(EXCEPTION_RECORD *rec,
 
     TRACE("%p %Ix %p %p\n", rec, frame, context, dispatch);
 
-    trylevel = (DWORD_PTR)FlsGetValue(fls_index);
-    FlsSetValue(fls_index, (void*)-2);
+    trylevel = get_trylevel();
+    set_trylevel(-2);
 
     memset(&descr, 0, sizeof(descr));
     p = cxx_rva(*(UINT*)dispatch->HandlerData, dispatch->ImageBase);
@@ -750,6 +784,7 @@ EXCEPTION_DISPOSITION __cdecl __CxxFrameHandler4(EXCEPTION_RECORD *rec,
     return cxx_frame_handler4(rec, frame, context, dispatch, &descr, trylevel);
 }
 
+#ifndef __UCRTSUPPORT__
 BOOL msvcrt_init_handler4(void)
 {
     fls_index = FlsAlloc(NULL);
@@ -768,5 +803,7 @@ void msvcrt_free_handler4(void)
 {
     FlsFree(fls_index);
 }
+
+#endif /* !__UCRTSUPPORT__ */
 
 #endif

@@ -4,6 +4,7 @@
 # tests shared with cppstl_apitest run here against ucrtbase.dll itself.
 list(APPEND SOURCE
     atexit.cpp
+    cxxeh.cpp
     stdio.cpp
     ../cppstl/lengths.cpp
     ../cppstl/stdio_common.cpp
@@ -18,4 +19,10 @@ target_link_libraries(cppstl17_apitest cppstl17 cpprt)
 set_module_type(cppstl17_apitest win32cui)
 add_importlibs(cppstl17_apitest ucrtbase kernel32 ntdll)
 add_dependencies(cppstl17_apitest psdk)
+if(MSVC AND ARCH STREQUAL "amd64" AND NOT CMAKE_C_COMPILER_ID STREQUAL "Clang")
+    # The tree turns __CxxFrameHandler4 off; this test runs C++ exceptions through it, as
+    # code built with current MSVC does by default.
+    target_compile_options(cppstl17_apitest PRIVATE /d2FH4)
+    target_link_options(cppstl17_apitest PRIVATE /d2:-FH4)
+endif()
 add_rostests_file(TARGET cppstl17_apitest)

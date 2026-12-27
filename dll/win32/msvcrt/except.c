@@ -1103,6 +1103,16 @@ int* CDECL __processing_throw(void)
     return &msvcrt_get_thread_data()->processing_throw;
 }
 
+#ifdef __UCRTSUPPORT__
+/*********************************************************************
+ *  __uncaught_exceptions (UCRTBASE.@)
+ */
+int CDECL __uncaught_exceptions(void)
+{
+    return *__processing_throw();
+}
+#endif
+
 #endif /* _MSVCR_VER>=140 */
 
 #ifndef __i386__
