@@ -206,6 +206,7 @@ VOID ScmAutoStartServices(VOID);
 VOID ScmLoadSystemProfile(VOID);
 VOID ScmAutoShutdownServices(VOID);
 DWORD ScmStartService(PSERVICE Service,
+                      DWORD dwStartReason,
                       DWORD argc,
                       const PCWSTR* argv);
 

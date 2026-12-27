@@ -25,6 +25,14 @@ extern "C" {
 #define SERVICE_CONTINUE_PENDING	5
 #define SERVICE_PAUSE_PENDING	6
 #define SERVICE_PAUSED	7
+#define SERVICE_DYNAMIC_INFORMATION_LEVEL_START_REASON 1
+
+#define SERVICE_START_REASON_DEMAND 0x00000001
+#define SERVICE_START_REASON_AUTO 0x00000002
+#define SERVICE_START_REASON_TRIGGER 0x00000004
+#define SERVICE_START_REASON_RESTART_ON_FAILURE 0x00000008
+#define SERVICE_START_REASON_DELAYEDAUTO 0x00000010
+
 #define SERVICE_ACCEPT_STOP	1
 #define SERVICE_ACCEPT_PAUSE_CONTINUE	2
 #define SERVICE_ACCEPT_SHUTDOWN 4
@@ -599,6 +607,14 @@ QueryServiceConfig2W(
   _Out_writes_bytes_opt_(cbBufSize) LPBYTE lpBuffer,
   _In_ DWORD cbBufSize,
   _Out_ LPDWORD pcbBytesNeeded);
+
+_Must_inspect_result_
+BOOL
+WINAPI
+QueryServiceDynamicInformation(
+  _In_ SERVICE_STATUS_HANDLE hServiceStatus,
+  _In_ DWORD dwInfoLevel,
+  _Outptr_ PVOID *ppDynamicInfo);
 
 _Must_inspect_result_
 BOOL

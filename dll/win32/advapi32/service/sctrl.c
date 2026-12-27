@@ -52,6 +52,7 @@ typedef struct _ACTIVE_SERVICE
     BOOL bUnicode;
     BOOL bOwnProcess;
     DWORD dwServiceTag;
+    DWORD dwStartReason;
 } ACTIVE_SERVICE, *PACTIVE_SERVICE;
 
 
@@ -457,6 +458,8 @@ ScStartService(PACTIVE_SERVICE lpService,
     lpService->hServiceStatus = (SERVICE_STATUS_HANDLE)(ULONG_PTR)ControlPacket->hServiceStatus;
     /* Set the service tag */
     lpService->dwServiceTag = ControlPacket->dwServiceTag;
+    /* Remember why the service control manager started it */
+    lpService->dwStartReason = ControlPacket->dwStartReason;
 
     /* Build the arguments vector */
     if (lpService->bUnicode != FALSE)
@@ -1345,6 +1348,57 @@ done:
         SetLastError(dwError);
 
     return bRet;
+}
+
+
+/*
+ * @implemented
+ *
+ * The service control manager hands the start reason to the process in the start
+ * command, so the answer comes from this process' own table of started services.
+ */
+BOOL
+WINAPI
+QueryServiceDynamicInformation(
+    _In_ SERVICE_STATUS_HANDLE hServiceStatus,
+    _In_ DWORD dwInfoLevel,
+    _Outptr_ PVOID *ppDynamicInfo)
+{
+    PACTIVE_SERVICE Service = NULL;
+    PDWORD pdwReason;
+    DWORD i;
+
+    TRACE("QueryServiceDynamicInformation(%p %lu %p)\n",
+          hServiceStatus, dwInfoLevel, ppDynamicInfo);
+
+    for (i = 0; lpActiveServices != NULL && i < dwActiveServiceCount; i++)
+    {
+        if (lpActiveServices[i].hServiceStatus == hServiceStatus)
+        {
+            Service = &lpActiveServices[i];
+            break;
+        }
+    }
+
+    if (Service == NULL)
+    {
+        SetLastError(ERROR_SERVICE_NOT_IN_EXE);
+        return FALSE;
+    }
+
+    if (ppDynamicInfo == NULL || dwInfoLevel != SERVICE_DYNAMIC_INFORMATION_LEVEL_START_REASON)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    pdwReason = LocalAlloc(LMEM_FIXED, sizeof(DWORD));
+    if (pdwReason == NULL)
+        return FALSE;
+
+    *pdwReason = Service->dwStartReason;
+    *ppDynamicInfo = pdwReason;
+    return TRUE;
 }
 
 /* EOF */

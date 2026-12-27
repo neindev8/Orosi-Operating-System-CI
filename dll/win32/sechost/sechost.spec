@@ -173,7 +173,7 @@
 @ stdcall QueryServiceConfig2W(long long ptr long ptr) advapi32.QueryServiceConfig2W
 @ stdcall QueryServiceConfigA(long ptr long ptr) advapi32.QueryServiceConfigA
 @ stdcall QueryServiceConfigW(long ptr long ptr) advapi32.QueryServiceConfigW
-@ stub QueryServiceDynamicInformation
+@ stdcall QueryServiceDynamicInformation(long long ptr) advapi32.QueryServiceDynamicInformation
 @ stdcall QueryServiceObjectSecurity(long long ptr long ptr) advapi32.QueryServiceObjectSecurity
 @ stdcall QueryServiceStatus(long ptr) advapi32.QueryServiceStatus
 @ stdcall QueryServiceStatusEx(long long ptr long ptr) advapi32.QueryServiceStatusEx
