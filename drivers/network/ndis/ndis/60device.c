@@ -186,6 +186,55 @@ Ndis6ControlDemuxDispatch(
     return Status;
 }
 
+/* The driver object that owns a miniport adapter handle, or NULL if the handle
+ * is not one of the bridge's live NDIS 6 adapters.
+ *
+ * NdisRegisterDeviceEx is documented with a driver handle, but a miniport may
+ * equally pass the NdisMiniportAdapterHandle it received in
+ * MiniportInitializeEx, and real drivers do: the OpenVPN TAP driver
+ * (tap-windows6) registers its \Device\TAPxxx control device that way, from
+ * inside MiniportInitializeEx. Windows accepts it, so we must too. The handle
+ * is only dereferenced after it has matched a live adapter on AdapterListHead,
+ * so a handle that is neither a driver nor an adapter cannot fault here. */
+static
+PDRIVER_OBJECT
+Ndis6DriverObjectForAdapterHandle(
+    _In_ NDIS_HANDLE NdisHandle)
+{
+    PLIST_ENTRY         Entry;
+    PDRIVER_OBJECT      DriverObject = NULL;
+    KIRQL               OldIrql;
+    extern LIST_ENTRY   AdapterListHead;
+    extern KSPIN_LOCK   AdapterListLock;
+
+    if (NdisHandle == NULL)
+        return NULL;
+
+    KeAcquireSpinLock(&AdapterListLock, &OldIrql);
+    for (Entry = AdapterListHead.Flink;
+         Entry != &AdapterListHead;
+         Entry = Entry->Flink)
+    {
+        PLOGICAL_ADAPTER    Adapter =
+            CONTAINING_RECORD(Entry, LOGICAL_ADAPTER, ListEntry);
+        PNDIS6_ADAPTER_EXT  Ext;
+
+        if ((NDIS_HANDLE)Adapter != NdisHandle)
+            continue;
+
+        if (Adapter->IsNdis6)
+        {
+            Ext = NDIS6_EXT(Adapter);
+            if (Ext != NULL && Ext->DriverBlock != NULL)
+                DriverObject = Ext->DriverBlock->DriverObject;
+        }
+        break;
+    }
+    KeReleaseSpinLock(&AdapterListLock, OldIrql);
+
+    return DriverObject;
+}
+
 NDIS_STATUS
 NTAPI
 NdisRegisterDeviceEx(
@@ -269,6 +318,11 @@ NdisRegisterDeviceEx(
         }
         KeReleaseSpinLock(&g_Ndis6FilterDriverListLock, OldIrql);
     }
+
+    /* Still nothing: the handle may be a miniport adapter handle rather than
+     * a driver handle. Resolve it through the adapter that owns it. */
+    if (DriverObject == NULL)
+        DriverObject = Ndis6DriverObjectForAdapterHandle(NdisHandle);
 
     if (DriverObject == NULL)
         return NDIS_STATUS_NOT_SUPPORTED;

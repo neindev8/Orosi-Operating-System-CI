@@ -142,6 +142,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ndis/NdisProcessorGroup.c
     ndis/NdisLegacyHelpers.c
     ndis/NdisMiniportCharacteristics.c
+    ndis/NdisRegisterDeviceEx.c
     netio/NetioIpHelper.c
     npfs/NpfsConnect.c
     npfs/NpfsCreate.c
