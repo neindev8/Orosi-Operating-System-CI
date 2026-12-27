@@ -1493,8 +1493,6 @@ DriverEntry(
     KeInitializeSpinLock(&InterfaceListLock);
 
     /* Initialize network level protocol subsystem */
-    TiNsiRegister();
-
     IPStartup(RegistryPath);
 
     /* Initialize transport level protocol subsystems */
@@ -1581,6 +1579,11 @@ DriverEntry(
     KeSetTimerEx(&IPTimer, DueTime, IP_TIMEOUT, &IPTimeoutDpc);
     DueTime.QuadPart = -(LONGLONG)NB_FAST_TIMEOUT * 10000;
     KeSetTimerEx(&NeighborTimer, DueTime, NB_FAST_TIMEOUT, &NeighborTimeoutDpc);
+
+    /* Offer the NSI tables last: registering a table lets netio read it at once (its interface
+       table copy is refreshed from a worker), and the IPv6 tables need the TCP/IP core started
+       above. Changes before this point are not lost: the first read sees the current state. */
+    TiNsiRegister();
 
     TI_DbgPrint(MAX_TRACE, ("[TCPIP, DriverEntry] Finished\n"));
 
