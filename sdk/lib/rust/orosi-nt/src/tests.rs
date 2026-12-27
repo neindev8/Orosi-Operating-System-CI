@@ -30,8 +30,9 @@ fn boxes_allocate_and_free() {
     {
         let a = NonPagedBox::try_new(&p, T, None, 7u32).unwrap();
         let b = PagedBox::try_new(&p, T, None, [1u8, 2, 3, 4]).unwrap();
+        let b = (b, &p);
         assert_eq!(*a, 7);
-        assert_eq!(b[2], 3);
+        assert_eq!(b.0.get(b.1)[2], 3);
         assert_eq!(model::live_blocks(), 2);
     }
     assert_eq!(model::live_blocks(), 0);
@@ -109,15 +110,39 @@ fn lock_taken_at_dispatch_restores_dispatch() {
 }
 
 #[test]
-fn paged_drop_at_dispatch_leaks_instead_of_freeing() {
+fn paged_drop_at_dispatch_touches_nothing() {
+    static DROPS: AtomicUsize = AtomicUsize::new(0);
+    struct D(#[allow(dead_code)] u32);
+    impl Drop for D {
+        fn drop(&mut self) {
+            DROPS.fetch_add(1, Ordering::SeqCst);
+        }
+    }
     let p = passive();
-    let b = PagedBox::try_new(&p, T, None, 1u32).unwrap();
+    let budget = PoolBudget::new(64);
+    let b = PagedBox::try_new(&p, T, Some(&budget), D(1)).unwrap();
     let before = paged_leaked();
     model::set_irql(2);
     drop(b);
     model::set_irql(0);
-    assert_eq!(paged_leaked(), before + 1);
+    assert_eq!(paged_leaked(), before + 1, "kept and counted");
+    assert_eq!(DROPS.load(Ordering::SeqCst), 0, "no destructor on paged memory at DISPATCH");
+    assert_eq!(budget.used(), 4, "the charge stays with the kept block");
     assert_eq!(model::paged_at_high(), 0);
+}
+
+#[test]
+fn paged_drop_at_passive_runs_the_destructor() {
+    static DROPS: AtomicUsize = AtomicUsize::new(0);
+    struct D(#[allow(dead_code)] u32);
+    impl Drop for D {
+        fn drop(&mut self) {
+            DROPS.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    let p = passive();
+    drop(PagedBox::try_new(&p, T, None, D(1)).unwrap());
+    assert_eq!(DROPS.load(Ordering::SeqCst), 1);
 }
 
 #[test]

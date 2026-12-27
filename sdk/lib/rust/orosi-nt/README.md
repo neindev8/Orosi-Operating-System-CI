@@ -9,7 +9,7 @@ License GPL-3.0-or-later.
 
 | Module | Contents |
 |---|---|
-| `pool` | `NonPagedBox<T>` (`NonPagedPoolNx`), `PagedBox<T>` (`PagedPool`), `Tag`, `PoolBudget`. Allocation is fallible: `Err(AllocError)` when the pool or the budget is spent, never an abort. |
+| `pool` | `NonPagedBox<T>` (`NonPagedPoolNx`, `Deref`), `PagedBox<T>` (`PagedPool`; creating and reading it need an APC-or-lower token: `get(&Irql)` / `get_mut`, no `Deref`), `Tag`, `PoolBudget`. Allocation is fallible: `Err(AllocError)` when the pool or the budget is spent, never an abort. |
 | `irql` | `Irql<Passive/Apc/Dispatch>` tokens. Paged allocation needs a token of level APC or lower. |
 | `lock` | `SpinLock<T>` over `KSPIN_LOCK`. `lock(&mut Irql<L>)` raises to DISPATCH_LEVEL; the guard offers an `Irql<Dispatch>` and restores the old level on drop. |
 | `refcount` | `PoolArc<T>` (counted nonpaged object, destroyed deterministically with the last handle) and `ObjRef` (one reference of an Object Manager object). |
@@ -47,13 +47,18 @@ All unsafe code is in four places; each block carries a `// SAFETY:` comment (cl
 
 Everything else (`PoolArc`, boxes, `SpinLock`) is safe to use.
 
-Known limits: `PagedBox` dropped above APC_LEVEL keeps the block and counts it in `pool::paged_leaked()`
-instead of freeing (a paged free there is a bug check); the check in a correct driver is that the counter
-stays 0. No WDF/KMDF client, no event/wait wrappers, no IRQL raise API other than the spin lock.
+Known limits:
+* `PagedBox` dropped above APC_LEVEL does not touch the block at all (no destructor, no free): it keeps it, keeps
+  the budget charge and counts it in `pool::paged_leaked()`. In a correct driver the counter stays 0.
+* A `SpinLock` must live in nonpaged memory (a static, a `NonPagedBox`, a stack or a `PoolArc`). That is a
+  rule, not a type check: `PagedBox<SpinLock<T>>` compiles and would raise the level on paged memory. Do not
+  build it; a review checks for it.
+* `NetioRsSelfTest` is exported by every `netio.sys` that has Rust. It is a bring-up export; it goes when the
+  first real Rust component in netio replaces it as the proof. No WDF/KMDF client, no event/wait wrappers, no IRQL raise API other than the spin lock.
 
 ## Tests
 
 * `cargo test --features host` (any host): model of the kernel in `sys.rs` (pool counters, IRQL, lock state);
-  12 unit tests and 2 `compile_fail` doc tests.
+  13 unit tests and 3 `compile_fail` doc tests.
 * `drivers/network/netio/rust`: `NetioRsSelfTest` runs the same checks inside the real kernel; the kmtest
   `NetioRs` (modules/rostests/kmtests/netio/rust) loads a driver that calls it through the `netio` export.

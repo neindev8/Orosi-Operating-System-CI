@@ -16,6 +16,17 @@
 //! let _ = PagedBox::try_new(g.irql(), Tag::new(*b"Test"), None, 1u32);
 //! ```
 //!
+//! nor does reading a `PagedBox` from inside the lock:
+//!
+//! ```compile_fail
+//! use orosi_nt::{Irql, Passive, PagedBox, SpinLock, Tag};
+//! let mut p = unsafe { Irql::<Passive>::assume() };
+//! let b = PagedBox::try_new(&p, Tag::new(*b"Test"), None, 1u32).unwrap();
+//! let lock = SpinLock::new(());
+//! let g = lock.lock(&mut p);
+//! let _ = b.get(g.irql());
+//! ```
+//!
 //! and neither does using the original token while the lock is held:
 //!
 //! ```compile_fail

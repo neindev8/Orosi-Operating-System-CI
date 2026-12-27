@@ -145,19 +145,6 @@ macro_rules! pool_box {
             }
         }
 
-        impl<T> Deref for $name<'_, T> {
-            type Target = T;
-            fn deref(&self) -> &T {
-                // SAFETY: `ptr` is a live, initialized block owned by this box.
-                unsafe { self.ptr.as_ref() }
-            }
-        }
-        impl<T> DerefMut for $name<'_, T> {
-            fn deref_mut(&mut self) -> &mut T {
-                // SAFETY: unique access through `&mut self`.
-                unsafe { self.ptr.as_mut() }
-            }
-        }
         // SAFETY: the box owns its `T`.
         unsafe impl<T: Send> Send for $name<'_, T> {}
         // SAFETY: shared access to the box is shared access to `T`.
@@ -165,10 +152,8 @@ macro_rules! pool_box {
 
         impl<T> Drop for $name<'_, T> {
             fn drop(&mut self) {
-                let free: fn(&mut Self) -> bool = $free;
-                // SAFETY: `ptr` holds an initialized T that this box owns.
-                unsafe { core::ptr::drop_in_place(self.ptr.as_ptr()) };
-                if free(self) {
+                let release: fn(&mut Self) -> bool = $free;
+                if release(self) {
                     if let Some(b) = self.budget {
                         b.release(size_of::<T>());
                     }
@@ -182,11 +167,29 @@ pool_box!(
     /// One `T` in `NonPagedPoolNx`.
     NonPagedBox, NON_PAGED_POOL_NX, AtMostDispatch,
     |b| {
-        // SAFETY: block came from `pool_alloc` with this tag; freed once (Drop).
-        unsafe { sys::pool_free(b.ptr.as_ptr() as *mut u8, b.tag.value()) };
+        // SAFETY: the block holds an initialized T that this box owns; it came from `pool_alloc` with
+        // this tag and is freed once (Drop).
+        unsafe {
+            core::ptr::drop_in_place(b.ptr.as_ptr());
+            sys::pool_free(b.ptr.as_ptr() as *mut u8, b.tag.value());
+        }
         true
     }
 );
+
+impl<T> Deref for NonPagedBox<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        // SAFETY: `ptr` is a live, initialized block owned by this box; nonpaged memory is always resident.
+        unsafe { self.ptr.as_ref() }
+    }
+}
+impl<T> DerefMut for NonPagedBox<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        // SAFETY: unique access through `&mut self`.
+        unsafe { self.ptr.as_mut() }
+    }
+}
 
 static PAGED_LEAKED: AtomicUsize = AtomicUsize::new(0);
 
@@ -201,13 +204,33 @@ pool_box!(
     /// not allowed; such a drop keeps the block and counts it in [`paged_leaked`] instead of corrupting.
     PagedBox, PAGED_POOL, AtMostApc,
     |b| {
+        // The check comes first: above APC_LEVEL the block may be paged out, so neither the value's
+        // destructor nor the free may touch it. The block and the budget charge are kept.
         if sys::current_irql() > 1 {
             PAGED_LEAKED.fetch_add(1, Ordering::Relaxed);
             false
         } else {
-            // SAFETY: as above, at an IRQL where paged pool may be freed.
-            unsafe { sys::pool_free(b.ptr.as_ptr() as *mut u8, b.tag.value()) };
+            // SAFETY: at an IRQL where paged pool may be touched; the block holds an initialized T that
+            // this box owns, came from `pool_alloc` with this tag and is freed once.
+            unsafe {
+                core::ptr::drop_in_place(b.ptr.as_ptr());
+                sys::pool_free(b.ptr.as_ptr() as *mut u8, b.tag.value());
+            }
             true
         }
     }
 );
+
+impl<T> PagedBox<'_, T> {
+    /// Shared access to the value. Reading paged memory needs a token of level APC or lower, so a
+    /// `PagedBox` held inside a spin lock or a DPC cannot be read there.
+    pub fn get<L: AtMostApc>(&self, _irql: &Irql<L>) -> &T {
+        // SAFETY: `ptr` is a live, initialized block owned by this box; the token proves the level.
+        unsafe { self.ptr.as_ref() }
+    }
+    /// Unique access to the value, under the same level rule as [`PagedBox::get`].
+    pub fn get_mut<L: AtMostApc>(&mut self, _irql: &Irql<L>) -> &mut T {
+        // SAFETY: unique access through `&mut self`; the token proves the level.
+        unsafe { self.ptr.as_mut() }
+    }
+}

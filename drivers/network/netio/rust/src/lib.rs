@@ -44,7 +44,7 @@ fn run() -> u32 {
         _ => return 2,
     }
     match PagedBox::try_new(&irql, TAG, None, 0x1234_5678u32) {
-        Ok(b) if *b == 0x1234_5678 => {}
+        Ok(b) if *b.get(&irql) == 0x1234_5678 => {}
         _ => return 3,
     }
 
