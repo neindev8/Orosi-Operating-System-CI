@@ -774,6 +774,10 @@ if(ARCH STREQUAL "amd64")
         ntos_ke/amd64/KeSystemCallInt2E_user.c)
 endif()
 
+if(LIBERNT_NETIO_RUST)
+    list(APPEND KMTEST_SOURCE netio/rust/netio_rs_user.c)
+endif()
+
 add_executable(kmtest ${KMTEST_SOURCE})
 set_module_type(kmtest win32cui)
 target_link_libraries(kmtest uuid ${PSEH_LIB})
@@ -781,6 +785,9 @@ target_link_libraries(kmtest uuid ${PSEH_LIB})
 # NT 5.x systems without Filter Manager.
 add_importlibs(kmtest advapi32 ws2_32 iphlpapi setupapi newdev fwpuclnt user32 msvcrt kernel32 ntdll)
 target_compile_definitions(kmtest PRIVATE KMT_USER_MODE NTDDI_VERSION=${REACTOS_TARGET_NTDDI})
+if(LIBERNT_NETIO_RUST)
+    target_compile_definitions(kmtest PRIVATE KMT_NETIO_RS)
+endif()
 #add_pch(kmtest include/kmt_test.h)
 add_rostests_file(TARGET kmtest)
 configure_file(ntos_po/kmtest_pofx.inf kmtest_pofx.inf COPYONLY)
@@ -828,6 +835,9 @@ add_dependencies(kmtest_drivers
     ccpinmappeddata_drv
     ccpinread_drv
     ccsetfilesizes_drv)
+if(LIBERNT_NETIO_RUST)
+    add_dependencies(kmtest_drivers netiors_drv)
+endif()
 
 add_custom_target(kmtest_all)
 add_dependencies(kmtest_all kmtest_drivers kmtest)
