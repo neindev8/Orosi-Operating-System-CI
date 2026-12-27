@@ -7,9 +7,11 @@
 
 #include <ntifs.h>
 #include <netiodef.h>
+#define NSIKM_STORE_CALLS
 #include <nsikm.h>
 
 #define TAG_NSI 'tSsN'
+#define TAG_NSI_TABLE 'bTsN'
 
 typedef struct _NSI_PROVIDER
 {
@@ -33,6 +35,10 @@ static KSPIN_LOCK NsiProviderLock;
 static LIST_ENTRY NsiZombieList;
 static BOOLEAN NsiReady;
 
+static LIST_ENTRY NsiKmCallbackList;
+static ERESOURCE NsiKmCallbackLock;
+static volatile LONG NsiKmCallbackCount;
+
 static IO_CSQ_INSERT_IRP NsiCsqInsertIrp;
 static IO_CSQ_REMOVE_IRP NsiCsqRemoveIrp;
 static IO_CSQ_PEEK_NEXT_IRP NsiCsqPeekNextIrp;
@@ -40,12 +46,21 @@ static IO_CSQ_ACQUIRE_LOCK NsiCsqAcquireLock;
 static IO_CSQ_RELEASE_LOCK NsiCsqReleaseLock;
 static IO_CSQ_COMPLETE_CANCELED_IRP NsiCsqCompleteCanceledIrp;
 
+static VOID
+NsiQueueKmCallbacks(
+    _In_ PNSI_PROVIDER Provider,
+    _In_ NSI_CHANGE_TYPE Type,
+    _In_reads_bytes_opt_(KeySize) const VOID *Key,
+    _In_ ULONG KeySize);
+
 VOID
 NsiInitialize(VOID)
 {
     InitializeListHead(&NsiProviderList);
     InitializeListHead(&NsiZombieList);
     KeInitializeSpinLock(&NsiProviderLock);
+    InitializeListHead(&NsiKmCallbackList);
+    ExInitializeResourceLite(&NsiKmCallbackLock);
     NsiReady = TRUE;
 }
 
@@ -362,16 +377,13 @@ NsiNotifyChange(
     _In_reads_bytes_opt_(KeySize) const VOID *Key,
     _In_ ULONG KeySize)
 {
-    UNREFERENCED_PARAMETER(Type);
-    UNREFERENCED_PARAMETER(Key);
-    UNREFERENCED_PARAMETER(KeySize);
-
     if (!NsiReferenceRegisteredProvider(Provider))
         return;
     /* The completion is the news; Information carries the table's change sequence, which starts at 1 */
     NsiDrainPendingIrps(Provider, NULL, STATUS_SUCCESS,
                         (ULONG_PTR)InterlockedIncrement(&Provider->Sequence),
                         NsiCountPendingIrps(Provider));
+    NsiQueueKmCallbacks(Provider, Type, Key, KeySize);
     NsiDereferenceProvider(Provider);
 }
 
@@ -595,4 +607,429 @@ NsiGetParameterKm(
     }
     NsiDereferenceProvider(Provider);
     return Status;
+}
+
+/* ---- Store calls imported by other drivers ----
+ * Drivers written for Windows also call these at DISPATCH_LEVEL, for instance
+ * under their own spin lock. The providers behind the store read their rows
+ * from pageable code, so above APC_LEVEL the calls fail with
+ * STATUS_NOT_SUPPORTED instead of reaching a provider. */
+
+static BOOLEAN
+NsiProvidersReachable(VOID)
+{
+    return KeGetCurrentIrql() <= APC_LEVEL;
+}
+
+NTSTATUS
+NTAPI
+NsiGetParameter(
+    _In_ ULONG Store,
+    _In_ const NPI_MODULEID *Module,
+    _In_ ULONG Table,
+    _In_reads_bytes_(KeySize) const VOID *Key,
+    _In_ ULONG KeySize,
+    _In_ ULONG ParamType,
+    _Out_writes_bytes_(DataSize) PVOID Data,
+    _In_ ULONG DataSize,
+    _In_ ULONG DataOffset)
+{
+    if (Module == NULL || Data == NULL || (Key == NULL && KeySize != 0))
+        return STATUS_INVALID_PARAMETER;
+    if (!NsiProvidersReachable())
+        return STATUS_NOT_SUPPORTED;
+    return NsiGetParameterKm(Module, Table, Store, Key, KeySize, ParamType, DataOffset, Data, DataSize);
+}
+
+NTSTATUS
+NTAPI
+NsiGetAllParameters(
+    _In_ ULONG Store,
+    _In_ const NPI_MODULEID *Module,
+    _In_ ULONG Table,
+    _In_reads_bytes_(KeySize) const VOID *Key,
+    _In_ ULONG KeySize,
+    _Out_writes_bytes_opt_(RwSize) PVOID Rw,
+    _In_ ULONG RwSize,
+    _Out_writes_bytes_opt_(DynamicSize) PVOID Dynamic,
+    _In_ ULONG DynamicSize,
+    _Out_writes_bytes_opt_(StaticSize) PVOID Static,
+    _In_ ULONG StaticSize)
+{
+    NSI_ROW_SIZES Sizes;
+
+    if (Module == NULL || (Key == NULL && KeySize != 0))
+        return STATUS_INVALID_PARAMETER;
+    if (!NsiProvidersReachable())
+        return STATUS_NOT_SUPPORTED;
+    /* A section is asked for when both its buffer and its size are given */
+    Sizes.Key = KeySize;
+    Sizes.Rw = Rw != NULL ? RwSize : 0;
+    Sizes.Dynamic = Dynamic != NULL ? DynamicSize : 0;
+    Sizes.Static = Static != NULL ? StaticSize : 0;
+    return NsiGetAllParametersKm(Module, Table, &Sizes, Store, Key, KeySize, Rw, Dynamic, Static);
+}
+
+NTSTATUS
+NTAPI
+NsiSetAllParameters(
+    _In_ ULONG Store,
+    _In_ ULONG Action,
+    _In_ const NPI_MODULEID *Module,
+    _In_ ULONG Table,
+    _In_reads_bytes_(KeySize) const VOID *Key,
+    _In_ ULONG KeySize,
+    _In_reads_bytes_(RwSize) const VOID *Rw,
+    _In_ ULONG RwSize)
+{
+    PNSI_PROVIDER Provider;
+
+    UNREFERENCED_PARAMETER(Store);
+    UNREFERENCED_PARAMETER(Action);
+    UNREFERENCED_PARAMETER(Key);
+    UNREFERENCED_PARAMETER(KeySize);
+    UNREFERENCED_PARAMETER(Rw);
+    UNREFERENCED_PARAMETER(RwSize);
+
+    if (Module == NULL)
+        return STATUS_INVALID_PARAMETER;
+    /* The store has no write path for providers yet: report a known table as read-only */
+    Provider = NsiReferenceProvider(Module, Table);
+    if (Provider == NULL)
+        return STATUS_NOT_FOUND;
+    NsiDereferenceProvider(Provider);
+    return STATUS_NOT_SUPPORTED;
+}
+
+VOID
+NTAPI
+NsiFreeTable(
+    _In_opt_ PVOID Keys,
+    _In_opt_ PVOID Rw,
+    _In_opt_ PVOID Dynamic,
+    _In_opt_ PVOID Static)
+{
+    if (Keys != NULL)
+        ExFreePoolWithTag(Keys, TAG_NSI_TABLE);
+    if (Rw != NULL)
+        ExFreePoolWithTag(Rw, TAG_NSI_TABLE);
+    if (Dynamic != NULL)
+        ExFreePoolWithTag(Dynamic, TAG_NSI_TABLE);
+    if (Static != NULL)
+        ExFreePoolWithTag(Static, TAG_NSI_TABLE);
+}
+
+static NTSTATUS
+NsiAllocateSection(
+    _In_ PVOID *Out,
+    _In_ ULONG RowSize,
+    _In_ ULONG Rows,
+    _Outptr_result_maybenull_ PVOID *Section)
+{
+    SIZE_T Bytes;
+
+    *Section = NULL;
+    if (Out == NULL || RowSize == 0)
+        return STATUS_SUCCESS;
+    Bytes = (SIZE_T)RowSize * Rows;
+    if (Bytes == 0)
+        return STATUS_SUCCESS;
+    *Section = ExAllocatePoolWithTag(NonPagedPool, Bytes, TAG_NSI_TABLE);
+    if (*Section == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlZeroMemory(*Section, Bytes);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+NsiAllocateAndGetTable(
+    _In_ ULONG Store,
+    _In_ const NPI_MODULEID *Module,
+    _In_ ULONG Table,
+    _Outptr_opt_result_maybenull_ PVOID *Keys,
+    _In_ ULONG KeySize,
+    _Outptr_opt_result_maybenull_ PVOID *Rw,
+    _In_ ULONG RwSize,
+    _Outptr_opt_result_maybenull_ PVOID *Dynamic,
+    _In_ ULONG DynamicSize,
+    _Outptr_opt_result_maybenull_ PVOID *Static,
+    _In_ ULONG StaticSize,
+    _Out_ PULONG Count,
+    _In_ ULONG Flags)
+{
+    NSI_ENUMERATE_REQUEST Request;
+    NSI_ROW_SIZES Sizes;
+    PVOID Section[4];
+    ULONG Rows, Attempt;
+    NTSTATUS Status;
+
+    UNREFERENCED_PARAMETER(Flags);
+
+    if (Keys != NULL) *Keys = NULL;
+    if (Rw != NULL) *Rw = NULL;
+    if (Dynamic != NULL) *Dynamic = NULL;
+    if (Static != NULL) *Static = NULL;
+    if (Count == NULL || Module == NULL)
+        return STATUS_INVALID_PARAMETER;
+    *Count = 0;
+    if (!NsiProvidersReachable())
+        return STATUS_NOT_SUPPORTED;
+
+    Sizes.Key = Keys != NULL ? KeySize : 0;
+    Sizes.Rw = Rw != NULL ? RwSize : 0;
+    Sizes.Dynamic = Dynamic != NULL ? DynamicSize : 0;
+    Sizes.Static = Static != NULL ? StaticSize : 0;
+
+    /* Size the table, then read it. Rows can appear between the two calls,
+     * so read with some slack and retry a few times if it still grew. */
+    for (Attempt = 0; Attempt < 4; Attempt++)
+    {
+        RtlZeroMemory(&Request, sizeof(Request));
+        Request.FirstArg = Store;
+        Status = NsiEnumerateAllParametersKm(Module, Table, &Sizes, &Request);
+        if (Status != STATUS_SUCCESS && Status != STATUS_BUFFER_OVERFLOW)
+            return Status;
+        if (Request.Count == 0)
+            return STATUS_SUCCESS;
+        if (Request.Count > MAXULONG - 16)
+            return STATUS_INSUFFICIENT_RESOURCES;
+        Rows = Request.Count + 16;
+
+        RtlZeroMemory(Section, sizeof(Section));
+        Status = NsiAllocateSection(Keys, Sizes.Key, Rows, &Section[0]);
+        if (NT_SUCCESS(Status))
+            Status = NsiAllocateSection(Rw, Sizes.Rw, Rows, &Section[1]);
+        if (NT_SUCCESS(Status))
+            Status = NsiAllocateSection(Dynamic, Sizes.Dynamic, Rows, &Section[2]);
+        if (NT_SUCCESS(Status))
+            Status = NsiAllocateSection(Static, Sizes.Static, Rows, &Section[3]);
+        if (!NT_SUCCESS(Status))
+        {
+            NsiFreeTable(Section[0], Section[1], Section[2], Section[3]);
+            return Status;
+        }
+
+        RtlZeroMemory(&Request, sizeof(Request));
+        Request.FirstArg = Store;
+        Request.KeyData = Section[0];
+        Request.RwData = Section[1];
+        Request.DynamicData = Section[2];
+        Request.StaticData = Section[3];
+        Request.Count = Rows;
+        Status = NsiEnumerateAllParametersKm(Module, Table, &Sizes, &Request);
+        if (Status == STATUS_SUCCESS && Request.Count <= Rows)
+        {
+            if (Request.Count == 0)
+            {
+                NsiFreeTable(Section[0], Section[1], Section[2], Section[3]);
+                return STATUS_SUCCESS;
+            }
+            if (Keys != NULL) *Keys = Section[0];
+            if (Rw != NULL) *Rw = Section[1];
+            if (Dynamic != NULL) *Dynamic = Section[2];
+            if (Static != NULL) *Static = Section[3];
+            *Count = Request.Count;
+            return STATUS_SUCCESS;
+        }
+        NsiFreeTable(Section[0], Section[1], Section[2], Section[3]);
+        if (Status != STATUS_BUFFER_OVERFLOW && Status != STATUS_SUCCESS)
+            return Status;
+    }
+    return STATUS_BUFFER_OVERFLOW;
+}
+
+/* ---- Change callbacks for kernel callers ----
+ * A callback runs at PASSIVE_LEVEL with the registration list held shared,
+ * so a callback must not deregister itself. Deregistration takes the list
+ * exclusively, which waits for running callbacks to return. */
+
+typedef struct _NSI_KM_CALLBACK
+{
+    LIST_ENTRY ListEntry;
+    NPI_MODULEID Module;
+    ULONG Table;
+    PNSI_CHANGE_CALLBACK Callback;
+    PVOID Context;
+} NSI_KM_CALLBACK, *PNSI_KM_CALLBACK;
+
+typedef struct _NSI_KM_EVENT
+{
+    WORK_QUEUE_ITEM Work;
+    NPI_MODULEID Module;
+    ULONG Table;
+    ULONG Type;
+    ULONG KeySize;
+    UCHAR Key[ANYSIZE_ARRAY];
+} NSI_KM_EVENT, *PNSI_KM_EVENT;
+
+static ULONG
+NsiMibNotificationType(
+    _In_ NSI_CHANGE_TYPE Type)
+{
+    switch (Type)
+    {
+        case NsiChangeAdd: return 1;    /* MibAddInstance */
+        case NsiChangeDelete: return 2; /* MibDeleteInstance */
+        default: return 0;              /* MibParameterNotification */
+    }
+}
+
+static VOID
+NsiCallKmCallbacks(
+    _In_ const NPI_MODULEID *Module,
+    _In_ ULONG Table,
+    _In_ ULONG Type,
+    _In_reads_bytes_opt_(KeySize) const VOID *Key,
+    _In_ ULONG KeySize)
+{
+    NSI_CHANGE_KEY ChangeKey;
+    NSI_CHANGE_PARAMETER Parameter;
+    PLIST_ENTRY Entry;
+
+    PAGED_CODE();
+
+    ChangeKey.Key = (PVOID)Key;
+    ChangeKey.KeyLength = Key != NULL ? KeySize : 0;
+    RtlZeroMemory(&Parameter, sizeof(Parameter));
+    Parameter.ParameterOffset = NSI_CHANGE_WHOLE_ROW;
+
+    KeEnterCriticalRegion();
+    ExAcquireResourceSharedLite(&NsiKmCallbackLock, TRUE);
+    for (Entry = NsiKmCallbackList.Flink; Entry != &NsiKmCallbackList; Entry = Entry->Flink)
+    {
+        PNSI_KM_CALLBACK Registration = CONTAINING_RECORD(Entry, NSI_KM_CALLBACK, ListEntry);
+
+        if (Registration->Table == Table && NsiModuleEqual(&Registration->Module, Module))
+            Registration->Callback(Registration->Context, &ChangeKey, &Parameter, Type);
+    }
+    ExReleaseResourceLite(&NsiKmCallbackLock);
+    KeLeaveCriticalRegion();
+}
+
+static VOID NTAPI
+NsiKmEventWorker(
+    _In_ PVOID Parameter)
+{
+    PNSI_KM_EVENT Event = Parameter;
+
+    NsiCallKmCallbacks(&Event->Module, Event->Table, Event->Type,
+                       Event->KeySize != 0 ? Event->Key : NULL, Event->KeySize);
+    ExFreePoolWithTag(Event, TAG_NSI);
+}
+
+/* Called by NsiNotifyChange at IRQL <= DISPATCH_LEVEL */
+static VOID
+NsiQueueKmCallbacks(
+    _In_ PNSI_PROVIDER Provider,
+    _In_ NSI_CHANGE_TYPE Type,
+    _In_reads_bytes_opt_(KeySize) const VOID *Key,
+    _In_ ULONG KeySize)
+{
+    PNSI_KM_EVENT Event;
+
+    if (NsiKmCallbackCount == 0)
+        return;
+    if (Key == NULL || KeySize > 256)
+        KeySize = 0;
+    Event = ExAllocatePoolWithTag(NonPagedPool, FIELD_OFFSET(NSI_KM_EVENT, Key) + max(KeySize, 1), TAG_NSI);
+    if (Event == NULL)
+        return;
+    Event->Module = Provider->Module;
+    Event->Table = Provider->Table;
+    Event->Type = NsiMibNotificationType(Type);
+    Event->KeySize = KeySize;
+    if (KeySize != 0)
+        RtlCopyMemory(Event->Key, Key, KeySize);
+    /* Always through a work item: the provider may hold its own locks here */
+    ExInitializeWorkItem(&Event->Work, NsiKmEventWorker, Event);
+    ExQueueWorkItem(&Event->Work, DelayedWorkQueue);
+}
+
+NTSTATUS
+NTAPI
+NsiRegisterChangeNotification(
+    _In_ const NPI_MODULEID *Module,
+    _In_ ULONG Table,
+    _In_ PNSI_CHANGE_CALLBACK Callback,
+    _In_ BOOLEAN InitialNotification,
+    _In_opt_ PVOID Context,
+    _Out_ PHANDLE Handle)
+{
+    PNSI_KM_CALLBACK Registration;
+    NSI_CHANGE_KEY NoKey;
+    NSI_CHANGE_PARAMETER Parameter;
+
+    PAGED_CODE();
+
+    if (Handle == NULL)
+        return STATUS_INVALID_PARAMETER;
+    *Handle = NULL;
+    if (Module == NULL || Callback == NULL)
+        return STATUS_INVALID_PARAMETER;
+    if (!NsiReady)
+        return STATUS_DEVICE_NOT_READY;
+    Registration = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Registration), TAG_NSI);
+    if (Registration == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Registration->Module = *Module;
+    Registration->Table = Table;
+    Registration->Callback = Callback;
+    Registration->Context = Context;
+
+    KeEnterCriticalRegion();
+    ExAcquireResourceExclusiveLite(&NsiKmCallbackLock, TRUE);
+    InsertTailList(&NsiKmCallbackList, &Registration->ListEntry);
+    InterlockedIncrement(&NsiKmCallbackCount);
+    ExReleaseResourceLite(&NsiKmCallbackLock);
+    KeLeaveCriticalRegion();
+
+    *Handle = (HANDLE)Registration;
+    if (InitialNotification)
+    {
+        NoKey.Key = NULL;
+        NoKey.KeyLength = 0;
+        RtlZeroMemory(&Parameter, sizeof(Parameter));
+        Parameter.ParameterOffset = NSI_CHANGE_WHOLE_ROW;
+        Callback(Context, &NoKey, &Parameter, 3 /* MibInitialNotification */);
+    }
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+NsiDeregisterChangeNotification(
+    _In_ const NPI_MODULEID *Module,
+    _In_ ULONG Table,
+    _In_ HANDLE Handle)
+{
+    PLIST_ENTRY Entry;
+    PNSI_KM_CALLBACK Found = NULL;
+
+    PAGED_CODE();
+    UNREFERENCED_PARAMETER(Module);
+    UNREFERENCED_PARAMETER(Table);
+
+    if (Handle == NULL || !NsiReady)
+        return STATUS_INVALID_PARAMETER;
+    KeEnterCriticalRegion();
+    ExAcquireResourceExclusiveLite(&NsiKmCallbackLock, TRUE);
+    for (Entry = NsiKmCallbackList.Flink; Entry != &NsiKmCallbackList; Entry = Entry->Flink)
+    {
+        if (Entry == &((PNSI_KM_CALLBACK)Handle)->ListEntry)
+        {
+            Found = (PNSI_KM_CALLBACK)Handle;
+            RemoveEntryList(&Found->ListEntry);
+            InterlockedDecrement(&NsiKmCallbackCount);
+            break;
+        }
+    }
+    ExReleaseResourceLite(&NsiKmCallbackLock);
+    KeLeaveCriticalRegion();
+    if (Found == NULL)
+        return STATUS_NOT_FOUND;
+    /* Callbacks run with the list held shared, so none is running now and
+     * a queued event will not find this registration */
+    ExFreePoolWithTag(Found, TAG_NSI);
+    return STATUS_SUCCESS;
 }

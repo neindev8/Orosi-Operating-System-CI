@@ -516,17 +516,7 @@ DeleteIpForwardEntry2(
     return STATUS_NOT_SUPPORTED;
 }
 
-NTSTATUS
-NTAPI
-ConvertInterfaceLuidToGuid(
-    _In_ CONST NET_LUID *InterfaceLuid,
-    _Out_ GUID *InterfaceGuid)
-{
-    if ((InterfaceLuid == NULL) || (InterfaceGuid == NULL))
-        return STATUS_INVALID_PARAMETER;
-    RtlZeroMemory(InterfaceGuid, sizeof(*InterfaceGuid));
-    return STATUS_NOT_SUPPORTED;
-}
+/* ConvertInterface* live in nsiconv.c */
 
 NTSTATUS
 NTAPI

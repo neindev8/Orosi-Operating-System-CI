@@ -193,6 +193,127 @@ NsiGetParameterKm(
     _Out_writes_bytes_(DataSize) PVOID Data,
     _In_ ULONG DataSize);
 
+/* The network store calls that other drivers import from netio.sys by name.
+ * Store is the first argument of the user-mode calls of the same name and
+ * reaches the provider as FirstArg. Their prototypes are opt-in with
+ * NSIKM_STORE_CALLS, because the user-mode prototypes of the same names in
+ * wine/nsi.h are included next to this header by some drivers. */
+
+/* Which row a change notification is about. KeyLength 0 means no row: the
+ * notification sent at registration when the caller asked for one. */
+typedef struct _NSI_CHANGE_KEY
+{
+    PVOID Key;
+    ULONG KeyLength;
+} NSI_CHANGE_KEY, *PNSI_CHANGE_KEY;
+
+/* What changed in the row. Drivers read only ParameterOffset, the offset in
+ * the read-write row of the changed field. The store does not know which
+ * field changed and passes NSI_CHANGE_WHOLE_ROW. */
+typedef struct _NSI_CHANGE_PARAMETER
+{
+    UCHAR Reserved[0x14];
+    ULONG ParameterOffset;
+    UCHAR Reserved2[8];
+} NSI_CHANGE_PARAMETER, *PNSI_CHANGE_PARAMETER;
+
+#define NSI_CHANGE_WHOLE_ROW MAXULONG
+
+/* NotificationType takes the MIB_NOTIFICATION_TYPE values */
+typedef
+VOID
+(NTAPI *PNSI_CHANGE_CALLBACK)(
+    _In_opt_ PVOID Context,
+    _In_ const NSI_CHANGE_KEY *Key,
+    _In_ const NSI_CHANGE_PARAMETER *Parameter,
+    _In_ ULONG NotificationType);
+
+#ifdef NSIKM_STORE_CALLS
+
+NTSTATUS
+NTAPI
+NsiGetParameter(
+    _In_ ULONG Store,
+    _In_ const NPI_MODULEID *Module,
+    _In_ ULONG Table,
+    _In_reads_bytes_(KeySize) const VOID *Key,
+    _In_ ULONG KeySize,
+    _In_ ULONG ParamType,
+    _Out_writes_bytes_(DataSize) PVOID Data,
+    _In_ ULONG DataSize,
+    _In_ ULONG DataOffset);
+
+NTSTATUS
+NTAPI
+NsiGetAllParameters(
+    _In_ ULONG Store,
+    _In_ const NPI_MODULEID *Module,
+    _In_ ULONG Table,
+    _In_reads_bytes_(KeySize) const VOID *Key,
+    _In_ ULONG KeySize,
+    _Out_writes_bytes_opt_(RwSize) PVOID Rw,
+    _In_ ULONG RwSize,
+    _Out_writes_bytes_opt_(DynamicSize) PVOID Dynamic,
+    _In_ ULONG DynamicSize,
+    _Out_writes_bytes_opt_(StaticSize) PVOID Static,
+    _In_ ULONG StaticSize);
+
+NTSTATUS
+NTAPI
+NsiSetAllParameters(
+    _In_ ULONG Store,
+    _In_ ULONG Action,
+    _In_ const NPI_MODULEID *Module,
+    _In_ ULONG Table,
+    _In_reads_bytes_(KeySize) const VOID *Key,
+    _In_ ULONG KeySize,
+    _In_reads_bytes_(RwSize) const VOID *Rw,
+    _In_ ULONG RwSize);
+
+NTSTATUS
+NTAPI
+NsiAllocateAndGetTable(
+    _In_ ULONG Store,
+    _In_ const NPI_MODULEID *Module,
+    _In_ ULONG Table,
+    _Outptr_opt_result_maybenull_ PVOID *Keys,
+    _In_ ULONG KeySize,
+    _Outptr_opt_result_maybenull_ PVOID *Rw,
+    _In_ ULONG RwSize,
+    _Outptr_opt_result_maybenull_ PVOID *Dynamic,
+    _In_ ULONG DynamicSize,
+    _Outptr_opt_result_maybenull_ PVOID *Static,
+    _In_ ULONG StaticSize,
+    _Out_ PULONG Count,
+    _In_ ULONG Flags);
+
+VOID
+NTAPI
+NsiFreeTable(
+    _In_opt_ PVOID Keys,
+    _In_opt_ PVOID Rw,
+    _In_opt_ PVOID Dynamic,
+    _In_opt_ PVOID Static);
+
+NTSTATUS
+NTAPI
+NsiRegisterChangeNotification(
+    _In_ const NPI_MODULEID *Module,
+    _In_ ULONG Table,
+    _In_ PNSI_CHANGE_CALLBACK Callback,
+    _In_ BOOLEAN InitialNotification,
+    _In_opt_ PVOID Context,
+    _Out_ PHANDLE Handle);
+
+NTSTATUS
+NTAPI
+NsiDeregisterChangeNotification(
+    _In_ const NPI_MODULEID *Module,
+    _In_ ULONG Table,
+    _In_ HANDLE Handle);
+
+#endif /* NSIKM_STORE_CALLS */
+
 #ifdef __cplusplus
 }
 #endif

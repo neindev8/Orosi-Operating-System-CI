@@ -25,6 +25,13 @@
 @ stdcall NsiEnumerateAllParametersKm(ptr long ptr ptr)
 @ stdcall NsiGetAllParametersKm(ptr long ptr long ptr long ptr ptr ptr)
 @ stdcall NsiGetParameterKm(ptr long long ptr long long long ptr long)
+@ stdcall NsiAllocateAndGetTable(long ptr long ptr long ptr long ptr long ptr long ptr long)
+@ stdcall NsiDeregisterChangeNotification(ptr long ptr)
+@ stdcall NsiFreeTable(ptr ptr ptr ptr)
+@ stdcall NsiGetAllParameters(long ptr long ptr long ptr long ptr long ptr long)
+@ stdcall NsiGetParameter(long ptr long ptr long long ptr long long)
+@ stdcall NsiRegisterChangeNotification(ptr long ptr long ptr ptr)
+@ stdcall NsiSetAllParameters(long long ptr long ptr long ptr long)
 
 ; Windows Filtering Platform (WFP) kernel stubs — dev-nt6-1 branch
 @ stdcall FwpsCalloutRegister0(ptr ptr ptr)
@@ -99,7 +106,11 @@
 @ stdcall IPsecSaEnum1(ptr ptr long ptr ptr)
 
 @ stdcall CancelMibChangeNotify2(ptr)
+@ stdcall ConvertInterfaceGuidToLuid(ptr ptr)
+@ stdcall ConvertInterfaceIndexToLuid(long ptr)
+@ stdcall ConvertInterfaceLuidToAlias(ptr ptr ptr)
 @ stdcall ConvertInterfaceLuidToGuid(ptr ptr)
+@ stdcall ConvertInterfaceLuidToIndex(ptr ptr)
 @ stdcall CreateIpForwardEntry2(ptr)
 @ stdcall CreateUnicastIpAddressEntry(ptr)
 @ stdcall DeleteIpForwardEntry2(ptr)
@@ -120,6 +131,11 @@
 @ stdcall NotifyUnicastIpAddressChange(long ptr ptr long ptr)
 @ stdcall SetInterfaceDnsSettings(long long long long ptr)
 @ stdcall SetIpInterfaceEntry(ptr)
+
+; MDL copy helpers
+@ stdcall RtlCopyBufferToMdl(ptr ptr ptr ptr ptr)
+@ stdcall RtlCopyMdlToBuffer(ptr ptr ptr ptr ptr)
+@ stdcall RtlCopyMdlToMdl(ptr ptr ptr ptr ptr ptr)
 
 @ stdcall -arch=win64 NetioSetTriageBlock()
 @ stdcall -arch=win64 NsiEnumerateObjectsAllParametersEx()
