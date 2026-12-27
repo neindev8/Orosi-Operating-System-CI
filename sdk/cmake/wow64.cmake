@@ -202,10 +202,7 @@ set(_wow64_i386_cmake_args
     -DUSE_DUMMY_PSEH:BOOL=${USE_DUMMY_PSEH}
     -DWITH_DEBUG_SYMBOLS:BOOL=${WITH_DEBUG_SYMBOLS}
     -DENABLE_ROSTESTS:BOOL=${ENABLE_ROSTESTS}
-    -DENABLE_APPSMOKE_TESTS:BOOL=${ENABLE_APPSMOKE_TESTS}
-    # The 32-bit runtime tree holds user-mode components for WOW64; netio.sys of this tree is never used, so it
-    # does not need the i686 Rust target on an amd64 builder.
-    -DLIBERNT_NETIO_RUST:BOOL=OFF)
+    -DENABLE_APPSMOKE_TESTS:BOOL=${ENABLE_APPSMOKE_TESTS})
 
 if(MSVC)
     list(APPEND _wow64_i386_cmake_args -DLTCG:BOOL=${LTCG})
