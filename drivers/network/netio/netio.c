@@ -876,7 +876,10 @@ ListenComplete(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp, _In_ PVOID Conte
         (PSOCKADDR)(&((PTRANSPORT_ADDRESS)ListenContext->ReturnConnectionInfo->RemoteAddress)->Address[0].AddressType);
     PVOID AcceptSocketContext;
     const WSK_CLIENT_CONNECTION_DISPATCH *AcceptSocketDispatch;
-    BOOLEAN Requeue = Irp->PendingReturned || NT_SUCCESS(Irp->IoStatus.Status);
+    /* A listen refused by policy (WFP ALE_AUTH_LISTEN block) stays refused: it is not retried,
+       neither here nor when accept events are enabled later, so it is authorized once */
+    BOOLEAN Denied = (Irp->IoStatus.Status == STATUS_ACCESS_DENIED);
+    BOOLEAN Requeue = !Denied && (Irp->PendingReturned || NT_SUCCESS(Irp->IoStatus.Status));
     NTSTATUS Status;
 
     FUNCTION_TRACE;
@@ -885,7 +888,7 @@ ListenComplete(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp, _In_ PVOID Conte
         ListenDispatch->WskAcceptEvent != NULL &&
         ListenSocket->ListenIrp != NULL &&
         !ListenSocket->ListenCancelled &&
-        Irp->IoStatus.Status != STATUS_CANCELLED)
+        NT_SUCCESS(Irp->IoStatus.Status))
     {
         ListenSocket->ListenIrp = NULL;
 
@@ -934,7 +937,7 @@ ListenComplete(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp, _In_ PVOID Conte
     {
         QueueListening(ListenSocket);
     }
-    else
+    else if (!Denied)
     {
         InterlockedExchange(&ListenSocket->ListenActive, 0);
     }
