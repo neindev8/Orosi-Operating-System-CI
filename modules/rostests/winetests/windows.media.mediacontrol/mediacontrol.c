@@ -50,7 +50,7 @@ static void check_interface_( unsigned int line, void *obj, const IID *iid )
 
 static void check_interface_GetForWindow( void *media_control_interop_statics, HWND window, const IID *iid )
 {
-    IWeakReference *weak_reference;
+    ISystemMediaTransportControls *media_control_statics = NULL;
     HRESULT hr;
 
     hr = ISystemMediaTransportControlsInterop_GetForWindow( media_control_interop_statics, window, iid, (void **)&media_control_statics );
