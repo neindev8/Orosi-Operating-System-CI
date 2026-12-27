@@ -10,4 +10,7 @@
 
 #define IOCTL_NETIORS_RUN 1
 
+
+VOID NetioRsTimerWheelTest(VOID);
+
 #endif

@@ -8,6 +8,8 @@
 //! checks pass, otherwise the number of the first check that failed.
 #![cfg_attr(not(feature = "host"), no_std)]
 
+mod timerwheel;
+
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 use orosi_nt::irql::current_level;
