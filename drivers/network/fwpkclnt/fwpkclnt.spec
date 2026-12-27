@@ -175,7 +175,7 @@
 @ stub FwppvSwitchPortEventNotify
 @ stub FwppvSwitchRuntimeStateRestoreNotify
 @ stub FwppvSwitchRuntimeStateSaveNotify
-@ stub FwpsAcquireClassifyHandle0
+@ stdcall FwpsAcquireClassifyHandle0(ptr long ptr) netio.FwpsAcquireClassifyHandle0
 @ stub FwpsAcquireWritableLayerDataPointer0
 @ stub FwpsAleEndpointCreateEnumHandle0
 @ stub FwpsAleEndpointDestroyEnumHandle0
@@ -192,8 +192,8 @@
 @ stub FwpsCancelEndpointDeleteNotification0
 @ stub FwpsClassifyOptionSet0
 @ stub FwpsCloneStreamData0
-@ stub FwpsCompleteClassify0
-@ stub FwpsCompleteOperation0
+@ stdcall FwpsCompleteClassify0(int64 long ptr) netio.FwpsCompleteClassify0
+@ stdcall FwpsCompleteOperation0(ptr ptr) netio.FwpsCompleteOperation0
 @ stdcall FwpsConstructIpHeaderForTransportPacket0(ptr long long ptr ptr long int64 ptr long long ptr long long) netio.FwpsConstructIpHeaderForTransportPacket0
 @ stdcall FwpsCopyStreamDataToBuffer0(ptr ptr ptr ptr) netio.FwpsCopyStreamDataToBuffer0
 @ stdcall FwpsDereferenceNetBufferList0(ptr long) netio.FwpsDereferenceNetBufferList0
@@ -220,8 +220,8 @@
 @ stub FwpsNetBufferListGetTagForContext0
 @ stub FwpsNetBufferListRemoveContext0
 @ stub FwpsNetBufferListRetrieveContext0
-@ stub FwpsPendClassify0
-@ stub FwpsPendOperation0
+@ stdcall FwpsPendClassify0(int64 int64 long ptr) netio.FwpsPendClassify0
+@ stdcall FwpsPendOperation0(ptr ptr) netio.FwpsPendOperation0
 @ stub FwpsProxiedEndpointClassifiableFieldGet
 @ stub FwpsProxiedEndpointDereferenceEndpoint
 @ stub FwpsProxiedEndpointMetadataValueGet
@@ -237,7 +237,7 @@
 @ stdcall FwpsRedirectHandleDestroy0(ptr)
 @ stdcall FwpsReferenceNetBufferList0(ptr long) netio.FwpsReferenceNetBufferList0
 @ stub FwpsReferencevSwitchPacketContext0
-@ stub FwpsReleaseClassifyHandle0
+@ stdcall FwpsReleaseClassifyHandle0(int64) netio.FwpsReleaseClassifyHandle0
 @ stub FwpsRequestEndpointDeleteNotification0
 @ stub FwpsSignalIPsecDecryptCompleteIkeV20
 @ stub FwpsStreamContinue0

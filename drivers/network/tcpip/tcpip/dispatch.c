@@ -214,7 +214,19 @@ VOID NTAPI DispCancelRequest(
         break;
 
     case TDI_CONNECT:
-        if (Connection) DequeuedIrp = TCPRemoveIRP(Connection, Irp);
+        if (Connection)
+        {
+            /* Marked before the queue is searched: a pended connect either is queued already
+               and found here, or sees the mark when its verdict is applied */
+            InterlockedExchange(&Connection->WfpConnectCancelled, 1);
+            DequeuedIrp = TCPRemoveIRP(Connection, Irp);
+            if (!DequeuedIrp)
+            {
+                /* Not queued: the connect may be waiting for a pended WFP verdict. Fail it
+                   closed; the pended-connect worker then completes the request. */
+                WfpShimCancelPended(Connection->WfpEndpointId);
+            }
+        }
         break;
 
     case TDI_DISCONNECT:
@@ -491,6 +503,9 @@ NTSTATUS DispTdiConnect(
   }
 
   Parameters = (PTDI_REQUEST_KERNEL)&IrpSp->Parameters;
+
+  /* Reset before the IRP becomes cancellable, so a cancel of this connect is never lost */
+  InterlockedExchange(&Connection->WfpConnectCancelled, 0);
 
   Status = DispPrepareIrpForCancel(TranContext->Handle.ConnectionContext,
                                    Irp,

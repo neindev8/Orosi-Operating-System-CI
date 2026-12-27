@@ -264,6 +264,7 @@ NTAPI
 WfpShimEndpointClosed(
     _In_ ULONG64 EndpointId)
 {
+    WfpPendCancelEndpoint(EndpointId);
     if (!IsListEmpty(&WfpFlows))
     {
         WfpDeleteFlows(EndpointId);
@@ -554,7 +555,8 @@ WfpAuthorize(
     _In_ ULONG ValueCount,
     _In_ ULONG AppIdField,
     _In_ ULONG64 EndpointId,
-    _In_opt_ HANDLE ProcessId)
+    _In_opt_ HANDLE ProcessId,
+    _Inout_opt_ PWFP_CLASSIFY_CONTEXT Context)
 {
     FWPS_INCOMING_METADATA_VALUES0 Metadata;
     FWPS_CLASSIFY_OUT0 ClassifyOut;
@@ -578,7 +580,13 @@ WfpAuthorize(
         Values[AppIdField].value.byteBlob = &ProcessPath;
     }
 
-    WfpClassify(LayerId, Values, ValueCount, &Metadata, 0, NULL, NULL, &ClassifyOut);
+    if (Context != NULL && Context->CanPend)
+    {
+        Metadata.currentMetadataValues |= FWPS_METADATA_FIELD_COMPLETION_HANDLE;
+        Metadata.completionHandle = Context;
+    }
+
+    WfpClassifyEx(LayerId, Values, ValueCount, &Metadata, 0, NULL, NULL, Context, &ClassifyOut);
     if (ProcessPath.data != NULL)
     {
         ExFreePoolWithTag(ProcessPath.data, WFP_TAG);
@@ -633,7 +641,8 @@ WfpShimAuthorizeBind(
                         FWPS_FIELD_ALE_RESOURCE_ASSIGNMENT_V4_MAX,
                         FWPS_FIELD_ALE_RESOURCE_ASSIGNMENT_V4_ALE_APP_ID,
                         Endpoint->EndpointId,
-                        Endpoint->ProcessId);
+                        Endpoint->ProcessId,
+                        NULL);
 }
 
 BOOLEAN
@@ -668,13 +677,16 @@ WfpShimAuthorizeListen(
                         FWPS_FIELD_ALE_AUTH_LISTEN_V4_MAX,
                         FWPS_FIELD_ALE_AUTH_LISTEN_V4_ALE_APP_ID,
                         Endpoint->EndpointId,
-                        Endpoint->ProcessId);
+                        Endpoint->ProcessId,
+                        NULL);
 }
 
 static
 BOOLEAN
 WfpAuthorizeConnect(
-    _In_ const WFP_SHIM_FLOW *Flow)
+    _In_ const WFP_SHIM_FLOW *Flow,
+    _Inout_opt_ PWFP_CLASSIFY_CONTEXT Context,
+    _In_ BOOLEAN Reauthorize)
 {
     FWPS_INCOMING_VALUE0 Values[FWPS_FIELD_ALE_AUTH_CONNECT_V4_MAX];
     UINT64 Interface = (UINT64)Flow->InterfaceType << 48;
@@ -689,7 +701,9 @@ WfpAuthorizeConnect(
     WfpSetValue8(&Values[FWPS_FIELD_ALE_AUTH_CONNECT_V4_IP_DESTINATION_ADDRESS_TYPE], WFP_ADDRESS_TYPE_UNICAST);
     Values[FWPS_FIELD_ALE_AUTH_CONNECT_V4_IP_LOCAL_INTERFACE].value.type = FWP_UINT64;
     Values[FWPS_FIELD_ALE_AUTH_CONNECT_V4_IP_LOCAL_INTERFACE].value.uint64 = &Interface;
-    WfpSetValue32(&Values[FWPS_FIELD_ALE_AUTH_CONNECT_V4_FLAGS], Flow->Loopback ? FWP_CONDITION_FLAG_IS_LOOPBACK : 0);
+    WfpSetValue32(&Values[FWPS_FIELD_ALE_AUTH_CONNECT_V4_FLAGS],
+                  (Flow->Loopback ? FWP_CONDITION_FLAG_IS_LOOPBACK : 0) |
+                  (Reauthorize ? FWP_CONDITION_FLAG_IS_REAUTHORIZE : 0));
     WfpSetValue32(&Values[FWPS_FIELD_ALE_AUTH_CONNECT_V4_INTERFACE_TYPE], Flow->InterfaceType);
     WfpSetValue32(&Values[FWPS_FIELD_ALE_AUTH_CONNECT_V4_TUNNEL_TYPE], 0);
     WfpSetValue32(&Values[FWPS_FIELD_ALE_AUTH_CONNECT_V4_INTERFACE_INDEX], Flow->InterfaceIndex);
@@ -701,13 +715,16 @@ WfpAuthorizeConnect(
                         FWPS_FIELD_ALE_AUTH_CONNECT_V4_MAX,
                         FWPS_FIELD_ALE_AUTH_CONNECT_V4_ALE_APP_ID,
                         Flow->EndpointId,
-                        Flow->ProcessId);
+                        Flow->ProcessId,
+                        Context);
 }
 
 static
 BOOLEAN
 WfpAuthorizeRecvAccept(
-    _In_ const WFP_SHIM_FLOW *Flow)
+    _In_ const WFP_SHIM_FLOW *Flow,
+    _Inout_opt_ PWFP_CLASSIFY_CONTEXT Context,
+    _In_ BOOLEAN Reauthorize)
 {
     FWPS_INCOMING_VALUE0 Values[FWPS_FIELD_ALE_AUTH_RECV_ACCEPT_V4_MAX];
     UINT64 Interface = (UINT64)Flow->InterfaceType << 48;
@@ -721,7 +738,9 @@ WfpAuthorizeRecvAccept(
     WfpSetValue16(&Values[FWPS_FIELD_ALE_AUTH_RECV_ACCEPT_V4_IP_REMOTE_PORT], Flow->RemotePort);
     Values[FWPS_FIELD_ALE_AUTH_RECV_ACCEPT_V4_IP_LOCAL_INTERFACE].value.type = FWP_UINT64;
     Values[FWPS_FIELD_ALE_AUTH_RECV_ACCEPT_V4_IP_LOCAL_INTERFACE].value.uint64 = &Interface;
-    WfpSetValue32(&Values[FWPS_FIELD_ALE_AUTH_RECV_ACCEPT_V4_FLAGS], Flow->Loopback ? FWP_CONDITION_FLAG_IS_LOOPBACK : 0);
+    WfpSetValue32(&Values[FWPS_FIELD_ALE_AUTH_RECV_ACCEPT_V4_FLAGS],
+                  (Flow->Loopback ? FWP_CONDITION_FLAG_IS_LOOPBACK : 0) |
+                  (Reauthorize ? FWP_CONDITION_FLAG_IS_REAUTHORIZE : 0));
     WfpSetValue32(&Values[FWPS_FIELD_ALE_AUTH_RECV_ACCEPT_V4_INTERFACE_TYPE], Flow->InterfaceType);
     WfpSetValue32(&Values[FWPS_FIELD_ALE_AUTH_RECV_ACCEPT_V4_TUNNEL_TYPE], 0);
     WfpSetValue32(&Values[FWPS_FIELD_ALE_AUTH_RECV_ACCEPT_V4_INTERFACE_INDEX], Flow->InterfaceIndex);
@@ -733,7 +752,8 @@ WfpAuthorizeRecvAccept(
                         FWPS_FIELD_ALE_AUTH_RECV_ACCEPT_V4_MAX,
                         FWPS_FIELD_ALE_AUTH_RECV_ACCEPT_V4_ALE_APP_ID,
                         Flow->EndpointId,
-                        Flow->ProcessId);
+                        Flow->ProcessId,
+                        Context);
 }
 
 static
@@ -744,16 +764,211 @@ WfpAuthorizeActive(
     return WfpLayerFilters[Outbound ? FWPS_LAYER_ALE_AUTH_CONNECT_V4 : FWPS_LAYER_ALE_AUTH_RECV_ACCEPT_V4] != 0;
 }
 
+static
+UINT64
+WfpFlowKey(
+    _In_ const WFP_SHIM_FLOW *Flow)
+{
+    UINT64 Key;
+
+    Key = ((UINT64)Flow->RemoteAddress << 32) | Flow->LocalAddress;
+    Key ^= ((UINT64)Flow->RemotePort << 48) | ((UINT64)Flow->LocalPort << 32) | Flow->Protocol;
+    Key *= 0x9E3779B97F4A7C15ULL;
+    return Key ^ (Key >> 29);
+}
+
+static
+VOID
+WfpInitClassifyContext(
+    _Out_ PWFP_CLASSIFY_CONTEXT Context,
+    _In_ const WFP_SHIM_FLOW *Flow,
+    _In_ BOOLEAN CanPend)
+{
+    RtlZeroMemory(Context, sizeof(*Context));
+    Context->Magic = WFP_CLASSIFY_CONTEXT_MAGIC;
+    Context->CanPend = CanPend;
+    Context->LayerId = Flow->Outbound ? FWPS_LAYER_ALE_AUTH_CONNECT_V4 : FWPS_LAYER_ALE_AUTH_RECV_ACCEPT_V4;
+    Context->EndpointId = Flow->EndpointId;
+    Context->FlowKey = WfpFlowKey(Flow);
+}
+
+/* One classification of an ALE connection authorization; *Handle is set when a callout pended */
+static
+BOOLEAN
+WfpAuthorizeConnectionOnce(
+    _In_ const WFP_SHIM_FLOW *Flow,
+    _In_ BOOLEAN CanPend,
+    _In_ BOOLEAN Reauthorize,
+    _Out_ PUINT64 Handle)
+{
+    WFP_CLASSIFY_CONTEXT Context;
+    BOOLEAN Permitted;
+
+    WfpInitClassifyContext(&Context, Flow, CanPend);
+    Permitted = Flow->Outbound ? WfpAuthorizeConnect(Flow, &Context, Reauthorize)
+                               : WfpAuthorizeRecvAccept(Flow, &Context, Reauthorize);
+    *Handle = (!Permitted && Context.Handle != 0 && WfpPendIsPended(&Context)) ? Context.Handle : 0;
+    return Permitted;
+}
+
+/* Apply the outcome of a pended context; may reclassify (reauthorization) and pend again */
+static
+BOOLEAN
+WfpResolvePended(
+    _In_ const WFP_SHIM_FLOW *Flow,
+    _In_ UINT64 Handle,
+    _In_ BOOLEAN CanWait)
+{
+    WFP_PEND_OUTCOME Outcome;
+    UINT32 Action;
+    ULONG Repends = 0;
+
+    for (;;)
+    {
+        Outcome = WfpPendWait(Handle, CanWait, &Action);
+        switch (Outcome)
+        {
+            case WfpPendPermit:
+                return TRUE;
+            case WfpPendReauthorize:
+                if (WfpAuthorizeConnectionOnce(Flow, TRUE, TRUE, &Handle))
+                {
+                    return TRUE;
+                }
+                if (Handle == 0)
+                {
+                    return FALSE;
+                }
+                /* Pended again on reauthorization: bounded, so that a callout that always pends
+                   cannot hold the operation forever */
+                if (++Repends > WFP_PEND_MAX_REPENDS)
+                {
+                    WfpPendCancelEndpoint(Flow->EndpointId);
+                    return FALSE;
+                }
+                continue;
+            default:
+                /* Blocked, cancelled (fail closed), or still pending (inbound: absorbed) */
+                return FALSE;
+        }
+    }
+}
+
 BOOLEAN
 NTAPI
 WfpShimAuthorizeConnection(
     _In_ const WFP_SHIM_FLOW *Flow)
 {
+    UINT64 Handle;
+
     if (!WfpAuthorizeActive(Flow->Outbound))
     {
         return TRUE;
     }
-    return Flow->Outbound ? WfpAuthorizeConnect(Flow) : WfpAuthorizeRecvAccept(Flow);
+    if (Flow->Outbound)
+    {
+        /* This caller cannot wait: a callout's attempt to pend fails with STATUS_FWP_CANNOT_PEND */
+        return WfpAuthorizeConnectionOnce(Flow, FALSE, FALSE, &Handle);
+    }
+
+    /* Inbound SYN on the tcpip thread: a pended verdict absorbs the SYN; the peer's
+       retransmission finds the context and applies its outcome (or reauthorizes) */
+    Handle = WfpPendFindInbound(Flow->EndpointId, WfpFlowKey(Flow), FWPS_LAYER_ALE_AUTH_RECV_ACCEPT_V4);
+    if (Handle != 0)
+    {
+        return WfpResolvePended(Flow, Handle, FALSE);
+    }
+    if (WfpAuthorizeConnectionOnce(Flow, TRUE, FALSE, &Handle))
+    {
+        return TRUE;
+    }
+    return Handle != 0 ? WfpResolvePended(Flow, Handle, FALSE) : FALSE;
+}
+
+BOOLEAN
+NTAPI
+WfpShimAuthorizeConnect2(
+    _In_ const WFP_SHIM_FLOW *Flow,
+    _Out_ PULONG64 PendHandle)
+{
+    UINT64 Handle;
+    BOOLEAN Permitted;
+
+    *PendHandle = 0;
+    if (!WfpAuthorizeActive(Flow->Outbound))
+    {
+        return TRUE;
+    }
+    if (!Flow->Outbound)
+    {
+        return WfpShimAuthorizeConnection(Flow);
+    }
+    Permitted = WfpAuthorizeConnectionOnce(Flow, TRUE, FALSE, &Handle);
+    *PendHandle = Handle;
+    return Permitted;
+}
+
+BOOLEAN
+NTAPI
+WfpShimBeginConnectWait(
+    _In_ ULONG64 PendHandle,
+    _Inout_ PWFP_SHIM_CONNECT_WAIT Wait)
+{
+    KeInitializeEvent(&Wait->Waiter.Event, NotificationEvent, FALSE);
+    Wait->Handle = PendHandle;
+    Wait->Repends = 0;
+    return WfpPendAttach(PendHandle, &Wait->Waiter);
+}
+
+/* The connect request is not blocked while a callout holds its verdict: the transport returns
+   it pending (so the caller's locks are free and the request can be cancelled) and finishes it
+   here once the waiter has been notified */
+WFP_SHIM_CONNECT_RESULT
+NTAPI
+WfpShimFinishConnectWait(
+    _In_ const WFP_SHIM_FLOW *Flow,
+    _Inout_ PWFP_SHIM_CONNECT_WAIT Wait)
+{
+    UINT64 Handle;
+    UINT32 Action;
+
+    switch (WfpPendWait(Wait->Handle, FALSE, &Action))
+    {
+        case WfpPendPermit:
+            return WfpShimConnectPermit;
+        case WfpPendReauthorize:
+            if (WfpAuthorizeConnectionOnce(Flow, TRUE, TRUE, &Handle))
+            {
+                return WfpShimConnectPermit;
+            }
+            if (Handle == 0)
+            {
+                return WfpShimConnectBlock;
+            }
+            /* Pended again on reauthorization: bounded, so that a callout that always pends
+               cannot hold the connect forever */
+            if (++Wait->Repends > WFP_PEND_MAX_REPENDS)
+            {
+                WfpPendCancelEndpoint(Flow->EndpointId);
+                return WfpShimConnectBlock;
+            }
+            Wait->Handle = Handle;
+            return WfpPendAttach(Handle, &Wait->Waiter) ? WfpShimConnectPending : WfpShimConnectBlock;
+        case WfpPendStillPending:
+            /* Not reached after a notification; the waiter stays attached and is notified */
+            return WfpShimConnectPending;
+        default:
+            /* Blocked, or cancelled (endpoint closed, request cancelled, callout gone) */
+            return WfpShimConnectBlock;
+    }
+}
+
+VOID
+NTAPI
+WfpShimCancelPended(
+    _In_ ULONG64 EndpointId)
+{
+    WfpPendCancelEndpoint(EndpointId);
 }
 
 BOOLEAN

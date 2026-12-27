@@ -180,6 +180,99 @@ VOID
 WfpDeleteFlowContext(
     _In_ PWFP_FLOW_CONTEXT FlowContext);
 
+/* Pended classifications (pend.c, state in the wfp-pend crate) */
+#define WFP_CLASSIFY_CONTEXT_MAGIC 0x43706657
+
+/* Mirrors wfp_pend::PendKey */
+typedef struct _WFP_PEND_KEY
+{
+    UINT64 EndpointId;
+    UINT64 FlowKey;
+    UINT64 FilterId;
+    UINT32 CalloutId;
+    UINT16 LayerId;
+    UINT16 Reserved;
+} WFP_PEND_KEY, *PWFP_PEND_KEY;
+/* Same layout asserted on the Rust side (pend-rs) */
+C_ASSERT(sizeof(WFP_PEND_KEY) == 32);
+C_ASSERT(FIELD_OFFSET(WFP_PEND_KEY, FlowKey) == 8);
+C_ASSERT(FIELD_OFFSET(WFP_PEND_KEY, FilterId) == 16);
+C_ASSERT(FIELD_OFFSET(WFP_PEND_KEY, CalloutId) == 24);
+C_ASSERT(FIELD_OFFSET(WFP_PEND_KEY, LayerId) == 28);
+
+/* Reauthorizations of one operation that may pend again before it fails closed */
+#define WFP_PEND_MAX_REPENDS 3
+
+/* The classifyContext / completionHandle a callout receives during an ALE authorization */
+typedef struct _WFP_CLASSIFY_CONTEXT
+{
+    ULONG Magic;
+    BOOLEAN CanPend;
+    UCHAR PendKind;
+    UINT16 LayerId;
+    UINT64 EndpointId;
+    UINT64 FlowKey;
+    UINT64 FilterId;
+    UINT32 CalloutId;
+    UINT64 Handle;
+} WFP_CLASSIFY_CONTEXT, *PWFP_CLASSIFY_CONTEXT;
+
+typedef enum _WFP_PEND_OUTCOME
+{
+    WfpPendPermit,
+    WfpPendBlock,
+    WfpPendReauthorize,
+    WfpPendCancelled,
+    WfpPendStillPending
+} WFP_PEND_OUTCOME;
+
+NTSTATUS
+WfpPendInitialize(VOID);
+
+BOOLEAN
+WfpPendIsPended(
+    _In_ const WFP_CLASSIFY_CONTEXT *Context);
+
+WFP_PEND_OUTCOME
+WfpPendWait(
+    _In_ UINT64 Handle,
+    _In_ BOOLEAN CanWait,
+    _Out_ PUINT32 Action);
+
+BOOLEAN
+WfpPendAttach(
+    _In_ UINT64 Handle,
+    _In_ PWFP_SHIM_PEND_WAITER Waiter);
+
+UINT64
+WfpPendFindInbound(
+    _In_ UINT64 EndpointId,
+    _In_ UINT64 FlowKey,
+    _In_ UINT16 LayerId);
+
+VOID
+WfpPendCancelEndpoint(
+    _In_ UINT64 EndpointId);
+
+VOID
+WfpPendCancelCallout(
+    _In_ UINT32 CalloutId);
+
+ULONG
+WfpPendUsed(VOID);
+
+VOID
+WfpClassifyEx(
+    _In_ UINT16 LayerId,
+    _In_reads_(ValueCount) FWPS_INCOMING_VALUE0 *Values,
+    _In_ ULONG ValueCount,
+    _In_ const FWPS_INCOMING_METADATA_VALUES0 *Metadata,
+    _In_ UINT64 FlowId,
+    _In_opt_ PWFP_LAYER_DATA_ROUTINE LayerDataRoutine,
+    _In_opt_ PVOID LayerDataContext,
+    _Inout_opt_ PWFP_CLASSIFY_CONTEXT Context,
+    _Out_ FWPS_CLASSIFY_OUT0 *ClassifyOut);
+
 VOID
 WfpClassify(
     _In_ UINT16 LayerId,

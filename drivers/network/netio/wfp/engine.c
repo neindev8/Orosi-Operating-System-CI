@@ -80,6 +80,10 @@ WfpInitialize(VOID)
     Parameters.fAllocateNetBuffer = TRUE;
     Parameters.PoolTag = WFP_TAG;
     WfpNblPool = NdisAllocateNetBufferListPool(NULL, &Parameters);
+    if (!NT_SUCCESS(WfpPendInitialize()))
+    {
+        DbgPrint("WFP: pended classifications are not available; callouts cannot pend\n");
+    }
 
     WfpUniversalSubLayer.Key = WfpUniversalSubLayerKey;
     KeAcquireSpinLock(&WfpLock, &OldIrql);
@@ -2105,6 +2109,8 @@ WfpUnregisterCallout(
     }
 
     WfpWaitForCallout(Callout);
+    /* Its pended contexts fail closed now; a completion from the unloading driver is a no-op */
+    WfpPendCancelCallout(Callout->Id);
     WfpDereferenceCallout(Callout);
     return STATUS_SUCCESS;
 }
@@ -2445,6 +2451,21 @@ WfpClassify(
     _In_opt_ PVOID LayerDataContext,
     _Out_ FWPS_CLASSIFY_OUT0 *ClassifyOut)
 {
+    WfpClassifyEx(LayerId, Values, ValueCount, Metadata, FlowId, LayerDataRoutine, LayerDataContext, NULL, ClassifyOut);
+}
+
+VOID
+WfpClassifyEx(
+    _In_ UINT16 LayerId,
+    _In_reads_(ValueCount) FWPS_INCOMING_VALUE0 *Values,
+    _In_ ULONG ValueCount,
+    _In_ const FWPS_INCOMING_METADATA_VALUES0 *Metadata,
+    _In_ UINT64 FlowId,
+    _In_opt_ PWFP_LAYER_DATA_ROUTINE LayerDataRoutine,
+    _In_opt_ PVOID LayerDataContext,
+    _Inout_opt_ PWFP_CLASSIFY_CONTEXT Context,
+    _Out_ FWPS_CLASSIFY_OUT0 *ClassifyOut)
+{
     PWFP_FILTER Matches[WFP_MATCH_STACK];   /* filter pointers only: 64 * sizeof(ptr) = 512B x64 / 256B i386 */
     BOOLEAN Suppressed;
     FWPS_INCOMING_VALUES0 Incoming;
@@ -2454,10 +2475,10 @@ WfpClassify(
     PWFP_FLOW_CONTEXT FlowContext;
     PLIST_ENTRY Entry;
     PVOID LayerData = NULL;
-    BOOLEAN Decided = FALSE, HaveData = FALSE, Overflow = FALSE;
+    BOOLEAN Decided = FALSE, HaveData = FALSE, Overflow = FALSE, Pended = FALSE;
     FWP_ACTION_TYPE Action = FWP_ACTION_PERMIT, Before;
     UINT32 Rights = FWPS_RIGHT_ACTION_WRITE, RightsBefore;
-    UINT64 Context;
+    UINT64 FlowValue;
     ULONG Count = 0, Index, Dropped = 0;
     KIRQL OldIrql, EntryIrql = KeGetCurrentIrql();
 
@@ -2560,11 +2581,11 @@ CalloutUnavailable:
             KeReleaseSpinLock(&WfpLock, OldIrql);
             continue;
         }
-        Context = 0;
+        FlowValue = 0;
         if (FlowContext != NULL)
         {
             FlowContext->Active++;
-            Context = FlowContext->Context;
+            FlowValue = FlowContext->Context;
         }
         InterlockedIncrement(&Callout->Active);
         KeReleaseSpinLock(&WfpLock, OldIrql);
@@ -2579,13 +2600,18 @@ CalloutUnavailable:
         RightsBefore = Rights;
         ClassifyOut->actionType = 0;
         ClassifyOut->rights = Rights;
+        if (Context != NULL)
+        {
+            Context->CalloutId = Callout->Id;
+            Context->FilterId = Filter->Runtime.filterId;
+        }
         if (Callout->Version == 0)
         {
             ((FWPS_CALLOUT_CLASSIFY_FN0)Callout->ClassifyFn)(&Incoming,
                                                              Metadata,
                                                              LayerData,
                                                              &Filter->Runtime,
-                                                             Context,
+                                                             FlowValue,
                                                              ClassifyOut);
         }
         else
@@ -2593,13 +2619,22 @@ CalloutUnavailable:
             ((FWPS_CALLOUT_CLASSIFY_FN3)Callout->ClassifyFn)(&Incoming,
                                                              Metadata,
                                                              LayerData,
-                                                             NULL,
-                                                             (const FWPS_FILTER3 *)&Filter->Runtime,
                                                              Context,
+                                                             (const FWPS_FILTER3 *)&Filter->Runtime,
+                                                             FlowValue,
                                                              ClassifyOut);
         }
 
         WfpReleaseCalloutContext(Callout, FlowContext);
+
+        if (Context != NULL && Context->Handle != 0 && WfpPendIsPended(Context))
+        {
+            /* The callout pended its verdict: the operation is absorbed until it completes */
+            Pended = TRUE;
+            Action = FWP_ACTION_BLOCK;
+            ClassifyOut->filterId = Filter->Runtime.filterId;
+            break;
+        }
 
         if (Filter->Runtime.action.type == FWP_ACTION_CALLOUT_INSPECTION)
         {
@@ -2658,6 +2693,10 @@ CalloutUnavailable:
 
     ClassifyOut->actionType = Action;
     ClassifyOut->rights = Rights;
+    if (Pended)
+    {
+        ClassifyOut->flags |= FWPS_CLASSIFY_OUT_FLAG_ABSORB;
+    }
 
     for (Index = 0; Index < Count; Index++)
     {

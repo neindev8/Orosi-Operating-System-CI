@@ -193,6 +193,9 @@ NTSTATUS TCPSocket( PCONNECTION_ENDPOINT Connection,
 
 NTSTATUS TCPClose( PCONNECTION_ENDPOINT Connection )
 {
+    /* A connect waiting for a pended verdict fails closed now */
+    WfpShimCancelPended(Connection->WfpEndpointId);
+
     LockObject(Connection);
 
     FlushAllQueues(Connection, STATUS_CANCELLED);
@@ -323,27 +326,192 @@ NTSTATUS TCPTranslateError(const err_t err)
     return Status;
 }
 
-static BOOLEAN TCPAuthorizeConnect
+static VOID TCPBuildConnectFlow
 ( PCONNECTION_ENDPOINT Connection,
   PIP_ADDRESS LocalAddress,
   PIP_ADDRESS RemoteAddress,
-  USHORT RemotePort )
+  USHORT RemotePort,
+  PWFP_SHIM_FLOW Flow )
+{
+    RtlZeroMemory(Flow, sizeof(*Flow));
+    Flow->EndpointId = Connection->WfpEndpointId;
+    Flow->Outbound = TRUE;
+    Flow->Protocol = IPPROTO_TCP;
+    Flow->LocalAddress = DN2H(LocalAddress->Address.IPv4Address);
+    Flow->RemoteAddress = DN2H(RemoteAddress->Address.IPv4Address);
+    Flow->LocalPort = WN2H(Connection->AddressFile->Port);
+    Flow->RemotePort = WN2H(RemotePort);
+    Flow->Loopback = (Flow->RemoteAddress >> 24) == 127 || Flow->RemoteAddress == Flow->LocalAddress;
+    Flow->InterfaceType = Flow->Loopback ? IF_TYPE_SOFTWARE_LOOPBACK : IF_TYPE_ETHERNET_CSMACD;
+    Flow->ProcessId = Connection->AddressFile->ProcessId;
+}
+
+/* An outbound connect whose verdict a callout pended. The request stays pending (the caller's
+   locks are free and the request can be cancelled) and the connect goes on in a work item once
+   the verdict is known. Holds a reference on the connection. */
+#define TCP_PENDED_CONNECT_TAG 'CpcT'
+
+typedef struct _TCP_PENDED_CONNECT
+{
+    WFP_SHIM_CONNECT_WAIT Wait;
+    WFP_SHIM_FLOW Flow;
+    PCONNECTION_ENDPOINT Connection;
+    PIO_WORKITEM WorkItem;
+    PADDRESS_FILE AddressFile;
+    USHORT LocalPort;
+    IP_ADDRESS RemoteAddress;
+    USHORT RemotePort;
+    PTCP_COMPLETION_ROUTINE Complete;
+    PVOID Context;
+} TCP_PENDED_CONNECT, *PTCP_PENDED_CONNECT;
+
+static NTSTATUS TCPConnectStart
+( PCONNECTION_ENDPOINT Connection,
+  PIP_ADDRESS RemoteAddress,
+  USHORT RemotePort,
+  PTCP_COMPLETION_ROUTINE Complete,
+  PVOID Context );
+
+static IO_WORKITEM_ROUTINE TCPPendedConnectWorker;
+
+/* DISPATCH_LEVEL, a WFP spin lock held: only queue the work */
+static VOID NTAPI TCPPendedConnectNotify(PVOID Context)
+{
+    PTCP_PENDED_CONNECT Pended = Context;
+
+    IoQueueWorkItem(Pended->WorkItem, TCPPendedConnectWorker, DelayedWorkQueue, Pended);
+}
+
+static VOID NTAPI TCPPendedConnectWorker(PDEVICE_OBJECT DeviceObject, PVOID Context)
+{
+    PTCP_PENDED_CONNECT Pended = Context;
+    PCONNECTION_ENDPOINT Connection = Pended->Connection;
+    WFP_SHIM_CONNECT_RESULT Result;
+    NTSTATUS Status;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    Result = WfpShimFinishConnectWait(&Pended->Flow, &Pended->Wait);
+    if (Result == WfpShimConnectPending)
+    {
+        /* Pended again on reauthorization: notified, and queued, once more */
+        return;
+    }
+
+    LockObject(Connection);
+    if (InterlockedCompareExchange(&Connection->WfpConnectCancelled, 0, 0) != 0)
+    {
+        Status = STATUS_CANCELLED;
+    }
+    else if (Result != WfpShimConnectPermit)
+    {
+        Status = STATUS_ACCESS_DENIED;
+    }
+    else if (Connection->AddressFile != Pended->AddressFile || Pended->AddressFile == NULL ||
+             Pended->AddressFile->Port != Pended->LocalPort || !Connection->SocketContext)
+    {
+        /* Closed, or associated with another address, while the verdict was pending: the
+           verdict was for the old local endpoint */
+        Status = STATUS_CANCELLED;
+    }
+    else
+    {
+        Status = STATUS_SUCCESS;
+    }
+
+    if (NT_SUCCESS(Status))
+    {
+        /* Unlocks the connection */
+        Status = TCPConnectStart(Connection, &Pended->RemoteAddress, Pended->RemotePort,
+                                 Pended->Complete, Pended->Context);
+    }
+    else
+    {
+        UnlockObject(Connection);
+    }
+
+    if (Status != STATUS_PENDING)
+    {
+        Pended->Complete(Pended->Context, Status, 0);
+    }
+
+    IoFreeWorkItem(Pended->WorkItem);
+    DereferenceObject(Connection);
+    ExFreePoolWithTag(Pended, TCP_PENDED_CONNECT_TAG);
+}
+
+/* Called with the connection locked; returns with it locked. STATUS_PENDING: a callout pended
+   the verdict and the connect is finished, or failed, by TCPPendedConnectWorker. */
+static NTSTATUS TCPAuthorizeConnect
+( PCONNECTION_ENDPOINT Connection,
+  PIP_ADDRESS LocalAddress,
+  PIP_ADDRESS RemoteAddress,
+  USHORT RemotePort,
+  PTCP_COMPLETION_ROUTINE Complete,
+  PVOID Context )
 {
     WFP_SHIM_FLOW Flow;
+    ULONG64 PendHandle;
+    PTCP_PENDED_CONNECT Pended;
 
-    RtlZeroMemory(&Flow, sizeof(Flow));
-    Flow.EndpointId = Connection->WfpEndpointId;
-    Flow.Outbound = TRUE;
-    Flow.Protocol = IPPROTO_TCP;
-    Flow.LocalAddress = DN2H(LocalAddress->Address.IPv4Address);
-    Flow.RemoteAddress = DN2H(RemoteAddress->Address.IPv4Address);
-    Flow.LocalPort = WN2H(Connection->AddressFile->Port);
-    Flow.RemotePort = WN2H(RemotePort);
-    Flow.Loopback = (Flow.RemoteAddress >> 24) == 127 || Flow.RemoteAddress == Flow.LocalAddress;
-    Flow.InterfaceType = Flow.Loopback ? IF_TYPE_SOFTWARE_LOOPBACK : IF_TYPE_ETHERNET_CSMACD;
-    Flow.ProcessId = Connection->AddressFile->ProcessId;
+    TCPBuildConnectFlow(Connection, LocalAddress, RemoteAddress, RemotePort, &Flow);
+    if (WfpShimAuthorizeConnect2(&Flow, &PendHandle))
+    {
+        return STATUS_SUCCESS;
+    }
+    if (PendHandle == 0)
+    {
+        return STATUS_ACCESS_DENIED;
+    }
 
-    return WfpShimAuthorizeConnection(&Flow);
+    Pended = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Pended), TCP_PENDED_CONNECT_TAG);
+    if (Pended != NULL)
+    {
+        RtlZeroMemory(Pended, sizeof(*Pended));
+        Pended->WorkItem = IoAllocateWorkItem(TCPDeviceObject);
+    }
+    if (Pended == NULL || Pended->WorkItem == NULL)
+    {
+        /* Fail closed; the pended context is cancelled with the endpoint */
+        if (Pended != NULL)
+        {
+            ExFreePoolWithTag(Pended, TCP_PENDED_CONNECT_TAG);
+        }
+        WfpShimCancelPended(Connection->WfpEndpointId);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    Pended->Flow = Flow;
+    Pended->Connection = Connection;
+    Pended->AddressFile = Connection->AddressFile;
+    Pended->LocalPort = Connection->AddressFile->Port;
+    Pended->RemoteAddress = *RemoteAddress;
+    Pended->RemotePort = RemotePort;
+    Pended->Complete = Complete;
+    Pended->Context = Context;
+    Pended->Wait.Waiter.Notify = TCPPendedConnectNotify;
+    Pended->Wait.Waiter.Context = Pended;
+    ReferenceObject(Connection);
+
+    /* The worker may be queued from here on; it waits for the connection lock we hold, and
+       Pended belongs to it */
+    if (!WfpShimBeginConnectWait(PendHandle, &Pended->Wait))
+    {
+        DereferenceObject(Connection);
+        IoFreeWorkItem(Pended->WorkItem);
+        ExFreePoolWithTag(Pended, TCP_PENDED_CONNECT_TAG);
+        WfpShimCancelPended(Connection->WfpEndpointId);
+        return STATUS_ACCESS_DENIED;
+    }
+
+    /* DispCancelRequest sets the flag before it looks for the request and then cancels the
+       pended contexts of the endpoint. A cancel that came before the context existed is seen
+       here, after it exists, so it is not missed. */
+    if (InterlockedCompareExchange(&Connection->WfpConnectCancelled, 0, 0) != 0)
+    {
+        WfpShimCancelPended(Connection->WfpEndpointId);
+    }
+    return STATUS_PENDING;
 }
 
 NTSTATUS TCPConnect
@@ -354,10 +522,9 @@ NTSTATUS TCPConnect
   PVOID Context )
 {
     NTSTATUS Status;
-    ip_addr_t bindaddr, connaddr;
+    ip_addr_t bindaddr;
     IP_ADDRESS RemoteAddress, BindAddress;
     USHORT RemotePort, LocalPort;
-    PTDI_BUCKET Bucket;
     PNEIGHBOR_CACHE_ENTRY NCE;
 
     UNREFERENCED_PARAMETER(ReturnInfo);
@@ -466,14 +633,34 @@ NTSTATUS TCPConnect
         Connection->AddressFile->Port = AllocatedPort;
     }
 
-    if (RemoteAddress.Type == IP_ADDRESS_V4 &&
-        !TCPAuthorizeConnect(Connection, &BindAddress, &RemoteAddress, RemotePort))
+    if (RemoteAddress.Type == IP_ADDRESS_V4)
     {
-        UnlockObject(Connection);
-        return STATUS_ACCESS_DENIED;
+        Status = TCPAuthorizeConnect(Connection, &BindAddress, &RemoteAddress, RemotePort,
+                                     Complete, Context);
+        if (Status != STATUS_SUCCESS)
+        {
+            /* STATUS_PENDING: finished by the pended-connect worker */
+            UnlockObject(Connection);
+            return Status;
+        }
     }
 
-    LibIPAddressToLwip(&RemoteAddress, &connaddr);
+    return TCPConnectStart(Connection, &RemoteAddress, RemotePort, Complete, Context);
+}
+
+/* Called with the connection locked and the connect authorized; unlocks it */
+static NTSTATUS TCPConnectStart
+( PCONNECTION_ENDPOINT Connection,
+  PIP_ADDRESS RemoteAddress,
+  USHORT RemotePort,
+  PTCP_COMPLETION_ROUTINE Complete,
+  PVOID Context )
+{
+    NTSTATUS Status;
+    ip_addr_t connaddr;
+    PTDI_BUCKET Bucket;
+
+    LibIPAddressToLwip(RemoteAddress, &connaddr);
 
     Bucket = ExAllocateFromNPagedLookasideList(&TdiBucketLookasideList);
     if (!Bucket)

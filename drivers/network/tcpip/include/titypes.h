@@ -298,6 +298,7 @@ typedef struct _CONNECTION_ENDPOINT {
     volatile LONG PendingRecvCredit;
     volatile LONG CreditFlushQueued;
     ULONG64 WfpEndpointId;
+    volatile LONG WfpConnectCancelled; /* connect IRP cancelled while its verdict may be pended */
 
     struct _CONNECTION_ENDPOINT *Next; /* Next connection in address file list */
 } CONNECTION_ENDPOINT, *PCONNECTION_ENDPOINT;

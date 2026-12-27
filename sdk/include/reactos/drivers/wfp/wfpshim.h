@@ -156,4 +156,64 @@ NTAPI
 WfpShimEndpointClosed(
     _In_ ULONG64 EndpointId);
 
+/* Outbound connect that may be pended by a callout: returns FALSE with *PendHandle set when a
+   callout pended the verdict; the caller then starts an asynchronous wait with
+   WfpShimBeginConnectWait. */
+BOOLEAN
+NTAPI
+WfpShimAuthorizeConnect2(
+    _In_ const WFP_SHIM_FLOW *Flow,
+    _Out_ PULONG64 PendHandle);
+
+typedef VOID (NTAPI *PWFP_SHIM_PEND_NOTIFY)(_In_ PVOID Context);
+
+/* A waiter on a pended context. Notify NULL: Event is signalled. Otherwise Notify(Context) runs
+   once, at DISPATCH_LEVEL with a WFP spin lock held, when the outcome is ready; it may only queue
+   work (for example IoQueueWorkItem). */
+typedef struct _WFP_SHIM_PEND_WAITER
+{
+    KEVENT Event;
+    PWFP_SHIM_PEND_NOTIFY Notify;
+    PVOID Context;
+} WFP_SHIM_PEND_WAITER, *PWFP_SHIM_PEND_WAITER;
+
+/* Caller-owned state of an asynchronous wait for a pended connect */
+typedef struct _WFP_SHIM_CONNECT_WAIT
+{
+    WFP_SHIM_PEND_WAITER Waiter;
+    ULONG64 Handle;
+    ULONG Repends;
+} WFP_SHIM_CONNECT_WAIT, *PWFP_SHIM_CONNECT_WAIT;
+
+typedef enum _WFP_SHIM_CONNECT_RESULT
+{
+    WfpShimConnectPermit,
+    WfpShimConnectBlock,
+    WfpShimConnectPending    /* pended again on reauthorization: Notify runs once more */
+} WFP_SHIM_CONNECT_RESULT;
+
+/* Starts waiting for a pended connect without blocking the caller. The caller sets
+   Wait->Waiter.Notify and Wait->Waiter.Context first. TRUE: Notify runs exactly once, possibly
+   before this returns, and the caller then calls WfpShimFinishConnectWait. FALSE: nothing will
+   run and the connect must fail closed. */
+BOOLEAN
+NTAPI
+WfpShimBeginConnectWait(
+    _In_ ULONG64 PendHandle,
+    _Inout_ PWFP_SHIM_CONNECT_WAIT Wait);
+
+/* After Notify, at PASSIVE_LEVEL with no locks held: applies the verdict, reauthorizing when the
+   callout asks for it. On WfpShimConnectPending the wait goes on with the same storage. */
+WFP_SHIM_CONNECT_RESULT
+NTAPI
+WfpShimFinishConnectWait(
+    _In_ const WFP_SHIM_FLOW *Flow,
+    _Inout_ PWFP_SHIM_CONNECT_WAIT Wait);
+
+/* The endpoint is being closed: its pended contexts fail closed and wake their waiters */
+VOID
+NTAPI
+WfpShimCancelPended(
+    _In_ ULONG64 EndpointId);
+
 #endif
