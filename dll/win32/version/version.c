@@ -1,3 +1,4 @@
+#error deliberate break to prove the build jobs still fail
 /*
  * Implementation of VERSION.DLL
  *

@@ -1,3 +1,4 @@
+#error deliberate break to prove the test jobs still fail
 /*
  * Copyright (C) 2004 Stefan Leichter
  * Copyright (C) 2017 Akihiro Sagawa
