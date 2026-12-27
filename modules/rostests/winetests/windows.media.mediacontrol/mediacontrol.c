@@ -32,6 +32,7 @@
 #define WIDL_using_Windows_Storage_Streams
 #include "windows.media.h"
 #include "systemmediatransportcontrolsinterop.h"
+#include "weakreference.h"
 
 #include "wine/test.h"
 
@@ -50,6 +51,9 @@ static void check_interface_( unsigned int line, void *obj, const IID *iid )
 static void check_interface_GetForWindow( void *media_control_interop_statics, HWND window, const IID *iid )
 {
     ISystemMediaTransportControls *media_control_statics = NULL;
+    ISystemMediaTransportControls *resolved;
+    IWeakReferenceSource *weak_source;
+    IWeakReference *weak_reference;
     HRESULT hr;
 
     hr = ISystemMediaTransportControlsInterop_GetForWindow( media_control_interop_statics, window, iid, (void **)&media_control_statics );
@@ -63,6 +67,9 @@ static void test_MediaControlStatics(void)
     ISystemMediaTransportControlsInterop *media_control_interop_statics = NULL;
     ISystemMediaTransportControlsDisplayUpdater *display_updater = NULL;
     ISystemMediaTransportControls *media_control_statics = NULL;
+    ISystemMediaTransportControls *resolved;
+    IWeakReferenceSource *weak_source;
+    IWeakReference *weak_reference;
     IMusicDisplayProperties2 *music_properties2 = NULL;
     IMusicDisplayProperties *music_properties = NULL;
     IRandomAccessStreamReference *stream_ref;
@@ -110,6 +117,21 @@ static void test_MediaControlStatics(void)
     hr = ISystemMediaTransportControlsInterop_GetForWindow( media_control_interop_statics, window, &IID_ISystemMediaTransportControls, (void **)&media_control_statics );
     ok( hr == S_OK || broken(hr == 0x80070578) /* Win8 */, "got hr %#lx.\n", hr );
     if (!media_control_statics) goto done;
+
+    hr = ISystemMediaTransportControls_QueryInterface( media_control_statics, &IID_IWeakReferenceSource, (void **)&weak_source );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    if (SUCCEEDED(hr))
+    {
+        hr = IWeakReferenceSource_GetWeakReference( weak_source, &weak_reference );
+        ok( hr == S_OK, "got hr %#lx.\n", hr );
+        IWeakReferenceSource_Release( weak_source );
+        resolved = NULL;
+        hr = IWeakReference_Resolve( weak_reference, &IID_ISystemMediaTransportControls, (IInspectable **)&resolved );
+        ok( hr == S_OK, "got hr %#lx.\n", hr );
+        ok( resolved == media_control_statics, "got %p, expected %p.\n", resolved, media_control_statics );
+        if (resolved) ISystemMediaTransportControls_Release( resolved );
+        IWeakReference_Release( weak_reference );
+    }
 
     hr = ISystemMediaTransportControls_put_PlaybackStatus( media_control_statics, -1 );
     ok( hr == E_INVALIDARG, "got hr %#lx.\n", hr );

@@ -19,6 +19,7 @@
 
 #include "initguid.h"
 #include "private.h"
+#include "weakref.h"
 
 #include "wine/debug.h"
 #ifdef __REACTOS__
@@ -585,7 +586,7 @@ static const struct ISystemMediaTransportControlsDisplayUpdaterVtbl display_upda
 struct media_control
 {
     ISystemMediaTransportControls ISystemMediaTransportControls_iface;
-    LONG ref;
+    struct weak_reference_source weak_reference_source;
 
     HWND window;
     MediaPlaybackStatus media_playback_status;
@@ -795,20 +796,21 @@ static void session_notify( struct media_control *impl, SystemMediaTransportCont
 static LRESULT CALLBACK session_wndproc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
 {
     SystemMediaTransportControlsButton button;
+    ISystemMediaTransportControls *control = NULL;
     struct media_control *impl;
-    LONG ref;
+    IWeakReference *weak;
 
+    weak = (IWeakReference *)GetWindowLongPtrW( hwnd, GWLP_USERDATA );
+    if (msg == WM_NCDESTROY && weak)
+    {
+        SetWindowLongPtrW( hwnd, GWLP_USERDATA, 0 );
+        IWeakReference_Release( weak );
+    }
     if (msg != WM_APPCOMMAND) return DefWindowProcW( hwnd, msg, wparam, lparam );
 
-    EnterCriticalSection( &session_cs );
-    impl = (struct media_control *)GetWindowLongPtrW( hwnd, GWLP_USERDATA );
-    while (impl)
-    {
-        if (!(ref = impl->ref)) impl = NULL;
-        else if (InterlockedCompareExchange( &impl->ref, ref + 1, ref ) == ref) break;
-    }
-    LeaveCriticalSection( &session_cs );
-    if (!impl) return 0;
+    if (!weak || FAILED(IWeakReference_Resolve( weak, &IID_ISystemMediaTransportControls, (IInspectable **)&control )) || !control)
+        return 0;
+    impl = impl_from_ISystemMediaTransportControls( control );
 
     TRACE( "session %p command %u\n", hwnd, GET_APPCOMMAND_LPARAM( lparam ) );
     if (session_button( impl, GET_APPCOMMAND_LPARAM( lparam ), &button ))
@@ -835,6 +837,7 @@ static void session_create( struct media_control *impl )
 {
     static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
     HINSTANCE instance = NULL;
+    IWeakReference *weak;
 
     list_init( &impl->button_handlers );
     if (!InitOnceExecuteOnce( &once, session_register_class, NULL, NULL )) return;
@@ -843,7 +846,8 @@ static void session_create( struct media_control *impl )
                         (const WCHAR *)session_wndproc, &instance );
     impl->session = CreateWindowExW( 0, MEDIA_SESSION_CLASS, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, instance, NULL );
     if (!impl->session) return;
-    SetWindowLongPtrW( impl->session, GWLP_USERDATA, (LONG_PTR)impl );
+    if (SUCCEEDED(IWeakReferenceSource_GetWeakReference( &impl->weak_reference_source.IWeakReferenceSource_iface, &weak )))
+        SetWindowLongPtrW( impl->session, GWLP_USERDATA, (LONG_PTR)weak );
     session_update( impl, TRUE );
 }
 
@@ -853,9 +857,6 @@ static void session_destroy( struct media_control *impl )
 
     if (impl->session)
     {
-        EnterCriticalSection( &session_cs );
-        SetWindowLongPtrW( impl->session, GWLP_USERDATA, 0 );
-        LeaveCriticalSection( &session_cs );
         RemovePropW( impl->session, MEDIA_SESSION_STATUS );
         RemovePropW( impl->session, MEDIA_SESSION_TICK );
         if (GetWindowThreadProcessId( impl->session, NULL ) == GetCurrentThreadId())
@@ -896,6 +897,13 @@ static HRESULT WINAPI media_control_QueryInterface( ISystemMediaTransportControl
         return S_OK;
     }
 
+    if (IsEqualGUID( iid, &IID_IWeakReferenceSource ))
+    {
+        *out = &impl->weak_reference_source.IWeakReferenceSource_iface;
+        IInspectable_AddRef( *out );
+        return S_OK;
+    }
+
     FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
     *out = NULL;
     return E_NOINTERFACE;
@@ -904,7 +912,7 @@ static HRESULT WINAPI media_control_QueryInterface( ISystemMediaTransportControl
 static ULONG WINAPI media_control_AddRef( ISystemMediaTransportControls *iface )
 {
     struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
-    ULONG ref = InterlockedIncrement( &impl->ref );
+    ULONG ref = weak_reference_strong_add_ref( &impl->weak_reference_source );
     TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
     return ref;
 }
@@ -912,7 +920,7 @@ static ULONG WINAPI media_control_AddRef( ISystemMediaTransportControls *iface )
 static ULONG WINAPI media_control_Release( ISystemMediaTransportControls *iface )
 {
     struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
-    ULONG ref = InterlockedDecrement( &impl->ref );
+    ULONG ref = weak_reference_strong_release( &impl->weak_reference_source );
 
     TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
 
@@ -1319,7 +1327,12 @@ static HRESULT WINAPI media_control_statics_GetForWindow( ISystemMediaTransportC
     if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
 
     impl->ISystemMediaTransportControls_iface.lpVtbl = &media_control_vtbl;
-    impl->ref = 2;
+    if (FAILED(hr = weak_reference_source_init( &impl->weak_reference_source, (IUnknown *)&impl->ISystemMediaTransportControls_iface )))
+    {
+        free( impl );
+        return hr;
+    }
+    weak_reference_strong_add_ref( &impl->weak_reference_source );
     impl->window = window;
 #ifdef __REACTOS__
     session_create( impl );
