@@ -2386,6 +2386,108 @@ static void seltree_sync_item_state( HWND hwnd, MSIFEATURE *feature, HTREEITEM h
     SendMessageW( hwnd, TVM_SETITEMW, 0, (LPARAM) &tvi );
 }
 
+static void seltree_size_text_replace( WCHAR **text, const WCHAR *token, const WCHAR *value )
+{
+    WCHAR *pos, *out;
+    size_t head, tail, vlen = wcslen( value );
+
+    if (!*text || !(pos = wcsstr( *text, token ))) return;
+    head = pos - *text;
+    tail = wcslen( pos + wcslen( token ) );
+    if (!(out = malloc( (head + vlen + tail + 1) * sizeof(WCHAR) ))) return;
+    memcpy( out, *text, head * sizeof(WCHAR) );
+    memcpy( out + head, value, vlen * sizeof(WCHAR) );
+    memcpy( out + head + vlen, pos + wcslen( token ), (tail + 1) * sizeof(WCHAR) );
+    free( *text );
+    *text = out;
+}
+
+/* cost of one feature in 512 byte units: positive when its action needs space, negative when it frees it */
+static INSTALLSTATE seltree_feature_state( const MSIFEATURE *feature )
+{
+    return feature->ActionRequest == INSTALLSTATE_UNKNOWN ? feature->Installed : feature->ActionRequest;
+}
+
+static LONGLONG seltree_feature_cost( MSIPACKAGE *package, MSIFEATURE *feature )
+{
+    INSTALLSTATE state = seltree_feature_state( feature );
+    INT cost = 0;
+
+    if (state == INSTALLSTATE_ABSENT)
+    {
+        if (feature->Installed == INSTALLSTATE_ABSENT) return 0;
+        MSI_GetFeatureCost( package, feature, MSICOSTTREE_SELFONLY, INSTALLSTATE_ABSENT, &cost );
+        return -(LONGLONG)cost;
+    }
+    if (state == feature->Installed) return 0;
+    MSI_GetFeatureCost( package, feature, MSICOSTTREE_SELFONLY, state, &cost );
+    return cost;
+}
+
+static void seltree_children_cost( MSIPACKAGE *package, MSIFEATURE *feature, LONGLONG *cost, UINT *total, UINT *selected )
+{
+    FeatureList *fl;
+
+    LIST_FOR_EACH_ENTRY( fl, &feature->Children, FeatureList, entry )
+    {
+        MSIFEATURE *child = fl->feature;
+
+        (*total)++;
+        if (seltree_feature_state( child ) != INSTALLSTATE_ABSENT) (*selected)++;
+        *cost += seltree_feature_cost( package, child );
+        seltree_children_cost( package, child, cost, total, selected );
+    }
+}
+
+static void seltree_format_size( msi_dialog *dialog, LONGLONG units, WCHAR *buf, size_t len )
+{
+    ULONGLONG size = ((units < 0 ? -units : units) * 512 + 1023) / 1024;
+    WCHAR *unit = dialog_get_uitext( dialog, L"KB" );
+
+    swprintf( buf, len, L"%I64u%s", size, unit ? unit : L"" );
+    free( unit );
+}
+
+/* SelectionSize: the sentence about the disk space of the selected feature, built from the package UIText */
+static void dialog_fire_selection_size( msi_dialog *dialog, MSIFEATURE *feature )
+{
+    LONGLONG own, sub = 0;
+    UINT total = 0, selected = 0;
+    const WCHAR *key;
+    WCHAR *text, buf[64];
+    MSIRECORD *rec;
+
+    if (!feature) return;
+    own = seltree_feature_cost( dialog->package, feature );
+    seltree_children_cost( dialog->package, feature, &sub, &total, &selected );
+
+    if (!total)
+        key = own < 0 ? L"SelChildCostNeg" : L"SelChildCostPos";
+    else if (own < 0)
+        key = sub < 0 ? L"SelParentCostNegNeg" : L"SelParentCostNegPos";
+    else
+        key = sub < 0 ? L"SelParentCostPosNeg" : L"SelParentCostPosPos";
+
+    if (!(text = dialog_get_uitext( dialog, key ))) return;
+
+    seltree_format_size( dialog, own, buf, ARRAY_SIZE(buf) );
+    seltree_size_text_replace( &text, L"[1]", buf );
+    swprintf( buf, ARRAY_SIZE(buf), L"%u", selected );
+    seltree_size_text_replace( &text, L"[2]", buf );
+    swprintf( buf, ARRAY_SIZE(buf), L"%u", total );
+    seltree_size_text_replace( &text, L"[3]", buf );
+    seltree_format_size( dialog, sub, buf, ARRAY_SIZE(buf) );
+    seltree_size_text_replace( &text, L"[4]", buf );
+
+    if ((rec = MSI_CreateRecord( 1 )))
+    {
+        MSI_RecordSetStringW( rec, 1, text );
+        msi_event_fire( dialog->package, L"SelectionSize", rec );
+        msiobj_release( &rec->hdr );
+    }
+    free( text );
+}
+
 static UINT seltree_popup_menu( HWND hwnd, INT x, INT y, INSTALLSTATE current )
 {
     HMENU hMenu;
@@ -2481,6 +2583,8 @@ static LRESULT seltree_menu( HWND hwnd, HTREEITEM hItem )
         break;
     }
 
+    if (info->selected)
+        dialog_fire_selection_size( info->dialog, seltree_feature_from_item( hwnd, info->selected ) );
     return 0;
 }
 
@@ -2688,6 +2792,8 @@ static UINT dialog_seltree_handler( msi_dialog *dialog, struct control *control,
         MSI_RecordSetStringW( rec, 1, NULL );
 
     msi_event_fire( dialog->package, L"SelectionPath", rec );
+
+    dialog_fire_selection_size( dialog, msi_get_loaded_feature( dialog->package, MSI_RecordGetString( row, 1 ) ) );
 
 done:
     msiobj_release(&row->hdr);
