@@ -45,20 +45,28 @@ ConDllInitialize(
     _In_ ULONG Reason,
     _In_opt_ PWSTR SessionDir)
 {
-    WCHAR Path[MAX_PATH];
-    PWSTR Name;
-    DWORD Length;
+    WCHAR ExeName[MAX_PATH];
+    PUNICODE_STRING ImagePath;
+    PCWSTR Name, End;
+    SIZE_T Length;
 
     UNREFERENCED_PARAMETER(SessionDir);
 
     if (Reason != DLL_PROCESS_ATTACH)
         return TRUE;
 
-    Length = GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
-    if (Length && Length < ARRAYSIZE(Path))
+    ImagePath = &NtCurrentTeb()->Peb->ProcessParameters->ImagePathName;
+    if (ImagePath->Buffer && ImagePath->Length)
     {
-        Name = wcsrchr(Path, L'\\');
-        SetConsoleInputExeNameW(Name ? Name + 1 : Path);
+        End = ImagePath->Buffer + ImagePath->Length / sizeof(WCHAR);
+        for (Name = End; Name > ImagePath->Buffer && Name[-1] != L'\\'; Name--);
+        Length = End - Name;
+        if (Length && Length < ARRAYSIZE(ExeName))
+        {
+            memcpy(ExeName, Name, Length * sizeof(WCHAR));
+            ExeName[Length] = 0;
+            SetConsoleInputExeNameW(ExeName);
+        }
     }
     init_console();
     return TRUE;
