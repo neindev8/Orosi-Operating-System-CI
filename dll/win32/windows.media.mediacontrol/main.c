@@ -33,9 +33,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(mediacontrol);
 
-#ifndef __REACTOS__
 static EventRegistrationToken dummy_token = {.value = 0xdeadbeef};
-#endif
 
 struct media_control_statics
 {
