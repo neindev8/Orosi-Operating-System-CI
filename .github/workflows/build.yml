@@ -1157,7 +1157,7 @@ jobs:
         $m = Select-String -Path sdk/cmake/rust.cmake -Pattern '^set\(LIBERNT_RUST_TOOLCHAIN "([^"]+)"'
         if (-not $m) { throw "sdk/cmake/rust.cmake has no LIBERNT_RUST_TOOLCHAIN pin" }
         $tc = $m.Matches[0].Groups[1].Value
-        rustup toolchain install $tc --profile minimal --component llvm-tools --target ${{matrix.rust_target}}
+        rustup toolchain install $tc --profile minimal --component llvm-tools --target ${{matrix.rust_target}} --target i686-pc-windows-msvc
         if ($LASTEXITCODE -ne 0) { throw "rustup could not install Rust $tc" }
         $vv = rustup run $tc rustc --version --verbose
         if ($LASTEXITCODE -ne 0) { throw "Rust $tc does not run" }
@@ -1424,7 +1424,7 @@ jobs:
         $m = Select-String -Path sdk/cmake/rust.cmake -Pattern '^set\(LIBERNT_RUST_TOOLCHAIN "([^"]+)"'
         if (-not $m) { throw "sdk/cmake/rust.cmake has no LIBERNT_RUST_TOOLCHAIN pin" }
         $tc = $m.Matches[0].Groups[1].Value
-        rustup toolchain install $tc --profile minimal --component llvm-tools --target x86_64-pc-windows-msvc
+        rustup toolchain install $tc --profile minimal --component llvm-tools --target x86_64-pc-windows-msvc --target i686-pc-windows-msvc
         if ($LASTEXITCODE -ne 0) { throw "rustup could not install Rust $tc" }
         $vv = rustup run $tc rustc --version --verbose
         if ($LASTEXITCODE -ne 0) { throw "Rust $tc does not run" }
