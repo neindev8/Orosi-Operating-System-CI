@@ -169,7 +169,7 @@ jobs:
         [ -n "${{matrix.profile}}" ] && FLAGS="$FLAGS -DROSCONFIG_PROFILE=${{matrix.profile}}"
         [ "${{matrix.compiler}}" = "clang" ] && case "${{matrix.arch}}" in amd64) FLAGS="$FLAGS -DENABLE_MESA_LLVMPIPE=ON -DENABLE_OROSI_MESA=ON" ;; esac
         # LRM-RS special pool is the amd64 CMake default; only override it for an explicit flag-OFF control.
-        [ "$LRM_RS" = OFF ] && FLAGS="$FLAGS -DLIBERNT_ENABLE_LRM_RS=OFF"
+        [ "$LRM_RS" = OFF ] && FLAGS="$FLAGS -DLIBERNT_ENABLE_LRM_RS=OFF -DLIBERNT_NETIO_RUST=OFF"
         # The lnrspoc PoC (ENABLE_RUST umbrella) is opt-in: build it for lab images only.
         [ "$LAB_POC" = ON ] && FLAGS="$FLAGS -DLIBERNT_ENABLE_RUST=ON"
         [ "$FORCE_PANIC" = ON ] && FLAGS="$FLAGS -DLIBERNT_LRM_RS_FORCE_PANIC_TEST=ON -DLNRSPOC_TEST_IOCTLS=ON"
@@ -1178,7 +1178,7 @@ jobs:
         set BT_SUFFIX=debug
         if "${{matrix.build_type}}"=="release" set BT_ARGS=/r
         if "${{matrix.build_type}}"=="release" set BT_SUFFIX=release
-        call configure.cmd /arch=${{matrix.arch}} %BT_ARGS% -DREACTOS_TARGET_NT=0xA00 -DDIAGDATA_CHANNEL= -DENABLE_CCACHE=0 -DLIBERNT_ENABLE_LRM_RS=${{matrix.lrm_rs}} %RUST_ARGS%
+        call configure.cmd /arch=${{matrix.arch}} %BT_ARGS% -DREACTOS_TARGET_NT=0xA00 -DDIAGDATA_CHANNEL= -DENABLE_CCACHE=0 -DLIBERNT_ENABLE_LRM_RS=${{matrix.lrm_rs}} -DLIBERNT_NETIO_RUST=${{matrix.lrm_rs}} %RUST_ARGS%
         echo outdir=output-VS-${{matrix.arch}}-%BT_SUFFIX%>> "%GITHUB_OUTPUT%"
 
     - name: Build submodules
