@@ -18,6 +18,16 @@ LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 IDI_TASKMGR11 ICON "res/taskmgr11.ico"
 
 1 RT_MANIFEST "res/taskmgr11.exe.manifest"
+
+/* UTF-8 */
+#pragma code_page(65001)
+
+#ifdef LANGUAGE_EN_US
+    #include "lang/en-US.rc"
+#endif
+#ifdef LANGUAGE_ES_ES
+    #include "lang/es-ES.rc"
+#endif
 /* Orosi Forma B2: recursos del contrato Windows de este modulo (tipo/ID/idioma), arte Orosi Forma.
    Fuente: FORMA\taskmgr.exe-deberia\replacements. Consumidor: taskmgr (taskmgr11, contrato Windows 30651..38611, sin consumidor propio todavia). */
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US

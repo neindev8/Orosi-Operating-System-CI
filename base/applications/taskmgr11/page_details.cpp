@@ -227,6 +227,7 @@ struct DetailsPage : Page, ITreeListOwner
         BOOL canAct = p->pid > 4;
         BOOL eff = Data::IsEfficiency(*p);
         DWORD cls = canAct ? Data::GetPriClass(p->pid) : 0;
+        WCHAR dumpText[96];
 
         MItem prio[] =
         {
@@ -247,6 +248,7 @@ struct DetailsPage : Page, ITreeListOwner
             { 4, L"Set affinity", canAct ? 0u : MIF_DISABLED, NULL, 0 },
             { 5, L"Efficiency mode",
               (canAct ? 0u : MIF_DISABLED) | (eff ? MIF_CHECKED : 0u), NULL, 0 },
+            { 9, LoadStr(IDS_DUMP_MENU, dumpText, _countof(dumpText)), canAct ? 0u : MIF_DISABLED, NULL, 0 },
             { 0, NULL, MIF_SEP, NULL, 0 },
             { 6, L"Open file location",
               (p->x && p->x->path[0]) ? 0u : MIF_DISABLED, NULL, 0 },
@@ -280,6 +282,7 @@ struct DetailsPage : Page, ITreeListOwner
         case 6: Data::OpenFileLocation(*p); break;
         case 7: Data::SearchOnline(p->image); break;
         case 8: Data::ShowFileProperties(*p); break;
+        case 9: Action_CreateDumpFile(hwnd, p); break;
         case 20: case 21: case 22: case 23: case 24: case 25:
         {
             static const DWORD clsMap[] =

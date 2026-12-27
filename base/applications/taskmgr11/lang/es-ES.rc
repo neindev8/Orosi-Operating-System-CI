@@ -1,0 +1,19 @@
+/*
+ * PROJECT:     Orosi Task Manager
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Spanish (Spain) resources
+ */
+
+LANGUAGE LANG_SPANISH, SUBLANG_NEUTRAL
+
+STRINGTABLE
+BEGIN
+    IDS_DUMP_MENU          "Crear archivo de volcado de memoria"
+    IDS_DUMP_PROGRESS      "Creando el archivo de volcado de memoria de %s..."
+    IDS_DUMP_DONE_TITLE    "Archivo de volcado de memoria creado"
+    IDS_DUMP_DONE_BODY     "El archivo se ha creado y se ha guardado aquí:\n\n%s"
+    IDS_DUMP_OPEN_LOCATION "Abrir ubicación del archivo"
+    IDS_DUMP_OK            "Aceptar"
+    IDS_DUMP_FAIL_TITLE    "No se puede crear el archivo de volcado de memoria"
+    IDS_DUMP_FAIL_BODY     "No se pudo crear el archivo de volcado de memoria de %s.\n\n%s"
+END

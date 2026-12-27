@@ -787,6 +787,9 @@ namespace Data
     BOOL OpenFileLocation(const ProcRow& p);
     void SearchOnline(const WCHAR* term);
     BOOL ShowFileProperties(const ProcRow& p);
+    /* full-memory dump to %LOCALAPPDATA%\Temp\<name>.DMP ("<name> (2).DMP" when taken);
+       on failure returns FALSE with GetLastError() set */
+    BOOL CreateDumpFile(ULONG pid, const WCHAR* image, WCHAR* outPath, int cch);
     BOOL SvcControl(const WCHAR* name, int op);   /* 0 stop, 1 start, 2 restart */
     BOOL UserDisconnect(DWORD session);
     BOOL UserLogoff(DWORD session);
@@ -1013,4 +1016,6 @@ void DetailsPage_SelectPid(ULONG pid);  /* implemented by details page */
 /* shared process actions with Win11 UX (confirm dialogs etc.) */
 void Action_EndTask(HWND owner, ProcRow* p, BOOL confirm);
 void Action_ToggleEfficiency(HWND owner, ProcRow* p);
+void Action_CreateDumpFile(HWND owner, ProcRow* p);
+const WCHAR* LoadStr(UINT id, WCHAR* buf, int cch);
 BOOL GetFileCompany(const WCHAR* path, WCHAR* buf, int cch);

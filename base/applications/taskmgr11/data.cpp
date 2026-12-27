@@ -17,6 +17,7 @@
 
 #include "battery_telemetry.h"
 #include <aclapi.h>
+#include <dbghelp.h>
 
 namespace Data {
 
@@ -4649,6 +4650,86 @@ BOOL ShowFileProperties(const ProcRow& p)
     sei.lpFile = p.x->path;
     sei.nShow = SW_SHOW;
     return ShellExecuteExW(&sei);
+}
+
+/* Folder Windows' Task Manager writes dumps to: %LOCALAPPDATA%\Temp, else the temp path */
+static BOOL DumpFolder(WCHAR* dir, int cch)
+{
+    DWORD n = ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Temp", dir, cch);
+    if (n && n <= (DWORD)cch && dir[0] != L'%')
+    {
+        CreateDirectoryW(dir, NULL);
+        DWORD attr = GetFileAttributesW(dir);
+        if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY))
+            return TRUE;
+    }
+    n = GetTempPathW(cch, dir);
+    if (!n || n >= (DWORD)cch) return FALSE;
+    PathRemoveBackslashW(dir);
+    return TRUE;
+}
+
+BOOL CreateDumpFile(ULONG pid, const WCHAR* image, WCHAR* outPath, int cch)
+{
+    const MINIDUMP_TYPE type = (MINIDUMP_TYPE)(MiniDumpWithFullMemory | MiniDumpWithHandleData |
+        MiniDumpWithUnloadedModules | MiniDumpWithFullMemoryInfo | MiniDumpWithThreadInfo);
+    WCHAR dir[MAX_PATH], base[64];
+    HANDLE proc, file = INVALID_HANDLE_VALUE;
+    BOOL wow64 = FALSE, ok;
+    DWORD err;
+
+    proc = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | PROCESS_DUP_HANDLE, FALSE, pid);
+    if (!proc)
+        proc = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid);
+    if (!proc) return FALSE;
+
+    if (!DumpFolder(dir, _countof(dir)))
+    {
+        err = GetLastError();
+        CloseHandle(proc);
+        SetLastError(err ? err : ERROR_PATH_NOT_FOUND);
+        return FALSE;
+    }
+
+    /* <image without extension>.DMP; a dump already there is kept and the next free "(n)" is used */
+    StringCchCopyW(base, _countof(base), image && image[0] ? image : L"process");
+    PathRemoveExtensionW(base);
+    for (int i = 1; i <= 100 && file == INVALID_HANDLE_VALUE; i++)
+    {
+        if (i == 1)
+            StringCchPrintfW(outPath, cch, L"%s\\%s.DMP", dir, base);
+        else
+            StringCchPrintfW(outPath, cch, L"%s\\%s (%d).DMP", dir, base, i);
+        file = CreateFileW(outPath, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_NEW,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+        if (file == INVALID_HANDLE_VALUE && GetLastError() != ERROR_FILE_EXISTS)
+            break;
+    }
+    if (file == INVALID_HANDLE_VALUE)
+    {
+        err = GetLastError();
+        CloseHandle(proc);
+        SetLastError(err);
+        return FALSE;
+    }
+
+    /* a 32-bit process: list its 32-bit modules too, so the dump can be read as that process */
+    DWORD symOptions = SymGetOptions();
+    if (IsWow64Process(proc, &wow64) && wow64)
+        SymSetOptions(symOptions | SYMOPT_INCLUDE_32BIT_MODULES);
+
+    ok = MiniDumpWriteDump(proc, pid, file, type, NULL, NULL, NULL);
+    err = ok ? ERROR_SUCCESS : GetLastError();
+    SymSetOptions(symOptions);
+    CloseHandle(file);
+    CloseHandle(proc);
+    if (!ok)
+    {
+        DeleteFileW(outPath);
+        outPath[0] = UNICODE_NULL;
+        SetLastError(err ? err : ERROR_GEN_FAILURE);
+    }
+    return ok;
 }
 
 BOOL RunTask(const WCHAR* cmd, BOOL admin)

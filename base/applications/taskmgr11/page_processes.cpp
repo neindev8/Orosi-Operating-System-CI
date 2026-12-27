@@ -58,6 +58,111 @@ void Action_EndTask(HWND owner, ProcRow* p, BOOL confirm)
                          L"The operation could not be completed.\nAccess is denied.", GetLastError());
 }
 
+const WCHAR* LoadStr(UINT id, WCHAR* buf, int cch)
+{
+    if (!LoadStringW(GetModuleHandleW(NULL), id, buf, cch))
+        buf[0] = UNICODE_NULL;
+    return buf;
+}
+
+struct DumpJob
+{
+    ULONG pid;
+    WCHAR image[64];
+    WCHAR path[MAX_PATH];
+    BOOL  ok;
+    DWORD error;
+};
+
+static DWORD WINAPI DumpThread(LPVOID param)
+{
+    DumpJob* job = (DumpJob*)param;
+    job->ok = Data::CreateDumpFile(job->pid, job->image, job->path, _countof(job->path));
+    job->error = job->ok ? ERROR_SUCCESS : GetLastError();
+    return 0;
+}
+
+void Action_CreateDumpFile(HWND owner, ProcRow* p)
+{
+    if (!p || p->pid <= 4) return;
+
+    /* the row can go away while the dump is written: keep what is needed */
+    DumpJob job;
+    ZeroMemory(&job, sizeof(job));
+    job.pid = p->pid;
+    StringCchCopyW(job.image, _countof(job.image), p->image);
+
+    /* write on a worker so a large process does not freeze the window; input is
+       disabled meanwhile, as Windows does while its progress dialog is up */
+    HWND root = GetAncestor(owner, GA_ROOT);
+    if (!root) root = owner;
+    WCHAR title[160], fmt[160];
+    GetWindowTextW(root, title, _countof(title));
+    WCHAR progress[160];
+    StringCchPrintfW(progress, _countof(progress), LoadStr(IDS_DUMP_PROGRESS, fmt, _countof(fmt)), job.image);
+    SetWindowTextW(root, progress);
+    EnableWindow(root, FALSE);
+    HCURSOR oldCursor = SetCursor(LoadCursorW(NULL, IDC_WAIT));
+
+    HANDLE th = CreateThread(NULL, 0, DumpThread, &job, 0, NULL);
+    if (th)
+    {
+        for (;;)
+        {
+            DWORD w = MsgWaitForMultipleObjects(1, &th, FALSE, INFINITE, QS_ALLINPUT);
+            if (w != WAIT_OBJECT_0 + 1) break;
+            MSG msg;
+            while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+            {
+                if (msg.message == WM_QUIT)
+                {
+                    PostQuitMessage((int)msg.wParam);
+                    WaitForSingleObject(th, INFINITE);
+                    break;
+                }
+                if (msg.message == WM_SETCURSOR || msg.message == WM_MOUSEMOVE)
+                    SetCursor(LoadCursorW(NULL, IDC_WAIT));
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        CloseHandle(th);
+    }
+    else
+    {
+        job.ok = FALSE;
+        job.error = GetLastError();
+    }
+
+    SetCursor(oldCursor);
+    EnableWindow(root, TRUE);
+    SetWindowTextW(root, title);
+    SetForegroundWindow(root);
+
+    WCHAR t[160], b1[96], b2[64], body[MAX_PATH + 256];
+    if (job.ok)
+    {
+        StringCchPrintfW(body, _countof(body), LoadStr(IDS_DUMP_DONE_BODY, fmt, _countof(fmt)), job.path);
+        ConfirmOpts o = { LoadStr(IDS_DUMP_DONE_TITLE, t, _countof(t)), body,
+                          LoadStr(IDS_DUMP_OPEN_LOCATION, b1, _countof(b1)),
+                          LoadStr(IDS_DUMP_OK, b2, _countof(b2)), NULL, NULL, FALSE };
+        if (Dlg_Confirm(owner, o))
+        {
+            WCHAR params[MAX_PATH + 16];
+            StringCchPrintfW(params, _countof(params), L"/select,\"%s\"", job.path);
+            ShellExecuteW(NULL, NULL, L"explorer.exe", params, NULL, SW_SHOWNORMAL);
+        }
+        return;
+    }
+
+    WCHAR reason[256];
+    if (!FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, job.error,
+                        0, reason, _countof(reason), NULL))
+        StringCchPrintfW(reason, _countof(reason), L"0x%08lX", job.error);
+    StringCchPrintfW(body, _countof(body), LoadStr(IDS_DUMP_FAIL_BODY, fmt, _countof(fmt)), job.image, reason);
+    App_ReportDenied(owner, LoadStr(IDS_DUMP_FAIL_TITLE, t, _countof(t)), body, job.error);
+}
+
 void Action_ToggleEfficiency(HWND owner, ProcRow* p)
 {
     if (!p || p->pid <= 4) return;
@@ -643,12 +748,14 @@ struct ProcessesPage : Page, ITreeListOwner
 
         BOOL eff = Data::IsEfficiency(*p);
         BOOL canAct = p->pid > 4;
+        WCHAR dumpText[96];
 
         MItem items[] =
         {
             { 1, L"End task", canAct ? 0u : MIF_DISABLED, NULL, 0 },
             { 2, L"Efficiency mode",
               (canAct ? 0u : MIF_DISABLED) | (eff ? MIF_CHECKED : 0u), NULL, 0 },
+            { 7, LoadStr(IDS_DUMP_MENU, dumpText, _countof(dumpText)), canAct ? 0u : MIF_DISABLED, NULL, 0 },
             { 0, NULL, MIF_SEP, NULL, 0 },
             { 3, L"Open file location",
               (p->x && p->x->path[0]) ? 0u : MIF_DISABLED, NULL, 0 },
@@ -675,6 +782,7 @@ struct ProcessesPage : Page, ITreeListOwner
         }
         case 5: Frame_SwitchToDetails(p->pid); break;
         case 6: Data::ShowFileProperties(*p); break;
+        case 7: Action_CreateDumpFile(hwnd, p); break;
         }
     }
 

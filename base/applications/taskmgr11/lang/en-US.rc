@@ -1,0 +1,19 @@
+/*
+ * PROJECT:     Orosi Task Manager
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English (United States) resources
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+BEGIN
+    IDS_DUMP_MENU          "Create memory dump file"
+    IDS_DUMP_PROGRESS      "Creating memory dump file for %s..."
+    IDS_DUMP_DONE_TITLE    "Memory dump file created"
+    IDS_DUMP_DONE_BODY     "The file has been created and saved here:\n\n%s"
+    IDS_DUMP_OPEN_LOCATION "Open file location"
+    IDS_DUMP_OK            "OK"
+    IDS_DUMP_FAIL_TITLE    "Unable to create memory dump file"
+    IDS_DUMP_FAIL_BODY     "The memory dump file for %s could not be created.\n\n%s"
+END
