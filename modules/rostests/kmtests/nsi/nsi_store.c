@@ -6,6 +6,7 @@
  */
 
 #include <kmt_test.h>
+#define NSIKM_STORE_CALLS /* NsiSetAllParameters */
 #include <netiodef.h>
 #include <nsikm.h>
 
@@ -89,13 +90,37 @@ TestGetAll(
     return STATUS_SUCCESS;
 }
 
+static ULONG SetCalls, SetKey, SetAction;
+static NSISTORE_RW SetRw;
+
+static NTSTATUS NTAPI
+TestSetAll(
+    _In_opt_ PVOID Context,
+    _In_ ULONG Action,
+    _In_reads_bytes_(KeySize) const VOID *Key,
+    _In_ ULONG KeySize,
+    _In_reads_bytes_(RwSize) const VOID *Rw,
+    _In_ ULONG RwSize)
+{
+    ok_eq_pointer(Context, &TestModule);
+    ok_irql(PASSIVE_LEVEL);
+    ok_eq_ulong(KeySize, (ULONG)sizeof(ULONG));
+    ok_eq_ulong(RwSize, (ULONG)sizeof(NSISTORE_RW));
+    SetCalls++;
+    SetAction = Action;
+    SetKey = *(const ULONG *)Key;
+    SetRw = *(const NSISTORE_RW *)Rw;
+    return SetKey >= 1 && SetKey <= NSISTORE_ROWS ? STATUS_SUCCESS : STATUS_NOT_FOUND;
+}
+
 static const NSI_PROVIDER_DISPATCH TestDispatch =
 {
     sizeof(NSI_PROVIDER_DISPATCH),
     { sizeof(ULONG), sizeof(NSISTORE_RW), sizeof(NSISTORE_DYNAMIC), sizeof(NSISTORE_STATIC) },
     TestEnumerate,
     TestGetAll,
-    NULL
+    NULL,
+    TestSetAll
 };
 
 static VOID
@@ -149,6 +174,61 @@ TestRegistration(VOID)
         ok_eq_hex(Status, STATUS_NOT_FOUND);
         ok_eq_ulong(Sizes.Key, 0UL);
     }
+}
+
+/* NsiSetAllParameters reaches the provider's SetAll for the active store only,
+   with the row sizes checked; a provider registered with the shorter dispatch
+   of the first version has no SetAll and its table is read-only. */
+static VOID
+TestWrites(VOID)
+{
+    NSISTORE_RW Rw = { 0x11111111, 0x22222222 };
+    ULONG Key = 2, Bad = 99;
+    PNSI_PROVIDER Provider = NULL;
+    NSI_PROVIDER_DISPATCH Old;
+    NTSTATUS Status;
+
+    SetCalls = 0;
+    Status = NsiSetAllParameters(1, NsiSetDefault, &TestModule, NSISTORE_TABLE, &Key, sizeof(Key), &Rw, sizeof(Rw));
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_ulong(SetCalls, 1UL);
+    ok_eq_ulong(SetKey, 2UL);
+    ok_eq_ulong(SetAction, (ULONG)NsiSetDefault);
+    ok_eq_hex(SetRw.A, Rw.A);
+    ok_eq_hex(SetRw.B, Rw.B);
+
+    /* The provider's own answer comes back */
+    Status = NsiSetAllParameters(1, NsiSetDefault, &TestModule, NSISTORE_TABLE, &Bad, sizeof(Bad), &Rw, sizeof(Rw));
+    ok_eq_hex(Status, STATUS_NOT_FOUND);
+    ok_eq_ulong(SetCalls, 2UL);
+
+    /* Wrong sizes and other stores never reach the provider */
+    Status = NsiSetAllParameters(1, NsiSetDefault, &TestModule, NSISTORE_TABLE, &Key, sizeof(Key), &Rw, sizeof(Rw) - 1);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+    Status = NsiSetAllParameters(1, NsiSetDefault, &TestModule, NSISTORE_TABLE, &Key, sizeof(Key) + 1, &Rw, sizeof(Rw));
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+    Status = NsiSetAllParameters(0, NsiSetDefault, &TestModule, NSISTORE_TABLE, &Key, sizeof(Key), &Rw, sizeof(Rw));
+    ok_eq_hex(Status, STATUS_NOT_SUPPORTED);
+    Status = NsiSetAllParameters(1, NsiSetDefault, &TestModule, NSISTORE_SCRATCH_TABLE + 1, &Key, sizeof(Key), &Rw, sizeof(Rw));
+    ok_eq_hex(Status, STATUS_NOT_FOUND);
+    ok_eq_ulong(SetCalls, 2UL);
+
+    /* A first-version dispatch (no SetAll field) registers and is read-only */
+    Old = TestDispatch;
+    Old.Size = NSI_PROVIDER_DISPATCH_SIZE_V1;
+    Old.SetAll = TestSetAll; /* beyond Size: must not be used */
+    Status = NsiRegisterProvider(&TestModule, NSISTORE_SCRATCH_TABLE, &Old, &TestModule, &Provider);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        Status = NsiSetAllParameters(1, NsiSetDefault, &TestModule, NSISTORE_SCRATCH_TABLE, &Key, sizeof(Key), &Rw, sizeof(Rw));
+        ok_eq_hex(Status, STATUS_NOT_SUPPORTED);
+        ok_eq_ulong(SetCalls, 2UL);
+        NsiDeregisterProvider(Provider);
+    }
+    Old.Size = NSI_PROVIDER_DISPATCH_SIZE_V1 - 1;
+    Status = NsiRegisterProvider(&TestModule, NSISTORE_SCRATCH_TABLE, &Old, &TestModule, &Provider);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
 }
 
 static VOID
@@ -665,6 +745,7 @@ TestMessageHandler(
     }
     ok_eq_ulong(ControlCode, (ULONG)IOCTL_NSISTORE_RUN);
     TestRegistration();
+    TestWrites();
     TestEnumeration();
     TestRows();
     TestNotifications();
