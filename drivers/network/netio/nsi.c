@@ -27,6 +27,17 @@ typedef struct _NSI_PROVIDER
     LIST_ENTRY PendingIrps;
     KSPIN_LOCK PendingLock;
     volatile LONG Sequence;
+    /* Copy of the rows in nonpaged pool, for readers above APC_LEVEL (see NsiCacheWanted) */
+    BOOLEAN CacheEnabled;
+    KSPIN_LOCK CacheLock;
+    PVOID CacheKeys;
+    PVOID CacheRw;
+    PVOID CacheDynamic;
+    PVOID CacheStatic;
+    ULONG CacheCount;
+    ULONGLONG CacheTime;
+    volatile LONG CacheRefreshQueued;
+    WORK_QUEUE_ITEM CacheWork;
 } NSI_PROVIDER;
 
 static LIST_ENTRY NsiProviderList;
@@ -52,6 +63,11 @@ NsiQueueKmCallbacks(
     _In_ NSI_CHANGE_TYPE Type,
     _In_reads_bytes_opt_(KeySize) const VOID *Key,
     _In_ ULONG KeySize);
+
+static BOOLEAN NsiCacheWanted(_In_ const NPI_MODULEID *Module, _In_ ULONG Table);
+static WORKER_THREAD_ROUTINE NsiCacheRefreshWorker;
+static VOID NsiCacheQueueRefresh(_In_ PNSI_PROVIDER Provider);
+static VOID NsiCacheFree(_In_ PNSI_PROVIDER Provider);
 
 VOID
 NsiInitialize(VOID)
@@ -318,6 +334,9 @@ NsiRegisterProvider(
     InitializeListHead(&New->PendingIrps);
     KeInitializeSpinLock(&New->PendingLock);
     New->Sequence = 0;
+    KeInitializeSpinLock(&New->CacheLock);
+    ExInitializeWorkItem(&New->CacheWork, NsiCacheRefreshWorker, New);
+    New->CacheEnabled = Dispatch->Enumerate != NULL && NsiCacheWanted(Module, Table);
     Status = IoCsqInitialize(&New->Csq, NsiCsqInsertIrp, NsiCsqRemoveIrp, NsiCsqPeekNextIrp,
                              NsiCsqAcquireLock, NsiCsqReleaseLock, NsiCsqCompleteCanceledIrp);
     if (!NT_SUCCESS(Status))
@@ -337,6 +356,7 @@ NsiRegisterProvider(
     KeReleaseSpinLock(&NsiProviderLock, OldIrql);
 
     *Provider = New;
+    NsiCacheQueueRefresh(New);
     return STATUS_SUCCESS;
 }
 
@@ -357,6 +377,8 @@ NsiDeregisterProvider(
     NsiDereferenceProvider(Provider);
     KeWaitForSingleObject(&Provider->Released, Executive, KernelMode, FALSE, NULL);
     NsiDrainPendingIrps(Provider, NULL, STATUS_CANCELLED, 0, MAXULONG);
+    /* A queued refresh holds a reference, so none is left once Released is set */
+    NsiCacheFree(Provider);
 
     /* Do not free the provider. The CSQ library contract is that the queue object
      * outlives every IRP ever queued on it: a cancel routine reaches the embedded Csq
@@ -384,6 +406,7 @@ NsiNotifyChange(
                         (ULONG_PTR)InterlockedIncrement(&Provider->Sequence),
                         NsiCountPendingIrps(Provider));
     NsiQueueKmCallbacks(Provider, Type, Key, KeySize);
+    NsiCacheQueueRefresh(Provider);
     NsiDereferenceProvider(Provider);
 }
 
@@ -609,11 +632,200 @@ NsiGetParameterKm(
     return Status;
 }
 
-/* ---- Store calls imported by other drivers ----
- * Drivers written for Windows also call these at DISPATCH_LEVEL, for instance
- * under their own spin lock. The providers behind the store read their rows
- * from pageable code, so above APC_LEVEL the calls fail with
- * STATUS_NOT_SUPPORTED instead of reaching a provider. */
+/* ---- Row cache for readers above APC_LEVEL ----
+ * Drivers written for Windows also read the store at DISPATCH_LEVEL, for
+ * instance under their own spin lock: rspndr.sys reads the IPv4 interface
+ * table that way. The providers behind the store read their rows from pageable
+ * code, so they cannot be called there. For the interface tables the store
+ * keeps a copy of every row in nonpaged pool and answers such readers from it.
+ * The copy is read again at PASSIVE_LEVEL when the provider was registered,
+ * whenever it reports a change, and after a raised-IRQL read finds it older
+ * than NSI_CACHE_MAX_AGE, so counters in the dynamic section stay recent.
+ * Other tables still fail with STATUS_NOT_SUPPORTED above APC_LEVEL. */
+
+#define NSI_CACHE_STORE      1                 /* the active store */
+#define NSI_CACHE_MAX_AGE    (10 * 1000 * 1000) /* 1 s in 100 ns units */
+#define NSI_TABLE_NDIS_IFINFO      0
+#define NSI_TABLE_NDIS_INDEX_LUID  2
+#define NSI_TABLE_IP_INTERFACE     7
+
+static BOOLEAN
+NsiCacheWanted(
+    _In_ const NPI_MODULEID *Module,
+    _In_ ULONG Table)
+{
+    if (NsiModuleEqual(Module, &NPI_MS_NDIS_MODULEID))
+        return Table == NSI_TABLE_NDIS_IFINFO || Table == NSI_TABLE_NDIS_INDEX_LUID;
+    if (NsiModuleEqual(Module, &NPI_MS_IPV4_MODULEID) || NsiModuleEqual(Module, &NPI_MS_IPV6_MODULEID))
+        return Table == NSI_TABLE_IP_INTERFACE;
+    return FALSE;
+}
+
+static VOID
+NsiCacheQueueRefresh(
+    _In_ PNSI_PROVIDER Provider)
+{
+    if (!Provider->CacheEnabled)
+        return;
+    if (InterlockedCompareExchange(&Provider->CacheRefreshQueued, 1, 0) != 0)
+        return;
+    /* the work item owns a reference until it ran */
+    if (!NsiReferenceRegisteredProvider(Provider))
+    {
+        InterlockedExchange(&Provider->CacheRefreshQueued, 0);
+        return;
+    }
+    ExQueueWorkItem(&Provider->CacheWork, DelayedWorkQueue);
+}
+
+static VOID
+NTAPI
+NsiCacheRefreshWorker(
+    _In_ PVOID Parameter)
+{
+    PNSI_PROVIDER Provider = Parameter;
+    const NSI_ROW_SIZES *Own = &Provider->Dispatch.RowSizes;
+    PVOID New[4] = { NULL, NULL, NULL, NULL };
+    PVOID Old[4];
+    ULONG Count = 0;
+    KIRQL OldIrql;
+    NTSTATUS Status;
+
+    /* a change reported while this runs queues another pass */
+    InterlockedExchange(&Provider->CacheRefreshQueued, 0);
+
+    Status = NsiAllocateAndGetTable(NSI_CACHE_STORE, &Provider->Module, Provider->Table,
+                                    &New[0], Own->Key,
+                                    Own->Rw ? &New[1] : NULL, Own->Rw,
+                                    Own->Dynamic ? &New[2] : NULL, Own->Dynamic,
+                                    Own->Static ? &New[3] : NULL, Own->Static,
+                                    &Count, 0);
+    if (NT_SUCCESS(Status))
+    {
+        KeAcquireSpinLock(&Provider->CacheLock, &OldIrql);
+        Old[0] = Provider->CacheKeys;
+        Old[1] = Provider->CacheRw;
+        Old[2] = Provider->CacheDynamic;
+        Old[3] = Provider->CacheStatic;
+        Provider->CacheKeys = New[0];
+        Provider->CacheRw = New[1];
+        Provider->CacheDynamic = New[2];
+        Provider->CacheStatic = New[3];
+        Provider->CacheCount = Count;
+        Provider->CacheTime = KeQueryInterruptTime();
+        KeReleaseSpinLock(&Provider->CacheLock, OldIrql);
+        NsiFreeTable(Old[0], Old[1], Old[2], Old[3]);
+    }
+    NsiDereferenceProvider(Provider);
+}
+
+static VOID
+NsiCacheFree(
+    _In_ PNSI_PROVIDER Provider)
+{
+    NsiFreeTable(Provider->CacheKeys, Provider->CacheRw, Provider->CacheDynamic, Provider->CacheStatic);
+    Provider->CacheKeys = Provider->CacheRw = Provider->CacheDynamic = Provider->CacheStatic = NULL;
+    Provider->CacheCount = 0;
+    Provider->CacheEnabled = FALSE;
+}
+
+/* Copy one row's sections out of the cache. Rw/Dynamic/Static are NULL for
+ * sections not asked for; RwOffset etc. select a parameter inside a section. */
+static NTSTATUS
+NsiCacheRead(
+    _In_ const NPI_MODULEID *Module,
+    _In_ ULONG Table,
+    _In_ ULONG Store,
+    _In_reads_bytes_(KeySize) const VOID *Key,
+    _In_ ULONG KeySize,
+    _In_ ULONG ParamType,
+    _In_ ULONG DataOffset,
+    _Out_writes_bytes_opt_(DataSize) PVOID Data,
+    _In_ ULONG DataSize,
+    _In_opt_ const NSI_ROW_SIZES *Sizes,
+    _Out_writes_bytes_opt_(Sizes->Rw) PVOID Rw,
+    _Out_writes_bytes_opt_(Sizes->Dynamic) PVOID Dynamic,
+    _Out_writes_bytes_opt_(Sizes->Static) PVOID Static)
+{
+    PNSI_PROVIDER Provider = NsiReferenceProvider(Module, Table);
+    const NSI_ROW_SIZES *Own;
+    ULONG i, SectionSize = 0;
+    KIRQL OldIrql;
+    BOOLEAN Stale;
+    NTSTATUS Status;
+
+    if (Provider == NULL)
+        return STATUS_NOT_FOUND;
+    Own = &Provider->Dispatch.RowSizes;
+    if (!Provider->CacheEnabled || Store != NSI_CACHE_STORE)
+    {
+        NsiDereferenceProvider(Provider);
+        return STATUS_NOT_SUPPORTED;
+    }
+    if (KeySize != Own->Key || KeySize == 0)
+    {
+        NsiDereferenceProvider(Provider);
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (Sizes != NULL)
+    {
+        Status = NsiCheckSizes(Provider, Sizes);
+        if (!NT_SUCCESS(Status))
+        {
+            NsiDereferenceProvider(Provider);
+            return Status;
+        }
+    }
+    else
+    {
+        switch (ParamType)
+        {
+            case NSI_PARAM_RW: SectionSize = Own->Rw; break;
+            case NSI_PARAM_DYNAMIC: SectionSize = Own->Dynamic; break;
+            case NSI_PARAM_STATIC: SectionSize = Own->Static; break;
+            default: SectionSize = 0; break;
+        }
+        if (SectionSize == 0 || DataOffset > SectionSize || DataSize > SectionSize - DataOffset)
+        {
+            NsiDereferenceProvider(Provider);
+            return STATUS_INVALID_PARAMETER;
+        }
+    }
+
+    Status = STATUS_NOT_FOUND;
+    KeAcquireSpinLock(&Provider->CacheLock, &OldIrql);
+    for (i = 0; i < Provider->CacheCount; i++)
+    {
+        if (RtlCompareMemory((PUCHAR)Provider->CacheKeys + (SIZE_T)i * Own->Key, Key, KeySize) != KeySize)
+            continue;
+        if (Sizes == NULL)
+        {
+            PVOID Section = ParamType == NSI_PARAM_RW ? Provider->CacheRw :
+                            ParamType == NSI_PARAM_DYNAMIC ? Provider->CacheDynamic : Provider->CacheStatic;
+            RtlCopyMemory(Data, (PUCHAR)Section + (SIZE_T)i * SectionSize + DataOffset, DataSize);
+        }
+        else
+        {
+            if (Rw != NULL && Sizes->Rw)
+                RtlCopyMemory(Rw, (PUCHAR)Provider->CacheRw + (SIZE_T)i * Own->Rw, Own->Rw);
+            if (Dynamic != NULL && Sizes->Dynamic)
+                RtlCopyMemory(Dynamic, (PUCHAR)Provider->CacheDynamic + (SIZE_T)i * Own->Dynamic, Own->Dynamic);
+            if (Static != NULL && Sizes->Static)
+                RtlCopyMemory(Static, (PUCHAR)Provider->CacheStatic + (SIZE_T)i * Own->Static, Own->Static);
+        }
+        Status = STATUS_SUCCESS;
+        break;
+    }
+    Stale = KeQueryInterruptTime() - Provider->CacheTime > NSI_CACHE_MAX_AGE;
+    KeReleaseSpinLock(&Provider->CacheLock, OldIrql);
+
+    if (Stale)
+        NsiCacheQueueRefresh(Provider);
+    NsiDereferenceProvider(Provider);
+    return Status;
+}
+
+/* ---- Store calls imported by other drivers ---- */
 
 static BOOLEAN
 NsiProvidersReachable(VOID)
@@ -637,7 +849,8 @@ NsiGetParameter(
     if (Module == NULL || Data == NULL || (Key == NULL && KeySize != 0))
         return STATUS_INVALID_PARAMETER;
     if (!NsiProvidersReachable())
-        return STATUS_NOT_SUPPORTED;
+        return NsiCacheRead(Module, Table, Store, Key, KeySize, ParamType, DataOffset, Data, DataSize,
+                            NULL, NULL, NULL, NULL);
     return NsiGetParameterKm(Module, Table, Store, Key, KeySize, ParamType, DataOffset, Data, DataSize);
 }
 
@@ -660,13 +873,13 @@ NsiGetAllParameters(
 
     if (Module == NULL || (Key == NULL && KeySize != 0))
         return STATUS_INVALID_PARAMETER;
-    if (!NsiProvidersReachable())
-        return STATUS_NOT_SUPPORTED;
     /* A section is asked for when both its buffer and its size are given */
     Sizes.Key = KeySize;
     Sizes.Rw = Rw != NULL ? RwSize : 0;
     Sizes.Dynamic = Dynamic != NULL ? DynamicSize : 0;
     Sizes.Static = Static != NULL ? StaticSize : 0;
+    if (!NsiProvidersReachable())
+        return NsiCacheRead(Module, Table, Store, Key, KeySize, 0, 0, NULL, 0, &Sizes, Rw, Dynamic, Static);
     return NsiGetAllParametersKm(Module, Table, &Sizes, Store, Key, KeySize, Rw, Dynamic, Static);
 }
 
