@@ -230,8 +230,10 @@ MiDynamicCodeBlocked(
         return FALSE;
 
     Thread = PsGetCurrentThread();
-    return !(THREAD_TO_PROCESS(Thread) == Process &&
-             Process->MitigationFlagsValues.DisableDynamicCodeAllowOptOut &&
+    if (THREAD_TO_PROCESS(Thread) != Process)
+        return FALSE;
+
+    return !(Process->MitigationFlagsValues.DisableDynamicCodeAllowOptOut &&
              ReadAcquire(&Thread->DynamicCodeOptOut));
 }
 
