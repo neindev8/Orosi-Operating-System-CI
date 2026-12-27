@@ -23,6 +23,7 @@ list(APPEND SOURCE
     wfp/layers.c
     fwp_ipsec.c
     iphlp.c
+    iphlpnsi.c
     wskname.c
     wsknamedev.c
     ../tdihelpers/tdi.c

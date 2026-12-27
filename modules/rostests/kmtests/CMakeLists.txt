@@ -142,6 +142,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ndis/NdisProcessorGroup.c
     ndis/NdisLegacyHelpers.c
     ndis/NdisMiniportCharacteristics.c
+    netio/NetioIpHelper.c
     npfs/NpfsConnect.c
     npfs/NpfsCreate.c
     npfs/NpfsFileInfo.c
@@ -628,7 +629,7 @@ else()
     target_link_options(kmtest_drv PRIVATE -Wl,--forceinteg)
 endif()
 target_link_libraries(kmtest_drv kmtest_printf chkstk memcmp poguid wdmguid arblib wdmsec ${PSEH_LIB})
-add_importlibs(kmtest_drv battc ks ksecdd ndis smclib ntoskrnl hal)
+add_importlibs(kmtest_drv battc ks ksecdd ndis netio smclib ntoskrnl hal)
 if(REACTOS_USE_WDDM)
     add_importlibs(kmtest_drv dxgkrnl dxgmms2)
 endif()

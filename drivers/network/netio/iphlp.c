@@ -104,77 +104,8 @@ FreeMibTable(
 
 NTSTATUS
 NTAPI
-GetIfTable2(
-    _Outptr_ PMIB_IF_TABLE2 *Table)
-{
-    if (Table == NULL)
-        return STATUS_INVALID_PARAMETER;
-    *Table = NULL;
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-NTAPI
-GetIfEntry2(
-    _Inout_ PMIB_IF_ROW2 Row)
-{
-    if (Row == NULL)
-        return STATUS_INVALID_PARAMETER;
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-NTAPI
-GetIpInterfaceTable(
-    _In_ ADDRESS_FAMILY Family,
-    _Outptr_ PMIB_IPINTERFACE_TABLE *Table)
-{
-    UNREFERENCED_PARAMETER(Family);
-
-    if (Table == NULL)
-        return STATUS_INVALID_PARAMETER;
-    *Table = NULL;
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-NTAPI
-GetIpInterfaceEntry(
-    _Inout_ PMIB_IPINTERFACE_ROW Row)
-{
-    if (Row == NULL)
-        return STATUS_INVALID_PARAMETER;
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-NTAPI
 SetIpInterfaceEntry(
     _Inout_ PMIB_IPINTERFACE_ROW Row)
-{
-    if (Row == NULL)
-        return STATUS_INVALID_PARAMETER;
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-NTAPI
-GetUnicastIpAddressTable(
-    _In_ ADDRESS_FAMILY Family,
-    _Outptr_ PMIB_UNICASTIPADDRESS_TABLE *Table)
-{
-    UNREFERENCED_PARAMETER(Family);
-
-    if (Table == NULL)
-        return STATUS_INVALID_PARAMETER;
-    *Table = NULL;
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-NTAPI
-GetUnicastIpAddressEntry(
-    _Inout_ PMIB_UNICASTIPADDRESS_ROW Row)
 {
     if (Row == NULL)
         return STATUS_INVALID_PARAMETER;
@@ -484,20 +415,6 @@ Done:
 
 NTSTATUS
 NTAPI
-GetIpForwardTable2(
-    _In_ ADDRESS_FAMILY Family,
-    _Outptr_ PMIB_IPFORWARD_TABLE2 *Table)
-{
-    UNREFERENCED_PARAMETER(Family);
-
-    if (Table == NULL)
-        return STATUS_INVALID_PARAMETER;
-    *Table = NULL;
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-NTAPI
 CreateIpForwardEntry2(
     _In_ CONST MIB_IPFORWARD_ROW2 *Row)
 {
@@ -517,54 +434,6 @@ DeleteIpForwardEntry2(
 }
 
 /* ConvertInterface* live in nsiconv.c */
-
-NTSTATUS
-NTAPI
-NotifyIpInterfaceChange(
-    _In_ ADDRESS_FAMILY Family,
-    _In_ PIPINTERFACE_CHANGE_CALLBACK Callback,
-    _In_opt_ PVOID CallerContext,
-    _In_ BOOLEAN InitialNotification,
-    _Inout_ HANDLE *NotificationHandle)
-{
-    UNREFERENCED_PARAMETER(Family);
-    UNREFERENCED_PARAMETER(CallerContext);
-    UNREFERENCED_PARAMETER(InitialNotification);
-
-    if ((Callback == NULL) || (NotificationHandle == NULL))
-        return STATUS_INVALID_PARAMETER;
-    *NotificationHandle = NULL;
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-NTAPI
-NotifyUnicastIpAddressChange(
-    _In_ ADDRESS_FAMILY Family,
-    _In_ PUNICAST_IPADDRESS_CHANGE_CALLBACK Callback,
-    _In_opt_ PVOID CallerContext,
-    _In_ BOOLEAN InitialNotification,
-    _Inout_ HANDLE *NotificationHandle)
-{
-    UNREFERENCED_PARAMETER(Family);
-    UNREFERENCED_PARAMETER(CallerContext);
-    UNREFERENCED_PARAMETER(InitialNotification);
-
-    if ((Callback == NULL) || (NotificationHandle == NULL))
-        return STATUS_INVALID_PARAMETER;
-    *NotificationHandle = NULL;
-    return STATUS_NOT_SUPPORTED;
-}
-
-NTSTATUS
-NTAPI
-CancelMibChangeNotify2(
-    _In_ HANDLE NotificationHandle)
-{
-    if (NotificationHandle == NULL)
-        return STATUS_INVALID_PARAMETER;
-    return STATUS_INVALID_HANDLE;
-}
 
 NTSTATUS
 NTAPI
