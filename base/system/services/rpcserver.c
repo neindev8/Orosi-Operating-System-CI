@@ -3794,7 +3794,7 @@ RStartServiceW(
         return ERROR_SERVICE_MARKED_FOR_DELETE;
 
     /* Start the service */
-    dwError = ScmStartService(lpService, argc, (PCWSTR*)argv);
+    dwError = ScmStartService(lpService, SERVICE_START_REASON_DEMAND, argc, (PCWSTR*)argv);
 
     return dwError;
 }
@@ -4944,7 +4944,7 @@ RStartServiceA(
     }
 
     /* Start the service */
-    dwError = ScmStartService(lpService, argc, (PCWSTR*)pVector);
+    dwError = ScmStartService(lpService, SERVICE_START_REASON_DEMAND, argc, (PCWSTR*)pVector);
 
 done:
     /* Free the Unicode argument vector */

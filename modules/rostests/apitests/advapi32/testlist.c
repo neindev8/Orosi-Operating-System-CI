@@ -83,6 +83,7 @@ extern void func_SddlNullAcl(void);
 extern void func_SechostTraceForward(void);
 extern void func_SeclogonCaller(void);
 extern void func_ServiceArgs(void);
+extern void func_ServiceStartReason(void);
 extern void func_ServiceConfig2(void);
 extern void func_ServiceCrash(void);
 extern void func_ServiceEnv(void);
@@ -192,6 +193,7 @@ const struct test winetest_testlist[] =
     { "SechostTraceForward", func_SechostTraceForward },
     { "SeclogonCaller", func_SeclogonCaller },
     { "ServiceArgs", func_ServiceArgs },
+    { "ServiceStartReason", func_ServiceStartReason },
     { "ServiceConfig2", func_ServiceConfig2 },
     { "ServiceCrash", func_ServiceCrash },
     { "ServiceEnv", func_ServiceEnv },

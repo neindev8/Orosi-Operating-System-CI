@@ -2019,6 +2019,7 @@ ScmControlServiceEx(
     _In_ DWORD dwControl,
     _In_ DWORD hServiceStatus,
     _In_opt_ DWORD dwServiceTag,
+    _In_ DWORD dwStartReason,
     _In_opt_ DWORD argc,
     _In_reads_opt_(argc) const PCWSTR* argv)
 {
@@ -2065,6 +2066,7 @@ ScmControlServiceEx(
     ControlPacket->dwControl = dwControl;
     ControlPacket->hServiceStatus = hServiceStatus;
     ControlPacket->dwServiceTag = dwServiceTag;
+    ControlPacket->dwStartReason = dwStartReason;
 
     /* Copy the start command line */
     ControlPacket->dwServiceNameOffset = sizeof(SCM_CONTROL_PACKET);
@@ -2604,6 +2606,7 @@ done:
 
 static DWORD
 ScmStartUserModeService(PSERVICE Service,
+                        DWORD dwStartReason,
                         DWORD argc,
                         const PCWSTR* argv)
 {
@@ -2762,6 +2765,7 @@ Quit:
                                      ? SERVICE_CONTROL_START_OWN : SERVICE_CONTROL_START_SHARE,
                                   Service->dwStatusHandle,
                                   Service->dwServiceTag,
+                                  dwStartReason,
                                   argc, argv);
     return dwError;
 }
@@ -2769,6 +2773,7 @@ Quit:
 
 static DWORD
 ScmLoadService(PSERVICE Service,
+               DWORD dwStartReason,
                DWORD argc,
                const PCWSTR* argv);
 
@@ -2843,7 +2848,7 @@ ScmStartDependencies(
                 dwError = ERROR_SERVICE_DEPENDENCY_FAIL;
                 break;
             }
-            dwError = ScmLoadService(Dependency, 0, NULL);
+            dwError = ScmLoadService(Dependency, SERVICE_START_REASON_DEMAND, 0, NULL);
             if (dwError != ERROR_SUCCESS && dwError != ERROR_SERVICE_ALREADY_RUNNING)
             {
                 dwError = dwError == ERROR_CIRCULAR_DEPENDENCY ? dwError : ERROR_SERVICE_DEPENDENCY_FAIL;
@@ -2864,6 +2869,7 @@ Done:
 
 static DWORD
 ScmLoadService(PSERVICE Service,
+               DWORD dwStartReason,
                DWORD argc,
                const PCWSTR* argv)
 {
@@ -2915,7 +2921,7 @@ ScmLoadService(PSERVICE Service,
             ScmReferenceService(Service);
             ScmUnlockDatabase();
 
-            dwError = ScmStartUserModeService(Service, argc, argv);
+            dwError = ScmStartUserModeService(Service, dwStartReason, argc, argv);
             if (dwError == ERROR_SUCCESS)
             {
                 ScmLockDatabaseExclusive();
@@ -3012,6 +3018,7 @@ ScmLoadService(PSERVICE Service,
 
 DWORD
 ScmStartService(PSERVICE Service,
+                DWORD dwStartReason,
                 DWORD argc,
                 const PCWSTR* argv)
 {
@@ -3027,7 +3034,7 @@ ScmStartService(PSERVICE Service,
     Service->bDelayedStartPending = FALSE;
 
     /* Really start the service */
-    dwError = ScmLoadService(Service, argc, argv);
+    dwError = ScmLoadService(Service, dwStartReason, argc, argv);
 
     LeaveCriticalSection(&ControlServiceCriticalSection);
 
@@ -3147,7 +3154,7 @@ ScmAutoStartServices(VOID)
                     (CurrentService->dwTag == CurrentGroup->TagArray[i]))
                 {
                     CurrentService->ServiceVisited = TRUE;
-                    ScmLoadService(CurrentService, 0, NULL);
+                    ScmLoadService(CurrentService, SERVICE_START_REASON_AUTO, 0, NULL);
                 }
 
                 ServiceEntry = ServiceEntry->Flink;
@@ -3165,7 +3172,7 @@ ScmAutoStartServices(VOID)
                 (CurrentService->ServiceVisited == FALSE))
             {
                 CurrentService->ServiceVisited = TRUE;
-                ScmLoadService(CurrentService, 0, NULL);
+                ScmLoadService(CurrentService, SERVICE_START_REASON_AUTO, 0, NULL);
             }
 
             ServiceEntry = ServiceEntry->Flink;
@@ -3185,7 +3192,7 @@ ScmAutoStartServices(VOID)
             (CurrentService->ServiceVisited == FALSE))
         {
             CurrentService->ServiceVisited = TRUE;
-            ScmLoadService(CurrentService, 0, NULL);
+            ScmLoadService(CurrentService, SERVICE_START_REASON_AUTO, 0, NULL);
         }
 
         ServiceEntry = ServiceEntry->Flink;
@@ -3202,7 +3209,7 @@ ScmAutoStartServices(VOID)
             (CurrentService->ServiceVisited == FALSE))
         {
             CurrentService->ServiceVisited = TRUE;
-            ScmLoadService(CurrentService, 0, NULL);
+            ScmLoadService(CurrentService, SERVICE_START_REASON_AUTO, 0, NULL);
         }
 
         ServiceEntry = ServiceEntry->Flink;
@@ -3468,7 +3475,7 @@ ScmDelayedAutoStartThread(
             ppServices[i]->Status.dwCurrentState == SERVICE_STOPPED)
         {
             DPRINT("Delayed auto-start: %S\n", ppServices[i]->lpServiceName);
-            ScmStartService(ppServices[i], 0, NULL);
+            ScmStartService(ppServices[i], SERVICE_START_REASON_AUTO | SERVICE_START_REASON_DELAYEDAUTO, 0, NULL);
         }
         LeaveCriticalSection(&ControlServiceCriticalSection);
         ScmDereferenceService(ppServices[i]);
