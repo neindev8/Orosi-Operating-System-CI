@@ -99,6 +99,10 @@ NTSTATUS IfInfoIp4Addresses(UINT Index, PIP4_ADDRESS_ROW Rows, ULONG Capacity, P
 NTSTATUS IfInfoIp4Routes(UINT Index, PIP4_ROUTE_ROW Rows, ULONG Capacity, PULONG Count);
 NTSTATUS IfInfoIp4Neighbors(UINT Index, PIP4_NEIGHBOR_ROW Rows, ULONG Capacity, PULONG Count);
 NTSTATUS IfInfoIp6Query(ULONG TableId, PVOID *Buffer, PULONG Count);
+struct _IP6_INTERFACE_SET;
+/* Apply interface settings the way the IOCTL path does, change notification included */
+NTSTATUS IfInfoIp4SetInterface(struct _IP4_INTERFACE_INFO *Info);
+NTSTATUS IfInfoIp6SetInterface(struct _IP6_INTERFACE_SET *Set);
 VOID IfInfoFree(PVOID Buffer);
 
 #define TI_NSI_CHANGE_ADD 1

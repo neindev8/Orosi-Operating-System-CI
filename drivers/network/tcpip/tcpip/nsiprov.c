@@ -720,6 +720,61 @@ static const NSI_PROVIDER_DISPATCH TiNsiIp6UnicastDispatch;
 static const NSI_PROVIDER_DISPATCH TiNsiIp6NeighbourDispatch;
 static const NSI_PROVIDER_DISPATCH TiNsiIp6ForwardDispatch;
 
+/* A write of the interface read-write section. Only the fields this provider
+ * fills on a read are applied, and only where they differ from what a read
+ * returns now: a caller that reads the row, changes some fields and writes it
+ * back keeps every setting the section cannot express (forwarding, weak host,
+ * the automatic metric choice). A changed metric turns the automatic metric off.
+ * The link-local behaviour is fixed, so a change to it is refused. */
+static NTSTATUS
+TiNsiMergeInterfaceRw(
+    _In_ const struct nsi_ip_interface_rw *New,
+    _In_ const struct nsi_ip_interface_rw *Old,
+    _Inout_ PULONG Metric,
+    _Inout_ PBOOLEAN UseAutomaticMetric,
+    _Inout_ PULONG Mtu,
+    _Inout_ PULONG BaseReachableTime,
+    _Inout_ PULONG RetransmitTime,
+    _Inout_ PULONG PathMtuDiscoveryTimeout,
+    _Inout_ PULONG DadTransmits,
+    _Inout_ PULONG RouterDiscoveryBehavior,
+    _Inout_ PULONG LinkLocalAddressTimeout,
+    _Inout_ PULONG SitePrefixLength,
+    _Inout_updates_(ScopeLevelCount) PULONG ZoneIndices,
+    _Out_ PBOOLEAN Changed)
+{
+    BOOLEAN Any = FALSE;
+
+    *Changed = FALSE;
+    if (New->link_local_address_behavior != Old->link_local_address_behavior)
+        return STATUS_NOT_SUPPORTED;
+#define TI_NSI_MERGE(Field, Target) \
+    if (New->Field != Old->Field) { *(Target) = New->Field; Any = TRUE; }
+    TI_NSI_MERGE(mtu, Mtu)
+    TI_NSI_MERGE(base_reachable_time, BaseReachableTime)
+    TI_NSI_MERGE(retransmit_time, RetransmitTime)
+    TI_NSI_MERGE(path_mtu_discovery_timeout, PathMtuDiscoveryTimeout)
+    TI_NSI_MERGE(dad_transmits, DadTransmits)
+    TI_NSI_MERGE(router_discovery_behaviour, RouterDiscoveryBehavior)
+    TI_NSI_MERGE(link_local_address_timeout, LinkLocalAddressTimeout)
+    TI_NSI_MERGE(site_prefix_len, SitePrefixLength)
+#undef TI_NSI_MERGE
+    if (New->metric != Old->metric)
+    {
+        *Metric = New->metric;
+        *UseAutomaticMetric = FALSE;
+        Any = TRUE;
+    }
+    if (RtlCompareMemory(New->zone_indices, Old->zone_indices, sizeof(New->zone_indices)) != sizeof(New->zone_indices))
+    {
+        /* The values written become the interface's zone overrides */
+        RtlCopyMemory(ZoneIndices, New->zone_indices, sizeof(New->zone_indices));
+        Any = TRUE;
+    }
+    *Changed = Any;
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS NTAPI
 TiNsiIp6GetAll(
     _In_opt_ PVOID Context,
@@ -751,13 +806,95 @@ TiNsiIp6GetAll(
     return TiNsiGetFromEnumeration(TiNsiIp6Enumerate, Table, &Dispatch->RowSizes, Key, Rw, Dynamic, Static);
 }
 
+/* Writes the read-write section of an IPv6 interface row (NsiSetDefault) */
+static NTSTATUS NTAPI
+TiNsiIp6InterfaceSetAll(
+    _In_opt_ PVOID Context,
+    _In_ ULONG Action,
+    _In_reads_bytes_(KeySize) const VOID *Key,
+    _In_ ULONG KeySize,
+    _In_reads_bytes_(RwSize) const VOID *Rw,
+    _In_ ULONG RwSize)
+{
+    const struct nsi_ip_interface_key *IfKey = Key;
+    struct nsi_ip_interface_rw Old;
+    PVOID Table = NULL;
+    const IP6_INTERFACE_ROW *Rows, *Row = NULL;
+    IP6_INTERFACE_SET Set;
+    ULONG Count = 0, i;
+    BOOLEAN Changed;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (Context != &TiNsiIp6InterfaceDispatch || Action != NsiSetDefault)
+        return STATUS_NOT_SUPPORTED;
+    if (KeySize != sizeof(*IfKey) || RwSize != sizeof(Old))
+        return STATUS_INVALID_PARAMETER;
+    Status = TiNsiIp6GetAll(Context, 0, Key, KeySize, &Old, NULL, NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = IfInfoIp6Query(Ip6TableInterfaces, &Table, &Count);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Rows = (const IP6_INTERFACE_ROW *)((PIP6_TABLE_HEADER)Table + 1);
+    for (i = 0; i < Count; i++)
+    {
+        if (Rows[i].Index == IfKey->luid.Info.NetLuidIndex)
+        {
+            Row = &Rows[i];
+            break;
+        }
+    }
+    if (Row == NULL)
+    {
+        IfInfoFree(Table);
+        return STATUS_NOT_FOUND;
+    }
+    RtlZeroMemory(&Set, sizeof(Set));
+    Set.Index = Row->Index;
+    Set.Metric = Row->Metric;
+    Set.Mtu = 0; /* unchanged */
+    Set.DadTransmits = Row->DadTransmits;
+    Set.BaseReachableTime = Row->BaseReachableTime;
+    Set.RetransmitTime = Row->RetransmitTime;
+    Set.SitePrefixLength = Row->SitePrefixLength;
+    Set.UseAutomaticMetric = Row->UseAutomaticMetric;
+    Set.RouterDiscovery = Row->RouterDiscovery;
+    Set.Forwarding = Row->Forwarding;
+    Set.WeakHostSend = Row->WeakHostSend;
+    Set.WeakHostReceive = Row->WeakHostReceive;
+    Set.Advertising = Row->Advertising;
+    Set.AdvertiseDefaultRoute = Row->AdvertiseDefaultRoute;
+    Set.DisableDefaultRoutes = Row->DisableDefaultRoutes;
+    Set.ManagedAddressConfiguration = Row->ManagedAddressConfiguration;
+    Set.OtherStatefulConfiguration = Row->OtherStatefulConfiguration;
+    Set.RouterDiscoveryBehavior = Row->RouterDiscoveryBehavior;
+    Set.PathMtuDiscoveryTimeout = Row->PathMtuDiscoveryTimeout;
+    Set.LinkLocalAddressTimeout = Row->LinkLocalAddressTimeout;
+    RtlCopyMemory(Set.ZoneIndices, Row->ZoneIndices, sizeof(Set.ZoneIndices));
+    IfInfoFree(Table);
+
+    Status = TiNsiMergeInterfaceRw(Rw, &Old, &Set.Metric, &Set.UseAutomaticMetric, &Set.Mtu,
+                                   &Set.BaseReachableTime, &Set.RetransmitTime, &Set.PathMtuDiscoveryTimeout,
+                                   &Set.DadTransmits, &Set.RouterDiscoveryBehavior, &Set.LinkLocalAddressTimeout,
+                                   &Set.SitePrefixLength, Set.ZoneIndices, &Changed);
+    if (!NT_SUCCESS(Status) || !Changed)
+        return Status;
+    if (Set.SitePrefixLength > 128)
+        return STATUS_INVALID_PARAMETER;
+    Set.RouterDiscovery = Set.RouterDiscoveryBehavior != RouterDiscoveryDisabled;
+    return IfInfoIp6SetInterface(&Set);
+}
+
 static const NSI_PROVIDER_DISPATCH TiNsiIp6InterfaceDispatch =
 {
     sizeof(NSI_PROVIDER_DISPATCH),
     { sizeof(struct nsi_ip_interface_key), sizeof(struct nsi_ip_interface_rw), sizeof(struct nsi_ip_interface_dynamic), sizeof(struct nsi_ip_interface_static) },
     TiNsiIp6InterfaceEnumerate,
     TiNsiIp6GetAll,
-    NULL
+    NULL,
+    TiNsiIp6InterfaceSetAll
 };
 
 static const NSI_PROVIDER_DISPATCH TiNsiIp6UnicastDispatch =
@@ -1522,6 +1659,43 @@ TiNsiIp4GetAll(
     return TiNsiGetFromEnumeration(TiNsiIp4Enumerate, Table, &TiNsiIp4Dispatch[Table].RowSizes, Key, Rw, Dynamic, Static);
 }
 
+/* Writes the read-write section of an IPv4 interface row (NsiSetDefault) */
+static NTSTATUS NTAPI
+TiNsiIp4InterfaceSetAll(
+    _In_opt_ PVOID Context,
+    _In_ ULONG Action,
+    _In_reads_bytes_(KeySize) const VOID *Key,
+    _In_ ULONG KeySize,
+    _In_reads_bytes_(RwSize) const VOID *Rw,
+    _In_ ULONG RwSize)
+{
+    const struct nsi_ip_interface_key *IfKey = Key;
+    struct nsi_ip_interface_rw Old;
+    IP4_INTERFACE_INFO Info;
+    BOOLEAN Changed;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if ((ULONG)(ULONG_PTR)Context != TI_NSI_IP4_INTERFACE || Action != NsiSetDefault)
+        return STATUS_NOT_SUPPORTED;
+    if (KeySize != sizeof(*IfKey) || RwSize != sizeof(Old))
+        return STATUS_INVALID_PARAMETER;
+    Status = TiNsiIp4GetAll(Context, 0, Key, KeySize, &Old, NULL, NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = IfInfoIp4Interface(IfKey->luid.Info.NetLuidIndex, &Info);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = TiNsiMergeInterfaceRw(Rw, &Old, &Info.Metric, &Info.UseAutomaticMetric, &Info.Mtu,
+                                   &Info.BaseReachableTime, &Info.RetransmitTime, &Info.PathMtuDiscoveryTimeout,
+                                   &Info.DadTransmits, &Info.RouterDiscoveryBehavior, &Info.LinkLocalAddressTimeout,
+                                   &Info.SitePrefixLength, Info.ZoneIndices, &Changed);
+    if (!NT_SUCCESS(Status) || !Changed)
+        return Status;
+    return IfInfoIp4SetInterface(&Info);
+}
+
 static const NSI_PROVIDER_DISPATCH TiNsiIp4Dispatch[4] =
 {
     {
@@ -1529,7 +1703,8 @@ static const NSI_PROVIDER_DISPATCH TiNsiIp4Dispatch[4] =
         { sizeof(struct nsi_ip_interface_key), sizeof(struct nsi_ip_interface_rw), sizeof(struct nsi_ip_interface_dynamic), sizeof(struct nsi_ip_interface_static) },
         TiNsiIp4InterfaceEnumerate,
         TiNsiIp4GetAll,
-        NULL
+        NULL,
+        TiNsiIp4InterfaceSetAll
     },
     {
         sizeof(NSI_PROVIDER_DISPATCH),

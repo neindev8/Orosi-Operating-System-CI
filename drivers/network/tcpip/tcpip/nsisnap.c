@@ -76,6 +76,36 @@ NTSTATUS IfInfoIp4Interface(UINT Index, PIP4_INTERFACE_INFO Info)
     return IPQueryInterfaceV4(Info);
 }
 
+NTSTATUS IfInfoIp4SetInterface(PIP4_INTERFACE_INFO Info)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = IPSetInterfaceV4(Info);
+    if (NT_SUCCESS(Status))
+    {
+        TiSignalChange();
+        TiNsiNotifyIpTable(TI_NSI_FAMILY_IPV4, TI_NSI_TABLE_INTERFACE, TI_NSI_CHANGE_PARAMETER);
+    }
+    return Status;
+}
+
+NTSTATUS IfInfoIp6SetInterface(PIP6_INTERFACE_SET Set)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = LibIP6SetInterface(Set);
+    if (NT_SUCCESS(Status))
+    {
+        TiSignalChange();
+        TiNsiNotifyIpTable(TI_NSI_FAMILY_IPV6, TI_NSI_TABLE_INTERFACE, TI_NSI_CHANGE_PARAMETER);
+    }
+    return Status;
+}
+
 NTSTATUS IfInfoIp4Addresses(UINT Index, PIP4_ADDRESS_ROW Rows, ULONG Capacity, PULONG Count)
 {
     PIP_INTERFACE Interface;
