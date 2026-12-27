@@ -1,0 +1,37 @@
+[package]
+name = "netio-rs"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Rust part of netio.sys: the first user of the shared orosi-nt kernel crate (self-test only, no networking behaviour)."
+
+[lib]
+name = "netio_rs"
+# staticlib for the netio.sys link; rlib so the host unit test can call the same self-test.
+crate-type = ["staticlib", "rlib"]
+
+[features]
+default = []
+host = ["orosi-nt/host"]
+
+[dependencies]
+orosi-nt = { path = "../../../../sdk/lib/rust/orosi-nt" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+undocumented_unsafe_blocks = "deny"
+
+[profile.dev]
+panic = "abort"
+[profile.release]
+panic = "abort"
+opt-level = "z"
+lto = true
+codegen-units = 1
