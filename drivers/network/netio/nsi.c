@@ -315,7 +315,7 @@ NsiRegisterProvider(
     *Provider = NULL;
     if (!NsiReady)
         return STATUS_DEVICE_NOT_READY;
-    if (Module == NULL || Dispatch == NULL || Dispatch->Size < sizeof(*Dispatch) ||
+    if (Module == NULL || Dispatch == NULL || Dispatch->Size < NSI_PROVIDER_DISPATCH_SIZE_V1 ||
         Dispatch->GetAll == NULL || (Dispatch->RowSizes.Key == 0 && Dispatch->Enumerate != NULL))
     {
         /* A table without a key has one row: it can be read, not enumerated */
@@ -327,7 +327,8 @@ NsiRegisterProvider(
     RtlZeroMemory(New, sizeof(*New));
     New->Module = *Module;
     New->Table = Table;
-    RtlCopyMemory(&New->Dispatch, Dispatch, sizeof(New->Dispatch));
+    /* A provider built before SetAll existed passes a shorter dispatch */
+    RtlCopyMemory(&New->Dispatch, Dispatch, min(Dispatch->Size, (ULONG)sizeof(New->Dispatch)));
     New->Context = Context;
     New->References = 1;
     KeInitializeEvent(&New->Released, NotificationEvent, FALSE);
@@ -903,22 +904,27 @@ NsiSetAllParameters(
     _In_ ULONG RwSize)
 {
     PNSI_PROVIDER Provider;
+    const NSI_ROW_SIZES *Own;
+    NTSTATUS Status;
 
-    UNREFERENCED_PARAMETER(Store);
-    UNREFERENCED_PARAMETER(Action);
-    UNREFERENCED_PARAMETER(Key);
-    UNREFERENCED_PARAMETER(KeySize);
-    UNREFERENCED_PARAMETER(Rw);
-    UNREFERENCED_PARAMETER(RwSize);
-
-    if (Module == NULL)
+    if (Module == NULL || (Key == NULL && KeySize != 0) || (Rw == NULL && RwSize != 0))
         return STATUS_INVALID_PARAMETER;
-    /* The store has no write path for providers yet: report a known table as read-only */
+    /* Providers apply a write through their own configuration paths, which may page */
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+        return STATUS_INVALID_DEVICE_STATE;
     Provider = NsiReferenceProvider(Module, Table);
     if (Provider == NULL)
         return STATUS_NOT_FOUND;
+    Own = &Provider->Dispatch.RowSizes;
+    /* Only the active store exists; a table without SetAll is read-only */
+    if (Store != NSI_CACHE_STORE || Provider->Dispatch.SetAll == NULL)
+        Status = STATUS_NOT_SUPPORTED;
+    else if (KeySize != Own->Key || RwSize != Own->Rw || RwSize == 0)
+        Status = STATUS_INVALID_PARAMETER;
+    else
+        Status = Provider->Dispatch.SetAll(Provider->Context, Action, Key, KeySize, Rw, RwSize);
     NsiDereferenceProvider(Provider);
-    return STATUS_NOT_SUPPORTED;
+    return Status;
 }
 
 VOID

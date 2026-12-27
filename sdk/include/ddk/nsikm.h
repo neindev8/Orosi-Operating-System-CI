@@ -102,14 +102,40 @@ NTSTATUS
     _Out_writes_bytes_(DataSize) PVOID Data,
     _In_ ULONG DataSize);
 
+/* Actions of NsiSetAllParameters. Only NsiSetDefault, which writes the
+ * read-write section of an existing row, has a provider path today. */
+typedef enum _NSI_SET_ACTION
+{
+    NsiSetDefault = 0
+} NSI_SET_ACTION;
+
+/* Writes the read-write section of the row named by Key. Called at
+ * PASSIVE_LEVEL with KeySize and RwSize equal to the provider's row sizes.
+ * Fields equal to what a read returns now are left unchanged, so a caller can
+ * read a row, change some fields and write it back. */
+typedef
+NTSTATUS
+(NTAPI *PNSI_PROVIDER_SET_ALL)(
+    _In_opt_ PVOID Context,
+    _In_ ULONG Action,
+    _In_reads_bytes_(KeySize) const VOID *Key,
+    _In_ ULONG KeySize,
+    _In_reads_bytes_(RwSize) const VOID *Rw,
+    _In_ ULONG RwSize);
+
 typedef struct _NSI_PROVIDER_DISPATCH
 {
-    ULONG Size;
+    ULONG Size;                          /* bytes the provider filled in */
     NSI_ROW_SIZES RowSizes;
     PNSI_PROVIDER_ENUMERATE Enumerate;
     PNSI_PROVIDER_GET_ALL GetAll;
     PNSI_PROVIDER_GET_PARAMETER GetParameter;
+    PNSI_PROVIDER_SET_ALL SetAll;        /* optional; only read when Size covers it */
 } NSI_PROVIDER_DISPATCH, *PNSI_PROVIDER_DISPATCH;
+
+/* The smallest dispatch NsiRegisterProvider accepts (before SetAll existed) */
+#define NSI_PROVIDER_DISPATCH_SIZE_V1 \
+    (FIELD_OFFSET(NSI_PROVIDER_DISPATCH, GetParameter) + sizeof(PNSI_PROVIDER_GET_PARAMETER))
 
 typedef struct _NSI_PROVIDER *PNSI_PROVIDER;
 
