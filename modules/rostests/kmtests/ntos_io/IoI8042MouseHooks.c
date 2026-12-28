@@ -59,7 +59,11 @@ FindMouse(VOID)
         {
             for (Index = 0; Index < Count; Index++)
             {
-                if (!Found && List[Index]->DeviceType == FILE_DEVICE_MOUSE)
+                INTERNAL_I8042_START_INFORMATION Info;
+
+                /* The port devices take the type of their PDO: only the mouse one answers this request */
+                if (!Found && SendInternal(List[Index], IOCTL_INTERNAL_I8042_MOUSE_START_INFORMATION,
+                                           &Info, sizeof(Info)) != STATUS_INVALID_DEVICE_REQUEST)
                     Found = List[Index];
                 else
                     ObDereferenceObject(List[Index]);
