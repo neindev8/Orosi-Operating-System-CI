@@ -278,6 +278,11 @@ i8042PacketIsr(
 	if (DeviceExtension->Packet.State == Idle)
 		return FALSE;
 
+	/* A mouse in stream mode can send movement between a command byte and its answer */
+	if (DeviceExtension->PacketPort == CTRL_WRITE_MOUSE &&
+	    Output != MOUSE_ACK && Output != KBD_NACK && Output != KBD_RESEND)
+		return FALSE;
+
 	switch (Output)
 	{
 		case KBD_RESEND:
