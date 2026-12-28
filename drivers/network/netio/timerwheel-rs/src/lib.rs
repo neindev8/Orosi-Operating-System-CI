@@ -372,10 +372,11 @@ pub unsafe extern "C" fn RtlCleanupTimerWheelEntry(wheel: Ptr, entry: Ptr, chang
         if idle || in_window {
             let head = slot_head(wheel, s);
             let mut m = 0u32;
+            let marker = wheel.add(W_MARKER);
             let mut p = flink(head);
             while p != head {
                 let d = rd32(p, E_DUE);
-                if before(current, d) {
+                if p != marker && before(current, d) {
                     m = min0(m, d);
                 }
                 p = flink(p);
@@ -454,8 +455,13 @@ pub unsafe extern "C" fn RtlGetNextExpiredTimerWheelEntry(wheel: Ptr) -> Ptr {
         if m != 0 && !before(current, m) {
             set_slot_min(wheel, s, 0);
         }
+        let marker = wheel.add(W_MARKER);
         let mut p = flink(rdp(wheel, W_CURSOR));
         while p != head {
+            if p == marker {
+                p = flink(p);
+                continue;
+            }
             let due = rd32(p, E_DUE);
             if base != 0 && !before(base, due) {
                 wrp(wheel, W_CURSOR, p);

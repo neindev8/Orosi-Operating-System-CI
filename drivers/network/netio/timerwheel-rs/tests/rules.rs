@@ -150,3 +150,35 @@ fn suspend_ignores_an_active_enumeration() {
         RtlEndTimerWheelEnumeration(w);
     }
 }
+
+#[test]
+fn the_enumeration_marker_is_never_an_entry() {
+    unsafe {
+        let mut t = Wheel::new(8, 1, 1);
+        let w = t.w();
+        let (a, b) = (t.entry(&[10]), t.entry(&[18]));
+        RtlIndicateTimerWheelEntryTimerStart(w, a);
+        RtlIndicateTimerWheelEntryTimerStart(w, b);
+        // Park the marker in slot 2, the slot of both entries, in front of them.
+        assert_eq!(RtlInitializeTimerWheelEnumeration(w), 1);
+        assert_eq!(RtlEnumerateNextTimerWheelEntry(w), a);
+        // Cancel the entry the marker sits behind: the minimum comes from b alone.
+        let mut changed = 0u8;
+        assert_eq!(RtlCleanupTimerWheelEntry(w, a, &mut changed), 1);
+        assert_eq!(RtlGetNextExpirationTimerWheelTick(w), 18);
+        // Expiry while the marker is parked in the slot must hand out b and never the marker.
+        RtlUpdateCurrentTimerWheelTick(w, 20);
+        let mut got = Vec::new();
+        loop {
+            let x = RtlGetNextExpiredTimerWheelEntry(w);
+            if x.is_null() {
+                break;
+            }
+            got.push(x);
+            (x.add(0x14) as *mut u32).write(0);
+            assert_eq!(RtlReturnTimerWheelEntry(w, x), 1);
+        }
+        assert_eq!(got, vec![b]);
+        RtlEndTimerWheelEnumeration(w);
+    }
+}
