@@ -432,6 +432,7 @@ struct nsi_udp_endpoint_static
 #define IOCTL_NSIPROXY_WINE_GET_PARAMETER         CTL_CODE(FILE_DEVICE_NETWORK, 0x402, METHOD_BUFFERED, 0)
 #define IOCTL_NSIPROXY_WINE_ICMP_ECHO             CTL_CODE(FILE_DEVICE_NETWORK, 0x403, METHOD_BUFFERED, 0)
 #define IOCTL_NSIPROXY_WINE_CHANGE_NOTIFICATION   CTL_CODE(FILE_DEVICE_NETWORK, 0x404, METHOD_BUFFERED, 0)
+#define IOCTL_NSIPROXY_WINE_SET_ALL_PARAMETERS    CTL_CODE(FILE_DEVICE_NETWORK, 0x405, METHOD_BUFFERED, FILE_WRITE_ACCESS)
 
 /* input for IOCTL_NSIPROXY_WINE_ENUMERATE_ALL */
 struct nsiproxy_enumerate_all
@@ -470,6 +471,18 @@ struct nsiproxy_get_parameter
     UINT param_type;
     UINT data_offset;
     BYTE key[1]; /* key_size */
+};
+
+/* input for IOCTL_NSIPROXY_WINE_SET_ALL_PARAMETERS */
+struct nsiproxy_set_all_parameters
+{
+    NPI_MODULEID module;
+    UINT first_arg;
+    UINT action;
+    UINT table;
+    UINT key_size;
+    UINT rw_size;
+    BYTE data[1]; /* key_size bytes of key, then rw_size bytes of rw */
 };
 
 /* input for IOCTL_NSIPROXY_WINE_ICMP_ECHO */
@@ -575,6 +588,8 @@ DWORD WINAPI NsiGetAllParameters( DWORD unk, const NPI_MODULEID *module, DWORD t
                                   void *rw_data, DWORD rw_size, void *dynamic_data, DWORD dynamic_size,
                                   void *static_data, DWORD static_size );
 DWORD WINAPI NsiGetAllParametersEx( struct nsi_get_all_parameters_ex *params );
+DWORD WINAPI NsiSetAllParameters( DWORD store, DWORD action, const NPI_MODULEID *module, DWORD table,
+                                  const void *key, DWORD key_size, const void *rw_data, DWORD rw_size );
 DWORD WINAPI NsiGetParameter( DWORD unk, const NPI_MODULEID *module, DWORD table, const void *key, DWORD key_size,
                               DWORD param_type, void *data, DWORD data_size, DWORD data_offset );
 DWORD WINAPI NsiGetParameterEx( struct nsi_get_parameter_ex *params );

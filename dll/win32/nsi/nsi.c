@@ -319,6 +319,45 @@ err:
     return err;
 }
 
+/* Writes the read-write section of an existing row (action 0, the active store). Goes through a
+   handle opened for writing: the device grants that only to SYSTEM and administrators. */
+DWORD WINAPI NsiSetAllParameters( DWORD store, DWORD action, const NPI_MODULEID *module, DWORD table,
+                                  const void *key, DWORD key_size, const void *rw_data, DWORD rw_size )
+{
+    struct nsiproxy_set_all_parameters *in;
+    ULONG in_size, received;
+    DWORD err = ERROR_SUCCESS;
+    HANDLE device;
+
+    TRACE( "%lu %lu %p %lu %p %lu %p %lu\n", store, action, module, table, key, key_size, rw_data, rw_size );
+
+    if (!module || (!key && key_size) || (!rw_data && rw_size) || key_size > 0x10000 || rw_size > 0x10000)
+        return ERROR_INVALID_PARAMETER;
+    in_size = FIELD_OFFSET( struct nsiproxy_set_all_parameters, data[key_size + rw_size] );
+    if (!(in = malloc( in_size ))) return ERROR_OUTOFMEMORY;
+    in->module = *module;
+    in->first_arg = store;
+    in->action = action;
+    in->table = table;
+    in->key_size = key_size;
+    in->rw_size = rw_size;
+    if (key_size) memcpy( in->data, key, key_size );
+    if (rw_size) memcpy( in->data + key_size, rw_data, rw_size );
+
+    device = CreateFileW( L"\\\\.\\Nsi", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                          OPEN_EXISTING, 0, NULL );
+    if (device == INVALID_HANDLE_VALUE)
+        err = GetLastError();
+    else
+    {
+        if (!DeviceIoControl( device, IOCTL_NSIPROXY_WINE_SET_ALL_PARAMETERS, in, in_size, NULL, 0, &received, NULL ))
+            err = GetLastError();
+        CloseHandle( device );
+    }
+    free( in );
+    return err;
+}
+
 DWORD WINAPI NsiGetParameter( DWORD unk, const NPI_MODULEID *module, DWORD table, const void *key, DWORD key_size,
                               DWORD param_type, void *data, DWORD data_size, DWORD data_offset )
 {

@@ -18,7 +18,7 @@
 @ stub NsiRegisterChangeNotificationEx
 @ stdcall NsiRequestChangeNotification(long ptr long ptr ptr)
 @ stdcall NsiRequestChangeNotificationEx(ptr)
-@ stub NsiSetAllParameters
+@ stdcall NsiSetAllParameters(long long ptr long ptr long ptr long)
 @ stub NsiSetAllParametersEx
 @ stub NsiSetAllPersistentParametersWithMask
 @ stub NsiSetObjectSecurity

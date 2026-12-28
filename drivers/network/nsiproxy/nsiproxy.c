@@ -180,6 +180,36 @@ NsiProxyGetAllParameters(
     return Status;
 }
 
+/* Writes the read-write section of one row. The control code asks for write access, so only a
+   handle opened for writing (SYSTEM and administrators, see NsiProxySecurity) gets here. */
+static NTSTATUS
+NsiProxySetAllParameters(
+    _In_ PIRP Irp,
+    _In_ ULONG InputLength)
+{
+    const ULONG HeaderSize = FIELD_OFFSET(struct nsiproxy_set_all_parameters, data);
+    const struct nsiproxy_set_all_parameters *Header = Irp->AssociatedIrp.SystemBuffer;
+    struct nsiproxy_set_all_parameters *In;
+    ULONG KeySize, RwSize;
+    NTSTATUS Status;
+
+    if (InputLength < HeaderSize)
+        return STATUS_INVALID_PARAMETER;
+    KeySize = Header->key_size;
+    RwSize = Header->rw_size;
+    if (KeySize > NSIPROXY_MAX_KEY_SIZE || RwSize > NSIPROXY_MAX_KEY_SIZE)
+        return STATUS_INVALID_PARAMETER;
+    /* Key and rw follow the header back to back */
+    Status = NsiProxyCopyKeyedInput(Irp, InputLength, HeaderSize, HeaderSize, KeySize + RwSize, (PVOID *)&In);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = NsiSetAllParameters(In->first_arg, In->action, &In->module, In->table,
+                                 KeySize ? In->data : NULL, KeySize,
+                                 RwSize ? In->data + KeySize : NULL, RwSize);
+    ExFreePoolWithTag(In, TAG_NSIPROXY);
+    return Status;
+}
+
 static NTSTATUS
 NsiProxyGetParameter(
     _In_ PIRP Irp,
@@ -268,6 +298,9 @@ NsiProxyDeviceControl(
             Status = NsiProxyChangeNotification(Irp, InputLength, OutputLength);
             if (Status == STATUS_PENDING)
                 return Status;
+            break;
+        case IOCTL_NSIPROXY_WINE_SET_ALL_PARAMETERS:
+            Status = NsiProxySetAllParameters(Irp, InputLength);
             break;
         case IOCTL_NSIPROXY_WINE_ICMP_ECHO:
             Status = STATUS_NOT_SUPPORTED;
