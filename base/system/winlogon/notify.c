@@ -510,7 +510,7 @@ CallNotificationDlls(
 {
     PLIST_ENTRY ListEntry;
     WLX_NOTIFICATION_INFO Info;
-    DWORD Event = 0, SessionId;
+    DWORD Event = 0, ServiceEvent, SessionId;
 
     /* Check for invalid notification type */
     ASSERT(Type < LastHandler);
@@ -527,15 +527,23 @@ CallNotificationDlls(
         case ReconnectHandler: Event = WTS_CONSOLE_CONNECT; break;
         default: break;
     }
-    if (Event && ProcessIdToSessionId(GetCurrentProcessId(), &SessionId))
+    /* WTSQueryUserToken finds the logon token through a process of the logon, so services hear of it once the shell runs */
+    ServiceEvent = Event;
+    if (Type == LogonHandler)
+        ServiceEvent = 0;
+    else if (Type == PostShellHandler)
+        ServiceEvent = WTS_SESSION_LOGON;
+
+    if ((Event || ServiceEvent) && ProcessIdToSessionId(GetCurrentProcessId(), &SessionId))
     {
         WTSSESSION_NOTIFICATION Notification = { sizeof(Notification), SessionId };
 
-        NtUserCallTwoParam(Event, SessionId, ROS_WTS_NOTIFY);
+        if (Event)
+            NtUserCallTwoParam(Event, SessionId, ROS_WTS_NOTIFY);
 
         /* Services that accept SERVICE_CONTROL_SESSIONCHANGE get the same change; the call does not wait for them */
-        if (!I_ScSendTSMessage(SERVICE_CONTROL_SESSIONCHANGE, Event, sizeof(Notification), &Notification))
-            WARN("Services were not told about session change %lu: %lu\n", Event, GetLastError());
+        if (ServiceEvent && !I_ScSendTSMessage(SERVICE_CONTROL_SESSIONCHANGE, ServiceEvent, sizeof(Notification), &Notification))
+            WARN("Services were not told about session change %lu: %lu\n", ServiceEvent, GetLastError());
     }
 
     /* Set up the notification info structure template */
