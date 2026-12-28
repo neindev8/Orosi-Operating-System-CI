@@ -1,71 +1,27 @@
-if(DEFINED REACTOS_SOURCE_DIR)
-    # Built as part of the Orosi tree: one system executable, like the other
-    # applications. The standalone project below stays for building outside it.
-    add_executable(OrosiPhotos
-        src/viewer.cpp
-        src/editor.cpp
-        src/shell.cpp
-        src/image.cpp
-        src/edit.cpp
-        src/app.rc)
-    target_include_directories(OrosiPhotos PRIVATE src)
-    set_module_type(OrosiPhotos win32gui UNICODE)
-    set_target_cpp_properties(OrosiPhotos WITH_EXCEPTIONS)
-    target_compile_definitions(OrosiPhotos PRIVATE NOMINMAX $<$<COMPILE_LANGUAGE:CXX>:WIN32_LEAN_AND_MEAN>)
-    if(MSVC)
-        target_compile_options(OrosiPhotos PRIVATE /utf-8)
-    endif()
-    set_property(TARGET OrosiPhotos PROPERTY CXX_STANDARD 23)
-    set_property(TARGET OrosiPhotos PROPERTY CXX_STANDARD_REQUIRED ON)
-    target_link_libraries(OrosiPhotos cppstl17 cpprt uuid)
-    add_importlibs(OrosiPhotos
-        windowscodecs propsys d2d1 dwmapi comdlg32 comctl32 uxtheme oleacc
-        ole32 oleaut32 shell32 shlwapi advapi32 gdi32 user32 kernel32 ucrtbase ntdll)
-    add_dependencies(OrosiPhotos psdk)
-    add_cd_file(TARGET OrosiPhotos DESTINATION reactos/system32 FOR all)
-    return()
-endif()
+# Orosi Photos is built from the pinned source of LeewayOpenSoftware/Orosi-Photos
+# (submodules/orosiphotos.cmake); only the OS build rules live here.
+include("${REACTOS_SOURCE_DIR}/submodules/orosiphotos.cmake")
 
-cmake_minimum_required(VERSION 3.22)
-project(OrosiPhotos VERSION 0.2.0 LANGUAGES CXX RC)
-set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-set(CMAKE_CXX_STANDARD 23)
-add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+set(_src "${OROSIPHOTOS_SOURCE_DIR}/src")
+add_executable(OrosiPhotos
+    ${_src}/viewer.cpp
+    ${_src}/editor.cpp
+    ${_src}/shell.cpp
+    ${_src}/image.cpp
+    ${_src}/edit.cpp
+    ${_src}/app.rc)
+target_include_directories(OrosiPhotos PRIVATE ${_src})
+set_module_type(OrosiPhotos win32gui UNICODE)
+set_target_cpp_properties(OrosiPhotos WITH_EXCEPTIONS)
+target_compile_definitions(OrosiPhotos PRIVATE NOMINMAX $<$<COMPILE_LANGUAGE:CXX>:WIN32_LEAN_AND_MEAN>)
 if(MSVC)
-  add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/utf-8> $<$<COMPILE_LANGUAGE:CXX>:/W4> $<$<COMPILE_LANGUAGE:CXX>:/permissive->)
+    target_compile_options(OrosiPhotos PRIVATE /utf-8)
 endif()
-add_library(imaging STATIC src/image.cpp src/edit.cpp)
-target_include_directories(imaging PUBLIC src)
-target_link_libraries(imaging PUBLIC windowscodecs propsys ole32 shell32 shlwapi uuid)
-add_executable(OrosiPhotos WIN32 src/viewer.cpp src/editor.cpp src/shell.cpp src/app.rc)
-target_link_libraries(OrosiPhotos PRIVATE imaging d2d1 dwmapi comdlg32 comctl32 uxtheme)
-install(TARGETS OrosiPhotos RUNTIME DESTINATION .)
-include(CTest)
-if(BUILD_TESTING)
-  add_executable(shell_test tests/shell.cpp)
-  target_link_libraries(shell_test PRIVATE imaging)
-  add_test(NAME shell COMMAND shell_test)
-  set_tests_properties(shell PROPERTIES TIMEOUT 30)
-  add_executable(edit_test tests/edit.cpp)
-  target_link_libraries(edit_test PRIVATE imaging)
-  add_test(NAME edit COMMAND edit_test)
-  set_tests_properties(edit PROPERTIES TIMEOUT 30)
-  add_executable(codec_probe tests/codecs.cpp)
-  target_link_libraries(codec_probe PRIVATE imaging mfplat mfuuid)
-  add_executable(check tests/check.cpp)
-  target_link_libraries(check PRIVATE imaging)
-  add_test(NAME imaging COMMAND check ${CMAKE_CURRENT_SOURCE_DIR}/src/photos.ico)
-  find_package(Python3 COMPONENTS Interpreter QUIET)
-  if(Python3_FOUND)
-    execute_process(COMMAND ${Python3_EXECUTABLE} -c "import PIL.ImageCms" RESULT_VARIABLE PIL_RESULT ERROR_QUIET)
-    if(PIL_RESULT EQUAL 0)
-      add_test(NAME fixtures COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures.py ${CMAKE_CURRENT_BINARY_DIR}/fixtures)
-      set_tests_properties(fixtures PROPERTIES FIXTURES_SETUP images)
-      add_test(NAME formats COMMAND check ${CMAKE_CURRENT_SOURCE_DIR}/src/photos.ico ${CMAKE_CURRENT_BINARY_DIR}/fixtures)
-      add_executable(viewer_test tests/viewer.cpp src/editor.cpp src/shell.cpp src/app.rc)
-      target_link_libraries(viewer_test PRIVATE imaging d2d1 dwmapi comdlg32 comctl32 uxtheme)
-      add_test(NAME viewer COMMAND viewer_test ${CMAKE_CURRENT_BINARY_DIR}/fixtures)
-      set_tests_properties(formats viewer PROPERTIES FIXTURES_REQUIRED images TIMEOUT 45)
-    endif()
-  endif()
-endif()
+set_property(TARGET OrosiPhotos PROPERTY CXX_STANDARD 23)
+set_property(TARGET OrosiPhotos PROPERTY CXX_STANDARD_REQUIRED ON)
+target_link_libraries(OrosiPhotos cppstl17 cpprt uuid)
+add_importlibs(OrosiPhotos
+    windowscodecs propsys d2d1 dwmapi comdlg32 comctl32 uxtheme oleacc
+    ole32 oleaut32 shell32 shlwapi advapi32 gdi32 user32 kernel32 ucrtbase ntdll)
+add_dependencies(OrosiPhotos psdk)
+add_cd_file(TARGET OrosiPhotos DESTINATION reactos/system32 FOR all)

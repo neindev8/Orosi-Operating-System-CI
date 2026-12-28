@@ -248,6 +248,8 @@ endif()
 option(ENABLE_OROSI_MESA "Ship the Orosi-Mesa WGL ICD (orosi_mesa_wgl.dll: upstream Mesa llvmpipe/softpipe, OpenGL 4.6) as the MSOGL software OpenGL driver." ${_orosi_mesa_default})
 unset(_orosi_mesa_default)
 
+option(ENABLE_OROSIPHOTOS "Build Orosi Photos, the default image viewer, from its pinned source (submodules/orosiphotos.cmake). Turning it off leaves the image file associations pointing at a missing OrosiPhotos.exe." ON)
+
 option(ENABLE_MESA_LLVMPIPE "Package the LLVMpipe OpenGL and Lavapipe Vulkan software ICDs." OFF)
 # The from-source LLVMpipe builds the mesa_gallium feed ICD; while the Orosi-Mesa ICD provides MSOGL only the
 # release payload (Lavapipe Vulkan + vulkan-1) is used.

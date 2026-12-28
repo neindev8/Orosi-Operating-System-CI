@@ -33,3 +33,7 @@ src-git felix86 https://github.com/OFFTKP/felix86.git;26.10
 # Pinned to a release tag. Only dxilconv is built; the host TableGen build of a
 # Linux host still configures SPIR-V, so its two submodules are checked out.
 src-git dxc https://github.com/microsoft/DirectXShaderCompiler.git;v1.10.2605.37 external/SPIRV-Headers,external/SPIRV-Tools
+
+# Orosi Photos (optional checkout; the build otherwise uses the pinned release tarball).
+# Move it only together with OROSIPHOTOS_RELEASE/COMMIT/SHA256 in submodules/orosiphotos.cmake.
+src-git orosiphotos https://github.com/LeewayOpenSoftware/Orosi-Photos.git;75acfcde8e4959092e0098d18323f1178beeab8a
