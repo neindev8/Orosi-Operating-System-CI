@@ -195,7 +195,7 @@ i8042KbdStartIo(
 	}
 }
 
-static VOID
+VOID
 i8042PacketDpc(
 	IN PPORT_DEVICE_EXTENSION DeviceExtension)
 {

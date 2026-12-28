@@ -325,6 +325,10 @@ i8042SynchWritePortKbd(
 
 DRIVER_STARTIO i8042KbdStartIo;
 
+VOID
+i8042PacketDpc(
+	IN PPORT_DEVICE_EXTENSION DeviceExtension);
+
 DRIVER_DISPATCH i8042KbdDeviceControl;
 
 DRIVER_DISPATCH i8042KbdInternalDeviceControl;
@@ -375,6 +379,8 @@ i8042MouInitialize(
 	IN PI8042_MOUSE_EXTENSION DeviceExtension);
 
 DRIVER_DISPATCH i8042MouInternalDeviceControl;
+
+DRIVER_STARTIO i8042MouStartIo;
 
 KSERVICE_ROUTINE i8042MouInterruptService;
 

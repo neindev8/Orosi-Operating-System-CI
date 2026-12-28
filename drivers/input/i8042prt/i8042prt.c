@@ -234,6 +234,9 @@ i8042StartIo(
 		case Keyboard:
 			i8042KbdStartIo(DeviceObject, Irp);
 			break;
+		case Mouse:
+			i8042MouStartIo(DeviceObject, Irp);
+			break;
 		default:
 			ERR_(I8042PRT, "Unknown FDO type %u\n", DeviceExtension->Type);
 			ASSERT(FALSE);
