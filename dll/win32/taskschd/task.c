@@ -7654,8 +7654,10 @@ static HRESULT start_schedsvc(void)
     service = OpenServiceW(scm, L"Schedule", SERVICE_QUERY_STATUS);
     if (service)
     {
+        /* Starting already (at boot, say): waiting needs no more than the query right either */
         if (QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, (BYTE *)&status, sizeof(status), &dummy) &&
-            status.dwCurrentState == SERVICE_RUNNING)
+            (status.dwCurrentState == SERVICE_RUNNING || status.dwCurrentState == SERVICE_START_PENDING) &&
+            wait_schedsvc_running(service))
             hr = S_OK;
         CloseServiceHandle(service);
     }
