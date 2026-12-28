@@ -59,6 +59,37 @@ endif()
 target_sources(tcpip PRIVATE tcpip/nsiprov.c)
 
 target_link_libraries(tcpip ip uuid ${PSEH_LIB})
+# What a write of the NSI interface table means (nsi-rs): no_std Rust, no heap, no imports but the
+# fatal stop, panic-free (FORBID_PANIC). Built wherever netio builds its Rust (same options and
+# defaults: amd64 by default, i386 with -DLIBERNT_ENABLE_LRM_RS=ON, -DLIBERNT_NETIO_RUST decides
+# alone). Without it the NSI interface table stays read-only.
+if(DEFINED LIBERNT_NETIO_RUST)
+    set(_tcpip_nsi_rust ${LIBERNT_NETIO_RUST})
+elseif(DEFINED LIBERNT_ENABLE_LRM_RS)
+    set(_tcpip_nsi_rust ${LIBERNT_ENABLE_LRM_RS})
+elseif(ARCH STREQUAL "amd64")
+    set(_tcpip_nsi_rust ON)
+else()
+    set(_tcpip_nsi_rust OFF)
+endif()
+if(NOT (ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386"))
+    set(_tcpip_nsi_rust OFF)
+endif()
+if(_tcpip_nsi_rust)
+    if(ARCH STREQUAL "i386")
+        set(_tcpip_nsi_externs _TcpipNsiFatalStop)
+    else()
+        set(_tcpip_nsi_externs TcpipNsiFatalStop)
+    endif()
+    add_rust_staticlib(tcpip_nsi_rs
+        MANIFEST_DIR ${CMAKE_CURRENT_SOURCE_DIR}/nsi-rs
+        CRATE tcpip_nsi
+        ALLOWED_EXTERNS ${_tcpip_nsi_externs}
+        FORBID_PANIC)
+    target_link_libraries(tcpip tcpip_nsi_rs)
+else()
+    set_property(SOURCE tcpip/nsiprov.c APPEND PROPERTY COMPILE_DEFINITIONS TCPIP_NSI_NO_RUST)
+endif()
 set_module_type(tcpip kernelmodedriver)
 add_importlibs(tcpip ndis netio ntoskrnl hal cng)
 add_pch(tcpip include/lwip/precomp.h SOURCE)

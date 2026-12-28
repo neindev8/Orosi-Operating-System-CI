@@ -720,60 +720,130 @@ static const NSI_PROVIDER_DISPATCH TiNsiIp6UnicastDispatch;
 static const NSI_PROVIDER_DISPATCH TiNsiIp6NeighbourDispatch;
 static const NSI_PROVIDER_DISPATCH TiNsiIp6ForwardDispatch;
 
-/* A write of the interface read-write section. Only the fields this provider
- * fills on a read are applied, and only where they differ from what a read
- * returns now: a caller that reads the row, changes some fields and writes it
- * back keeps every setting the section cannot express (forwarding, weak host,
- * the automatic metric choice). A changed metric turns the automatic metric off.
- * The link-local behaviour is fixed, so a change to it is refused. */
+/* The interface settings the setters take, as the write decision in nsi-rs reads and fills them */
+typedef struct _TI_NSI_INTERFACE_SETTINGS
+{
+    ULONG Metric;
+    ULONG UseAutomaticMetric;
+    ULONG Mtu;
+    ULONG BaseReachableTime;
+    ULONG RetransmitTime;
+    ULONG PathMtuDiscoveryTimeout;
+    ULONG DadTransmits;
+    ULONG RouterDiscoveryBehavior;
+    ULONG LinkLocalAddressTimeout;
+    ULONG SitePrefixLength;
+    ULONG ZoneIndices[ScopeLevelCount];
+} TI_NSI_INTERFACE_SETTINGS;
+
+#ifndef TCPIP_NSI_NO_RUST
+/* nsi-rs: what a write of the interface read-write section means (see its lib.rs) */
+INT32 __cdecl tcpip_nsi_interface_check_set(UINT32 Action, UINT32 KeySize, UINT32 ExpectedKeySize, UINT32 RwSize);
+INT32 __cdecl tcpip_nsi_interface_merge(const UCHAR *New, const UCHAR *Old, UINT32 RwSize, UINT32 Family,
+                                        TI_NSI_INTERFACE_SETTINGS *Settings, UCHAR *Changed);
+
+/* Called by nsi-rs only if it panicked, which its build forbids: one controlled stop */
+VOID
+__cdecl
+TcpipNsiFatalStop(
+    _In_reads_bytes_opt_(FileLength) const UCHAR *File,
+    _In_ SIZE_T FileLength,
+    _In_ ULONG Line)
+{
+    KeBugCheckEx(0x4C524D00, 0x20, (ULONG_PTR)File, (ULONG_PTR)FileLength, Line);
+}
+#endif
+
+/* A write of the interface read-write section: only the fields that differ from what a read
+ * returns now become settings (nsi-rs decides; see its rules). Without nsi-rs the interface
+ * table stays read-only. */
+static NTSTATUS
+TiNsiCheckInterfaceSet(
+    _In_ ULONG Action,
+    _In_ ULONG KeySize,
+    _In_ ULONG RwSize)
+{
+#ifndef TCPIP_NSI_NO_RUST
+    return tcpip_nsi_interface_check_set(Action, KeySize, sizeof(struct nsi_ip_interface_key), RwSize);
+#else
+    UNREFERENCED_PARAMETER(Action);
+    UNREFERENCED_PARAMETER(KeySize);
+    UNREFERENCED_PARAMETER(RwSize);
+    return STATUS_NOT_SUPPORTED;
+#endif
+}
+
 static NTSTATUS
 TiNsiMergeInterfaceRw(
     _In_ const struct nsi_ip_interface_rw *New,
     _In_ const struct nsi_ip_interface_rw *Old,
-    _Inout_ PULONG Metric,
-    _Inout_ PBOOLEAN UseAutomaticMetric,
-    _Inout_ PULONG Mtu,
-    _Inout_ PULONG BaseReachableTime,
-    _Inout_ PULONG RetransmitTime,
-    _Inout_ PULONG PathMtuDiscoveryTimeout,
-    _Inout_ PULONG DadTransmits,
-    _Inout_ PULONG RouterDiscoveryBehavior,
-    _Inout_ PULONG LinkLocalAddressTimeout,
-    _Inout_ PULONG SitePrefixLength,
-    _Inout_updates_(ScopeLevelCount) PULONG ZoneIndices,
+    _In_ ULONG Family,
+    _Inout_ TI_NSI_INTERFACE_SETTINGS *Settings,
     _Out_ PBOOLEAN Changed)
 {
-    BOOLEAN Any = FALSE;
+#ifndef TCPIP_NSI_NO_RUST
+    UCHAR Any = 0;
+    NTSTATUS Status;
 
+    Status = tcpip_nsi_interface_merge((const UCHAR *)New, (const UCHAR *)Old, sizeof(*New), Family, Settings, &Any);
+    *Changed = Any != 0;
+    return Status;
+#else
+    UNREFERENCED_PARAMETER(New);
+    UNREFERENCED_PARAMETER(Old);
+    UNREFERENCED_PARAMETER(Family);
+    UNREFERENCED_PARAMETER(Settings);
     *Changed = FALSE;
-    if (New->link_local_address_behavior != Old->link_local_address_behavior)
-        return STATUS_NOT_SUPPORTED;
-#define TI_NSI_MERGE(Field, Target) \
-    if (New->Field != Old->Field) { *(Target) = New->Field; Any = TRUE; }
-    TI_NSI_MERGE(mtu, Mtu)
-    TI_NSI_MERGE(base_reachable_time, BaseReachableTime)
-    TI_NSI_MERGE(retransmit_time, RetransmitTime)
-    TI_NSI_MERGE(path_mtu_discovery_timeout, PathMtuDiscoveryTimeout)
-    TI_NSI_MERGE(dad_transmits, DadTransmits)
-    TI_NSI_MERGE(router_discovery_behaviour, RouterDiscoveryBehavior)
-    TI_NSI_MERGE(link_local_address_timeout, LinkLocalAddressTimeout)
-    TI_NSI_MERGE(site_prefix_len, SitePrefixLength)
-#undef TI_NSI_MERGE
-    if (New->metric != Old->metric)
-    {
-        *Metric = New->metric;
-        *UseAutomaticMetric = FALSE;
-        Any = TRUE;
-    }
-    if (RtlCompareMemory(New->zone_indices, Old->zone_indices, sizeof(New->zone_indices)) != sizeof(New->zone_indices))
-    {
-        /* The values written become the interface's zone overrides */
-        RtlCopyMemory(ZoneIndices, New->zone_indices, sizeof(New->zone_indices));
-        Any = TRUE;
-    }
-    *Changed = Any;
-    return STATUS_SUCCESS;
+    return STATUS_NOT_SUPPORTED;
+#endif
 }
+
+static VOID
+TiNsiSettingsFrom(
+    _Out_ TI_NSI_INTERFACE_SETTINGS *Settings,
+    _In_ ULONG Metric,
+    _In_ BOOLEAN UseAutomaticMetric,
+    _In_ ULONG Mtu,
+    _In_ ULONG BaseReachableTime,
+    _In_ ULONG RetransmitTime,
+    _In_ ULONG PathMtuDiscoveryTimeout,
+    _In_ ULONG DadTransmits,
+    _In_ ULONG RouterDiscoveryBehavior,
+    _In_ ULONG LinkLocalAddressTimeout,
+    _In_ ULONG SitePrefixLength,
+    _In_reads_(ScopeLevelCount) const ULONG *ZoneIndices)
+{
+    Settings->Metric = Metric;
+    Settings->UseAutomaticMetric = UseAutomaticMetric ? 1 : 0;
+    Settings->Mtu = Mtu;
+    Settings->BaseReachableTime = BaseReachableTime;
+    Settings->RetransmitTime = RetransmitTime;
+    Settings->PathMtuDiscoveryTimeout = PathMtuDiscoveryTimeout;
+    Settings->DadTransmits = DadTransmits;
+    Settings->RouterDiscoveryBehavior = RouterDiscoveryBehavior;
+    Settings->LinkLocalAddressTimeout = LinkLocalAddressTimeout;
+    Settings->SitePrefixLength = SitePrefixLength;
+    RtlCopyMemory(Settings->ZoneIndices, ZoneIndices, sizeof(Settings->ZoneIndices));
+}
+
+/* Back into the setter's own structure (IP4_INTERFACE_INFO or IP6_INTERFACE_SET) */
+#define TI_NSI_SETTINGS_TO(Target, Settings) \
+    do { \
+        (Target).Metric = (Settings).Metric; \
+        (Target).UseAutomaticMetric = (Settings).UseAutomaticMetric != 0; \
+        (Target).Mtu = (Settings).Mtu; \
+        (Target).BaseReachableTime = (Settings).BaseReachableTime; \
+        (Target).RetransmitTime = (Settings).RetransmitTime; \
+        (Target).PathMtuDiscoveryTimeout = (Settings).PathMtuDiscoveryTimeout; \
+        (Target).DadTransmits = (Settings).DadTransmits; \
+        (Target).RouterDiscoveryBehavior = (Settings).RouterDiscoveryBehavior; \
+        (Target).LinkLocalAddressTimeout = (Settings).LinkLocalAddressTimeout; \
+        (Target).SitePrefixLength = (Settings).SitePrefixLength; \
+        RtlCopyMemory((Target).ZoneIndices, (Settings).ZoneIndices, sizeof((Settings).ZoneIndices)); \
+    } while (0)
+
+C_ASSERT(sizeof(struct nsi_ip_interface_rw) == 240);
+C_ASSERT(sizeof(TI_NSI_INTERFACE_SETTINGS) == 26 * sizeof(ULONG));
 
 static NTSTATUS NTAPI
 TiNsiIp6GetAll(
@@ -821,16 +891,18 @@ TiNsiIp6InterfaceSetAll(
     PVOID Table = NULL;
     const IP6_INTERFACE_ROW *Rows, *Row = NULL;
     IP6_INTERFACE_SET Set;
+    TI_NSI_INTERFACE_SETTINGS Settings;
     ULONG Count = 0, i;
     BOOLEAN Changed;
     NTSTATUS Status;
 
     PAGED_CODE();
 
-    if (Context != &TiNsiIp6InterfaceDispatch || Action != NsiSetDefault)
+    if (Context != &TiNsiIp6InterfaceDispatch)
         return STATUS_NOT_SUPPORTED;
-    if (KeySize != sizeof(*IfKey) || RwSize != sizeof(Old))
-        return STATUS_INVALID_PARAMETER;
+    Status = TiNsiCheckInterfaceSet(Action, KeySize, RwSize);
+    if (!NT_SUCCESS(Status))
+        return Status;
     Status = TiNsiIp6GetAll(Context, 0, Key, KeySize, &Old, NULL, NULL);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -875,14 +947,14 @@ TiNsiIp6InterfaceSetAll(
     RtlCopyMemory(Set.ZoneIndices, Row->ZoneIndices, sizeof(Set.ZoneIndices));
     IfInfoFree(Table);
 
-    Status = TiNsiMergeInterfaceRw(Rw, &Old, &Set.Metric, &Set.UseAutomaticMetric, &Set.Mtu,
-                                   &Set.BaseReachableTime, &Set.RetransmitTime, &Set.PathMtuDiscoveryTimeout,
-                                   &Set.DadTransmits, &Set.RouterDiscoveryBehavior, &Set.LinkLocalAddressTimeout,
-                                   &Set.SitePrefixLength, Set.ZoneIndices, &Changed);
+    TiNsiSettingsFrom(&Settings, Set.Metric, Set.UseAutomaticMetric, Set.Mtu, Set.BaseReachableTime,
+                      Set.RetransmitTime, Set.PathMtuDiscoveryTimeout, Set.DadTransmits,
+                      Set.RouterDiscoveryBehavior, Set.LinkLocalAddressTimeout, Set.SitePrefixLength,
+                      Set.ZoneIndices);
+    Status = TiNsiMergeInterfaceRw(Rw, &Old, AF_INET6, &Settings, &Changed);
     if (!NT_SUCCESS(Status) || !Changed)
         return Status;
-    if (Set.SitePrefixLength > 128)
-        return STATUS_INVALID_PARAMETER;
+    TI_NSI_SETTINGS_TO(Set, Settings);
     Set.RouterDiscovery = Set.RouterDiscoveryBehavior != RouterDiscoveryDisabled;
     return IfInfoIp6SetInterface(&Set);
 }
@@ -1672,27 +1744,31 @@ TiNsiIp4InterfaceSetAll(
     const struct nsi_ip_interface_key *IfKey = Key;
     struct nsi_ip_interface_rw Old;
     IP4_INTERFACE_INFO Info;
+    TI_NSI_INTERFACE_SETTINGS Settings;
     BOOLEAN Changed;
     NTSTATUS Status;
 
     PAGED_CODE();
 
-    if ((ULONG)(ULONG_PTR)Context != TI_NSI_IP4_INTERFACE || Action != NsiSetDefault)
+    if ((ULONG)(ULONG_PTR)Context != TI_NSI_IP4_INTERFACE)
         return STATUS_NOT_SUPPORTED;
-    if (KeySize != sizeof(*IfKey) || RwSize != sizeof(Old))
-        return STATUS_INVALID_PARAMETER;
+    Status = TiNsiCheckInterfaceSet(Action, KeySize, RwSize);
+    if (!NT_SUCCESS(Status))
+        return Status;
     Status = TiNsiIp4GetAll(Context, 0, Key, KeySize, &Old, NULL, NULL);
     if (!NT_SUCCESS(Status))
         return Status;
     Status = IfInfoIp4Interface(IfKey->luid.Info.NetLuidIndex, &Info);
     if (!NT_SUCCESS(Status))
         return Status;
-    Status = TiNsiMergeInterfaceRw(Rw, &Old, &Info.Metric, &Info.UseAutomaticMetric, &Info.Mtu,
-                                   &Info.BaseReachableTime, &Info.RetransmitTime, &Info.PathMtuDiscoveryTimeout,
-                                   &Info.DadTransmits, &Info.RouterDiscoveryBehavior, &Info.LinkLocalAddressTimeout,
-                                   &Info.SitePrefixLength, Info.ZoneIndices, &Changed);
+    TiNsiSettingsFrom(&Settings, Info.Metric, Info.UseAutomaticMetric, Info.Mtu, Info.BaseReachableTime,
+                      Info.RetransmitTime, Info.PathMtuDiscoveryTimeout, Info.DadTransmits,
+                      Info.RouterDiscoveryBehavior, Info.LinkLocalAddressTimeout, Info.SitePrefixLength,
+                      Info.ZoneIndices);
+    Status = TiNsiMergeInterfaceRw(Rw, &Old, AF_INET, &Settings, &Changed);
     if (!NT_SUCCESS(Status) || !Changed)
         return Status;
+    TI_NSI_SETTINGS_TO(Info, Settings);
     return IfInfoIp4SetInterface(&Info);
 }
 
