@@ -101,8 +101,11 @@ TestFamily(USHORT Family, const NPI_MODULEID *Module, const char *Name, ULONG Mi
         }
     }
     NsiFreeTable(Keys, Rws, NULL, NULL);
-    if (skip(Found, "%s: no interface to write\n", Name))
+    if (!Found)
+    {
+        skip("%s: no interface to write\n", Name);
         return;
+    }
     Original = Rw.mtu;
     Target = Original - 8;
     trace("%s: luid %I64x, mtu %lu -> %lu\n", Name, Key.luid.Value, Original, Target);
@@ -148,7 +151,7 @@ TestFamily(USHORT Family, const NPI_MODULEID *Module, const char *Name, ULONG Mi
         ok(Target == IfRow.Mtu, "%s: NlMtu %lu after writing 9000, link mtu %lu\n", Name, Target, IfRow.Mtu);
     }
     else
-        skip(0, "%s: link mtu %lu leaves no room above it\n", Name, IfRow.Mtu);
+        skip("%s: link mtu %lu leaves no room above it\n", Name, IfRow.Mtu);
 
     Error = SetNlMtu(Family, Key.luid, Original);
     ok(Error == ERROR_SUCCESS, "%s: restoring NlMtu %lu: %lu\n", Name, Original, Error);
