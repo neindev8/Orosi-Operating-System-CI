@@ -64,6 +64,50 @@ IntLayeredIsInputTransparent(PWND pWnd)
    return pLrdProp && pLrdProp->InputTransparent;
 }
 
+/* A SetLayeredWindowAttributes color key: the window draws into its redirection surface, which has the
+ * size of the window (in logical pixels under DPI virtualization). Without one input is not affected. */
+static BOOL
+IntLayeredIsKeyPixel(PWND pWnd, COLORREF crKey, LONG x, LONG y)
+{
+   PSURFACE psurf = IntCompositionGetRedirectSurface(pWnd);
+   SURFOBJ *pso;
+   LONG Width, Height, dx, dy;
+   ULONG Pixel, Key;
+   BOOL Match = FALSE;
+
+   if (!psurf)
+      return FALSE;
+   pso = &psurf->SurfObj;
+   if (!pso->pvScan0 || pso->iBitmapFormat != BMF_32BPP || pso->sizlBitmap.cx <= 0 || pso->sizlBitmap.cy <= 0)
+      return FALSE;
+
+   Width = pWnd->rcWindow.right - pWnd->rcWindow.left;
+   Height = pWnd->rcWindow.bottom - pWnd->rcWindow.top;
+   dx = x - pWnd->rcWindow.left;
+   dy = y - pWnd->rcWindow.top;
+   if (Width <= 0 || Height <= 0 || dx < 0 || dy < 0 || dx >= Width || dy >= Height)
+      return FALSE;
+   if (Width != pso->sizlBitmap.cx)
+      dx = (LONG)((LONGLONG)dx * pso->sizlBitmap.cx / Width);
+   if (Height != pso->sizlBitmap.cy)
+      dy = (LONG)((LONGLONG)dy * pso->sizlBitmap.cy / Height);
+   if (dx >= pso->sizlBitmap.cx || dy >= pso->sizlBitmap.cy)
+      return FALSE;
+
+   Key = (GetRValue(crKey) << 16) | (GetGValue(crKey) << 8) | GetBValue(crKey);
+   _SEH2_TRY
+   {
+      Pixel = ((PULONG)((PBYTE)pso->pvScan0 + dy * pso->lDelta))[dx];
+      Match = (Pixel & 0xFFFFFF) == Key;
+   }
+   _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+   {
+      Match = FALSE;
+   }
+   _SEH2_END;
+   return Match;
+}
+
 /* Hit testing of a window drawn by UpdateLayeredWindow follows its shape: where its pixels are fully
  * transparent (alpha 0) or match its color key, mouse input goes to the window underneath. */
 BOOL FASTCALL
@@ -75,7 +119,11 @@ IntLayeredIsPointTransparent(PWND pWnd, LONG x, LONG y)
    if (!(pWnd->ExStyle & WS_EX_LAYERED))
       return FALSE;
    pLrdProp = UserGetProp(pWnd, AtomLayer, TRUE);
-   if (!pLrdProp || !pLrdProp->UpdateLayered || !pLrdProp->HitMask)
+   if (!pLrdProp)
+      return FALSE;
+   if (!pLrdProp->UpdateLayered && pLrdProp->is_Layered)
+      return (pLrdProp->Flags & LWA_COLORKEY) && IntLayeredIsKeyPixel(pWnd, pLrdProp->Key, x, y);
+   if (!pLrdProp->HitMask || !(pLrdProp->PixelAlpha || (pLrdProp->Flags & ULW_COLORKEY)))
       return FALSE;
 
    Width = pWnd->rcWindow.right - pWnd->rcWindow.left;
@@ -367,6 +415,8 @@ IntSetUpdateLayeredAttributes(PWND pWnd, const UPDATELAYEREDWINDOWINFO *info)
    pLrdProp->PixelAlpha = PixelAlpha;
    pLrdProp->UpdateLayered = TRUE;
    pLrdProp->Flags = Flags;
+   /* A window drawn with constant alpha 0 is invisible and takes no input, as with SetLayeredWindowAttributes. */
+   pLrdProp->InputTransparent = (Flags & ULW_ALPHA) && Alpha == 0;
    if (Changed)
       IntCompositionDamageWindowMetadata(pWnd);
    return TRUE;
