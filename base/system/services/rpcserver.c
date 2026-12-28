@@ -7671,6 +7671,12 @@ RCloseNotifyHandle(
     *phNotify = NULL;
 
     EnterCriticalSection(&ScmNotifyLock);
+    if (pNotify->bClosed)
+    {
+        LeaveCriticalSection(&ScmNotifyLock);
+        ScmReleaseNotify(pNotify);
+        return ERROR_INVALID_HANDLE;
+    }
     pNotify->bClosed = TRUE;
     SetEvent(pNotify->hEvent);
     if (pNotify->pManager != NULL)
