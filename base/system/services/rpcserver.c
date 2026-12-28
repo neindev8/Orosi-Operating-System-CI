@@ -8048,6 +8048,7 @@ RI_ScSendTSMessage(
     WTSSESSION_NOTIFICATION Notification;
 
     DPRINT("RI_ScSendTSMessage(%lu %lu %lu %p)\n", dwControl, dwEventType, dwEventSize, pEventData);
+    DbgPrint("WLT RI_ScSendTSMessage ctl=%lu ev=%lu sz=%lu\n", dwControl, dwEventType, dwEventSize);
 
     UNREFERENCED_PARAMETER(lpMachineName);
 

@@ -514,6 +514,7 @@ CallNotificationDlls(
 
     /* Check for invalid notification type */
     ASSERT(Type < LastHandler);
+    DbgPrint("WLT CallNotificationDlls type=%d\n", (int)Type);
 
     TRACE("CallNotificationDlls(%s)\n", FuncNames[Type]);
 
@@ -534,7 +535,9 @@ CallNotificationDlls(
         NtUserCallTwoParam(Event, SessionId, ROS_WTS_NOTIFY);
 
         /* Services that accept SERVICE_CONTROL_SESSIONCHANGE get the same change; the call does not wait for them */
-        if (!I_ScSendTSMessage(SERVICE_CONTROL_SESSIONCHANGE, Event, sizeof(Notification), &Notification))
+        BOOL WltOk = I_ScSendTSMessage(SERVICE_CONTROL_SESSIONCHANGE, Event, sizeof(Notification), &Notification);
+        DbgPrint("WLT send ev=%lu sid=%lu ok=%d err=%lu\n", Event, SessionId, WltOk, GetLastError());
+        if (!WltOk)
             WARN("Services were not told about session change %lu: %lu\n", Event, GetLastError());
     }
 

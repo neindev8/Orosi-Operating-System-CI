@@ -111,6 +111,7 @@ ScmTellServices(
     }
 
     ScmUnlockDatabase();
+    DbgPrint("WLT TellServices ev=%lu count=%lu\n", dwEventType, dwCount);
 
     if (!Services || !Pipes)
     {
