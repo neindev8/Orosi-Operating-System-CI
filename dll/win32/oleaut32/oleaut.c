@@ -949,8 +949,9 @@ static HRESULT reg_get_typelib_module(REFIID iid, WCHAR *module, DWORD len)
     if (RegQueryValueA(HKEY_CLASSES_ROOT, typelibkey, tlfn, &tlfnlen))
 #endif
     {
-#ifdef _WIN64
-        sprintf(typelibkey, "Typelib\\%s\\%s\\0\\win32", tlguid, ver);
+        /* The other bitness's registration, as QueryPathOfRegTypeLib falls back to it: a
+           32-bit client of a 64-bit server registered as win64 only, and the reverse */
+        sprintf(typelibkey, "Typelib\\%s\\%s\\0\\win%u", tlguid, ver, sizeof(void *) == 8 ? 32 : 64);
         tlfnlen = sizeof(tlfn);
 #ifdef __REACTOS__
         if (RegGetValueA(HKEY_CLASSES_ROOT, typelibkey, NULL, RRF_RT_REG_SZ, NULL, tlfn, (DWORD *)&tlfnlen))
@@ -958,12 +959,9 @@ static HRESULT reg_get_typelib_module(REFIID iid, WCHAR *module, DWORD len)
         if (RegQueryValueA(HKEY_CLASSES_ROOT, typelibkey, tlfn, &tlfnlen))
 #endif
         {
-#endif
             ERR("Could not get typelib fn?\n");
             return E_FAIL;
-#ifdef _WIN64
         }
-#endif
     }
     MultiByteToWideChar(CP_ACP, 0, tlfn, -1, module, len);
     return S_OK;
