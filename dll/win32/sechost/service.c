@@ -1527,7 +1527,8 @@ static DWORD WINAPI subscription_thread( void *user )
     DWORD err, notify, rearm_err;
 
     /* Windows reports the current database once at subscribe time */
-    if (sub->type == SC_EVENT_DATABASE_CHANGE) sub->callback( 0, sub->context );
+    if (sub->type == SC_EVENT_DATABASE_CHANGE && !InterlockedCompareExchange( &sub->stop, 0, 0 ))
+        sub->callback( 0, sub->context );
 
     for (;;)
     {
