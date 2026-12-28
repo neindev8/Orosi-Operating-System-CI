@@ -348,7 +348,63 @@ static void test_wrap_and_clear(REGHANDLE reg)
     ok(is_evtx_file(live, &size) && size.QuadPart == 4096, "cleared file size %I64d\n", size.QuadPart);
 }
 
-/* EVT-2 left hosted channels as .evt: a classic backup of Application stands in for one */
+/*
+ * A classic log file, as Windows XP and older Orosi kept one: the 0x30-byte header, the records of
+ * the given log as ReadEventLog returns them, the end-of-file record, zeros to a 64 KB boundary.
+ * BackupEventLog cannot make one: like Windows, it writes EVTX whatever the file name.
+ */
+static BOOL craft_classic_evt(const WCHAR *source, const WCHAR *path, DWORD *count)
+{
+    static BYTE buf[0x10000];
+    HANDLE log, file;
+    DWORD read, needed, done, first = 0, last = 0, n = 0, pos = 0x30, end, size;
+    DWORD header[12], eof[10];
+    BOOL ret = TRUE;
+
+    *count = 0;
+    log = OpenEventLogW(NULL, source);
+    if (!log) return FALSE;
+    file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+    {
+        CloseEventLog(log);
+        return FALSE;
+    }
+    SetFilePointer(file, pos, NULL, FILE_BEGIN);
+    while (ret && ReadEventLogW(log, EVENTLOG_SEQUENTIAL_READ | EVENTLOG_FORWARDS_READ, 0, buf, sizeof(buf), &read, &needed))
+    {
+        BYTE *p = buf;
+        while (read >= sizeof(EVENTLOGRECORD))
+        {
+            EVENTLOGRECORD *r = (EVENTLOGRECORD *)p;
+            if (r->Length < sizeof(*r) || r->Length > read) break;
+            if (!n) first = r->RecordNumber;
+            last = r->RecordNumber;
+            n++;
+            ret = WriteFile(file, p, r->Length, &done, NULL) && done == r->Length;
+            pos += r->Length;
+            p += r->Length;
+            read -= r->Length;
+        }
+    }
+    CloseEventLog(log);
+    end = pos;
+    eof[0] = 0x28; eof[1] = 0x11111111; eof[2] = 0x22222222; eof[3] = 0x33333333; eof[4] = 0x44444444;
+    eof[5] = 0x30; eof[6] = end; eof[7] = last + 1; eof[8] = first; eof[9] = 0x28;
+    ret = ret && WriteFile(file, eof, sizeof(eof), &done, NULL) && done == sizeof(eof);
+    size = (end + sizeof(eof) + 0xffff) & ~0xffff;
+    ret = ret && SetFilePointer(file, size, NULL, FILE_BEGIN) == size && SetEndOfFile(file);
+    header[0] = 0x30; header[1] = 0x654c664c; header[2] = 1; header[3] = 1;    /* "LfLe", version 1.1 */
+    header[4] = 0x30; header[5] = end; header[6] = last + 1; header[7] = first;
+    header[8] = size; header[9] = 0; header[10] = 0; header[11] = 0x30;      /* clean, no retention */
+    ret = ret && SetFilePointer(file, 0, NULL, FILE_BEGIN) == 0 &&
+          WriteFile(file, header, sizeof(header), &done, NULL) && done == sizeof(header);
+    CloseHandle(file);
+    *count = n;
+    return ret && n != 0;
+}
+
+/* EVT-2 left hosted channels as .evt: a classic file with the records of Application stands in for one */
 static void test_migration(void)
 {
     WCHAR evt[MAX_PATH], evtx[MAX_PATH], kept[MAX_PATH], staging[MAX_PATH], dir[MAX_PATH];
@@ -363,9 +419,12 @@ static void test_migration(void)
     app = OpenEventLogW(NULL, L"Application");
     ok(app != NULL, "OpenEventLog(Application) failed: %lu\n", GetLastError());
     if (!app) return;
-    GetNumberOfEventLogRecords(app, &app_count);     /* the backup holds at least these */
+    /* As on Windows, a backup is EVTX even under a .evt name */
     ok(BackupEventLogW(app, evt), "BackupEventLog(Application -> .evt) failed: %lu\n", GetLastError());
     CloseEventLog(app);
+    ok(is_evtx_file(evt, NULL), "a backup to a .evt name is not EVTX\n");
+    DeleteFileW(evt);
+    ok(craft_classic_evt(L"Application", evt, &app_count), "cannot write a classic .evt: %lu\n", GetLastError());
     ok(!is_evtx_file(evt, NULL) && GetFileAttributesW(evt) != INVALID_FILE_ATTRIBUTES, "no classic .evt to migrate\n");
 
     /* a copy left by an interrupted migration: discarded and redone */
@@ -387,7 +446,7 @@ static void test_migration(void)
     ok(GetFileAttributesW(evt) == INVALID_FILE_ATTRIBUTES, "the old .evt is still in place\n");
     ok(GetFileAttributesW(staging) == INVALID_FILE_ATTRIBUTES, "the staging copy is still there\n");
     n = classic_count(MIG_CHANNEL);
-    ok(app_count && n >= app_count, "migrated %lu records, the classic file had at least %lu\n", n, app_count);
+    ok(app_count && n == app_count, "migrated %lu records, the classic file had %lu\n", n, app_count);
     trace("migrated %lu records\n", n);
 }
 
@@ -447,7 +506,7 @@ static void classic_legacy_path(const WCHAR *ext, WCHAR *out)
 
 /*
  * Before a reboot: a classic log as an older Orosi left it, File = config\<log>.Evt holding
- * the records of a backup of Application, with a protected DACL (SYSTEM and Administrators).
+ * the records of Application, with a protected DACL (SYSTEM and Administrators).
  * The service only loads classic logs at start, so the migration happens on the next boot.
  */
 static void prepare_classic_migration(void)
@@ -460,11 +519,8 @@ static void prepare_classic_migration(void)
 
     classic_legacy_path(L"", evt);
     DeleteFileW(evt);
-    app = OpenEventLogW(NULL, L"Application");
-    ok(app != NULL, "OpenEventLog(Application) failed: %lu\n", GetLastError());
-    if (!app) return;
-    ok(BackupEventLogW(app, evt), "BackupEventLog(Application -> %ls) failed: %lu\n", evt, GetLastError());
-    CloseEventLog(app);
+    ok(craft_classic_evt(L"Application", evt, &count), "cannot write the legacy %ls: %lu\n", evt, GetLastError());
+    count = 0;
     app = OpenBackupEventLogW(NULL, evt);
     ok(app && GetNumberOfEventLogRecords(app, &count) && count, "the legacy .Evt holds %lu records\n", count);
     if (app) CloseEventLog(app);
