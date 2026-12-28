@@ -2270,7 +2270,7 @@ static UINT ITERATE_CountRows( MSIRECORD *row, void *param )
     return ERROR_SUCCESS;
 }
 
-/* Registry rows cost 128 bytes each, rounded up to 1 KB per component; a shortcut costs one 4 KB cluster. */
+/* Registry rows cost 100 bytes each, rounded up to 1 KB per component; a shortcut costs one 4 KB cluster. */
 static void calculate_table_cost( MSIPACKAGE *package )
 {
     MSICOMPONENT *comp;
@@ -2287,7 +2287,7 @@ static void calculate_table_cost( MSIPACKAGE *package )
             MSI_IterateRecords( view, NULL, ITERATE_CountRows, &rows );
             msiobj_release( &view->hdr );
         }
-        if (rows) comp->cost += 2 * ((rows * 128 + 1023) / 1024);
+        if (rows) comp->cost += 2 * ((rows * 100 + 1023) / 1024);
 
         rows = 0;
         if (!MSI_OpenQuery( package->db, &view, L"SELECT * FROM `Shortcut` WHERE `Component_` = '%s'", comp->Component ))

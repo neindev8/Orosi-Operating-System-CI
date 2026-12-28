@@ -44,13 +44,36 @@ static const PCWSTR Queries[] =
     COMP(L"c.R1", L"02", L"4", L"'a1'"),
     COMP(L"cR16", L"03", L"4", L"'b01'"),
     COMP(L"c.S", L"04", L"0", L"NULL"),
-    FEAT(L"fF", L"cF"), FEAT(L"fR1", L"c.R1"), FEAT(L"fR16", L"cR16"), FEAT(L"fS", L"c.S"),
+    COMP(L"cR9", L"05", L"4", L"'n01'"),
+    COMP(L"cR12", L"06", L"4", L"'m01'"),
+    FEAT(L"fF", L"cF"), FEAT(L"fR1", L"c.R1"), FEAT(L"fR16", L"cR16"), FEAT(L"fS", L"c.S"), FEAT(L"fR9", L"cR9"), FEAT(L"fR12", L"cR12"),
     L"INSERT INTO `File` (`File`, `Component_`, `FileName`, `FileSize`, `Attributes`, `Sequence`) VALUES ('kfile', 'cF', 'msifc.txt', 1, 8192, 1)",
     REG(L"a1", L"c.R1"),
     REG(L"b01", L"cR16"), REG(L"b02", L"cR16"), REG(L"b03", L"cR16"), REG(L"b04", L"cR16"),
     REG(L"b05", L"cR16"), REG(L"b06", L"cR16"), REG(L"b07", L"cR16"), REG(L"b08", L"cR16"),
     REG(L"b09", L"cR16"), REG(L"b10", L"cR16"), REG(L"b11", L"cR16"), REG(L"b12", L"cR16"),
     REG(L"b13", L"cR16"), REG(L"b14", L"cR16"), REG(L"b15", L"cR16"), REG(L"b16", L"cR16"),
+    REG(L"n01", L"cR9"),
+    REG(L"n02", L"cR9"),
+    REG(L"n03", L"cR9"),
+    REG(L"n04", L"cR9"),
+    REG(L"n05", L"cR9"),
+    REG(L"n06", L"cR9"),
+    REG(L"n07", L"cR9"),
+    REG(L"n08", L"cR9"),
+    REG(L"n09", L"cR9"),
+    REG(L"m01", L"cR12"),
+    REG(L"m02", L"cR12"),
+    REG(L"m03", L"cR12"),
+    REG(L"m04", L"cR12"),
+    REG(L"m05", L"cR12"),
+    REG(L"m06", L"cR12"),
+    REG(L"m07", L"cR12"),
+    REG(L"m08", L"cR12"),
+    REG(L"m09", L"cR12"),
+    REG(L"m10", L"cR12"),
+    REG(L"m11", L"cR12"),
+    REG(L"m12", L"cR12"),
     L"INSERT INTO `Shortcut` (`Shortcut`, `Directory_`, `Name`, `Component_`, `Target`) VALUES ('s1', 'APPDIR', 'msifc', 'c.S', 'kfile')",
     L"INSERT INTO `Media` (`DiskId`, `LastSequence`) VALUES (1, 1)",
     SEQ(L"CostInitialize", L"800"),
@@ -140,9 +163,16 @@ START_TEST(featurecost)
     }
     else
     {
-        ok(feature_cost(package, L"fR1") == 2, "one registry row: got %d\n", feature_cost(package, L"fR1"));
-        ok(feature_cost(package, L"fR16") == 4, "sixteen registry rows: got %d\n", feature_cost(package, L"fR16"));
-        ok(feature_cost(package, L"fS") == 8, "one shortcut: got %d\n", feature_cost(package, L"fS"));
+        int r1 = feature_cost(package, L"fR1"), r9 = feature_cost(package, L"fR9");
+        int r12 = feature_cost(package, L"fR12"), r16 = feature_cost(package, L"fR16");
+        int sc = feature_cost(package, L"fS");
+
+        trace("costs: r1 %d r9 %d r12 %d r16 %d shortcut %d\n", r1, r9, r12, r16, sc);
+        ok(r1 == 2, "one registry row: got %d\n", r1);
+        ok(r9 == 2, "nine registry rows: got %d\n", r9);
+        ok(r12 == 4, "twelve registry rows: got %d\n", r12);
+        ok(r16 == 4, "sixteen registry rows: got %d\n", r16);
+        ok(sc == 8, "one shortcut: got %d\n", sc);
     }
     MsiCloseHandle(package);
 
