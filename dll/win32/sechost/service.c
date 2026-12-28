@@ -1526,8 +1526,12 @@ static DWORD WINAPI subscription_thread( void *user )
     SC_NOTIFY_RPC_HANDLE handle;
     DWORD err, notify, rearm_err;
 
+    /* Windows reports the current database once at subscribe time */
+    if (sub->type == SC_EVENT_DATABASE_CHANGE) sub->callback( 0, sub->context );
+
     for (;;)
     {
+        if (InterlockedCompareExchange( &sub->stop, 0, 0 )) break;
         list = NULL;
         EnterCriticalSection( &service_cs );
         handle = sub->notify_handle;
@@ -1550,7 +1554,7 @@ static DWORD WINAPI subscription_thread( void *user )
         }
 
         cparams = list->NotifyParamsArray[0].params;
-        notify = cparams->dwNotificationTriggered;
+        notify = sub->type == SC_EVENT_DATABASE_CHANGE ? 0 : cparams->dwNotificationTriggered;
         if (cparams->pszServiceNames) MIDL_user_free( cparams->pszServiceNames );
         MIDL_user_free( cparams );
         MIDL_user_free( list );
@@ -1585,7 +1589,8 @@ DWORD WINAPI SubscribeServiceChangeNotifications( SC_HANDLE service, SC_EVENT_TY
 
     TRACE( "%p %d %p %p %p\n", service, type, callback, context, subscription );
 
-    if (!service || !callback || !subscription || (unsigned int)type > SC_EVENT_STATUS_CHANGE)
+    if (!service) return ERROR_INVALID_HANDLE;
+    if (!callback || !subscription || (unsigned int)type > SC_EVENT_STATUS_CHANGE)
         return ERROR_INVALID_PARAMETER;
     /* FIXME: SC_EVENT_PROPERTY_CHANGE needs a server-side configuration change notification */
     if (type == SC_EVENT_PROPERTY_CHANGE) return ERROR_INVALID_PARAMETER;
@@ -1599,7 +1604,8 @@ DWORD WINAPI SubscribeServiceChangeNotifications( SC_HANDLE service, SC_EVENT_TY
     if ((err = subscription_arm( sub )))
     {
         free( sub );
-        return err;
+        /* The server refuses a status subscription on a manager handle as a bad parameter */
+        return err == ERROR_INVALID_PARAMETER ? ERROR_INVALID_HANDLE : err;
     }
 
     if (!(sub->thread = CreateThread( NULL, 0, subscription_thread, sub, 0, &sub->thread_id )))
