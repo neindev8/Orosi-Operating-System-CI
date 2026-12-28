@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     notify.c
+    setall.c
     tables.c
     testlist.c)
 
