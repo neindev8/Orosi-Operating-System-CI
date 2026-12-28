@@ -10,6 +10,14 @@
 #define NSIKM_STORE_CALLS
 #include <nsikm.h>
 
+#ifndef NETIO_NSI_NO_RUST
+/* wfp/pend-rs nsi.rs: whether a write may go to the table provider */
+INT32 __cdecl netio_nsi_set_all_arguments(UCHAR ModulePresent, UCHAR KeyPresent, UINT32 KeySize,
+                                          UCHAR RwPresent, UINT32 RwSize);
+INT32 __cdecl netio_nsi_set_all_for_provider(UINT32 Store, UCHAR ProviderHasSetAll, UINT32 KeySize,
+                                             UINT32 ProviderKeySize, UINT32 RwSize, UINT32 ProviderRwSize);
+#endif
+
 #define TAG_NSI 'tSsN'
 #define TAG_NSI_TABLE 'bTsN'
 
@@ -903,12 +911,24 @@ NsiSetAllParameters(
     _In_reads_bytes_(RwSize) const VOID *Rw,
     _In_ ULONG RwSize)
 {
+#ifdef NETIO_NSI_NO_RUST
+    /* The decisions below live in the pend crate; a build without it has no write path */
+    UNREFERENCED_PARAMETER(Store);
+    UNREFERENCED_PARAMETER(Action);
+    UNREFERENCED_PARAMETER(Table);
+    UNREFERENCED_PARAMETER(Key);
+    UNREFERENCED_PARAMETER(KeySize);
+    UNREFERENCED_PARAMETER(Rw);
+    UNREFERENCED_PARAMETER(RwSize);
+    return Module == NULL ? STATUS_INVALID_PARAMETER : STATUS_NOT_SUPPORTED;
+#else
     PNSI_PROVIDER Provider;
     const NSI_ROW_SIZES *Own;
     NTSTATUS Status;
 
-    if (Module == NULL || (Key == NULL && KeySize != 0) || (Rw == NULL && RwSize != 0))
-        return STATUS_INVALID_PARAMETER;
+    Status = netio_nsi_set_all_arguments(Module != NULL, Key != NULL, KeySize, Rw != NULL, RwSize);
+    if (!NT_SUCCESS(Status))
+        return Status;
     /* Providers apply a write through their own configuration paths, which may page */
     if (KeGetCurrentIrql() != PASSIVE_LEVEL)
         return STATUS_INVALID_DEVICE_STATE;
@@ -917,14 +937,13 @@ NsiSetAllParameters(
         return STATUS_NOT_FOUND;
     Own = &Provider->Dispatch.RowSizes;
     /* Only the active store exists; a table without SetAll is read-only */
-    if (Store != NSI_CACHE_STORE || Provider->Dispatch.SetAll == NULL)
-        Status = STATUS_NOT_SUPPORTED;
-    else if (KeySize != Own->Key || RwSize != Own->Rw || RwSize == 0)
-        Status = STATUS_INVALID_PARAMETER;
-    else
+    Status = netio_nsi_set_all_for_provider(Store, Provider->Dispatch.SetAll != NULL, KeySize, Own->Key,
+                                            RwSize, Own->Rw);
+    if (NT_SUCCESS(Status))
         Status = Provider->Dispatch.SetAll(Provider->Context, Action, Key, KeySize, Rw, RwSize);
     NsiDereferenceProvider(Provider);
     return Status;
+#endif
 }
 
 VOID

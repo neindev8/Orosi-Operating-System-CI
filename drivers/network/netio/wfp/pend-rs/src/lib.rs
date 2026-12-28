@@ -33,6 +33,8 @@
 
 /// The management device's ioctl input (device.c): checked here before it is used.
 pub mod ioctl;
+/// NsiSetAllParameters (nsi.c): whether a write may go to the table provider.
+pub mod nsi;
 pub mod sd;
 
 use core::mem::size_of;

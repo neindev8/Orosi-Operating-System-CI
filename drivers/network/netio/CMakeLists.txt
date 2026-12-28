@@ -73,6 +73,8 @@ if(_wfp_pend_rust)
     target_link_libraries(netio wfp_pend_rs)
 else()
     set_source_files_properties(wfp/pend.c wfp/device.c wfp/engine.c PROPERTIES COMPILE_DEFINITIONS WFP_PEND_NO_RUST)
+    # and NsiSetAllParameters has no write path without the crate
+    set_property(SOURCE nsi.c APPEND PROPERTY COMPILE_DEFINITIONS NETIO_NSI_NO_RUST)
 endif()
 target_compile_definitions(netio PRIVATE NDIS620)
 set_module_type(netio kernelmodedriver)
