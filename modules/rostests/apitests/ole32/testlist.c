@@ -3,6 +3,7 @@
 #include <wine/test.h>
 
 extern void func_callcontrol(void);
+extern void func_dropfiles(void);
 extern void func_globaloptions(void);
 extern void func_initializespy(void);
 extern void func_localserver(void);
@@ -16,6 +17,7 @@ extern void func_uninitquit(void);
 const struct test winetest_testlist[] =
 {
     { "callcontrol", func_callcontrol },
+    { "dropfiles", func_dropfiles },
     { "globaloptions", func_globaloptions },
     { "initializespy", func_initializespy },
     { "localserver", func_localserver },
