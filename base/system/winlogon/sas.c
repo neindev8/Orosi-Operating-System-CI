@@ -924,6 +924,43 @@ FreeWlxMprInfo(
     }
 }
 
+/* FIXME: Windows keeps the logon token in the local session manager; here WTSQueryUserToken duplicates it from this process */
+static
+VOID
+PublishSessionToken(
+    IN PWLSESSION Session)
+{
+    WCHAR KeyName[128];
+    HKEY hKey;
+    DWORD ProcessId = GetCurrentProcessId();
+    ULONGLONG TokenHandle = (ULONG_PTR)Session->UserToken;
+
+    StringCchPrintfW(KeyName, ARRAYSIZE(KeyName),
+                     L"SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\SessionTokens\\%lu",
+                     NtCurrentPeb()->SessionId);
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, KeyName, 0, NULL, REG_OPTION_VOLATILE,
+                        KEY_SET_VALUE, NULL, &hKey, NULL) != ERROR_SUCCESS)
+    {
+        WARN("WL: Could not publish the logon token of the session\n");
+        return;
+    }
+    RegSetValueExW(hKey, L"ProcessId", 0, REG_DWORD, (PBYTE)&ProcessId, sizeof(ProcessId));
+    RegSetValueExW(hKey, L"TokenHandle", 0, REG_QWORD, (PBYTE)&TokenHandle, sizeof(TokenHandle));
+    RegCloseKey(hKey);
+}
+
+static
+VOID
+WithdrawSessionToken(VOID)
+{
+    WCHAR KeyName[128];
+
+    StringCchPrintfW(KeyName, ARRAYSIZE(KeyName),
+                     L"SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\SessionTokens\\%lu",
+                     NtCurrentPeb()->SessionId);
+    RegDeleteKeyW(HKEY_LOCAL_MACHINE, KeyName);
+}
+
 static
 BOOL
 HandleLogon(
@@ -1034,6 +1071,7 @@ HandleLogon(
         goto cleanup;
     }
 
+    PublishSessionToken(Session);
     CallNotificationDlls(Session, LogonHandler);
 
     /* Connect remote resources */
@@ -1098,6 +1136,7 @@ cleanup:
         UpdateNamedObjectAccess(Session->UserToken, FALSE);
 
         /* Switch back to default SYSTEM user */
+        WithdrawSessionToken();
         CloseHandle(Session->UserToken);
         Session->UserToken = NULL;
         Session->LogonId = LuidNone;
@@ -1605,6 +1644,7 @@ HandleLogoff(
     KillTimer(Session->SASWindow, 1);
 
     /* Switch back to default SYSTEM user */
+    WithdrawSessionToken();
     CloseHandle(Session->UserToken);
     Session->UserToken = NULL;
     Session->LogonId = LuidNone;
