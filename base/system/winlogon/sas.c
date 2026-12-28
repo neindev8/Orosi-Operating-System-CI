@@ -925,7 +925,8 @@ FreeWlxMprInfo(
     }
 }
 
-/* FIXME: Windows keeps the logon token in the local session manager; here WTSQueryUserToken duplicates it from this process */
+/* FIXME: Windows keeps the logon token in the local session manager;
+ * here WTSQueryUserToken duplicates it from this process */
 static
 VOID
 PublishSessionToken(
@@ -933,7 +934,7 @@ PublishSessionToken(
 {
     WCHAR KeyName[128];
     HKEY hKey;
-    DWORD ProcessId = GetCurrentProcessId();
+    DWORD Disposition, ProcessId = GetCurrentProcessId();
     ULONGLONG TokenHandle = (ULONG_PTR)Session->UserToken;
     SECURITY_ATTRIBUTES Sa = { sizeof(Sa), NULL, FALSE };
 
@@ -949,13 +950,20 @@ PublishSessionToken(
         return;
     }
     if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, KeyName, 0, NULL, REG_OPTION_VOLATILE,
-                        KEY_SET_VALUE, &Sa, &hKey, NULL) != ERROR_SUCCESS)
+                        KEY_SET_VALUE, &Sa, &hKey, &Disposition) != ERROR_SUCCESS)
     {
         LocalFree(Sa.lpSecurityDescriptor);
         WARN("WL: Could not publish the logon token of the session\n");
         return;
     }
     LocalFree(Sa.lpSecurityDescriptor);
+    if (Disposition != REG_CREATED_NEW_KEY)
+    {
+        /* An existing key keeps its own access */
+        RegCloseKey(hKey);
+        WARN("WL: The key for the logon token of the session already exists\n");
+        return;
+    }
     RegSetValueExW(hKey, L"ProcessId", 0, REG_DWORD, (PBYTE)&ProcessId, sizeof(ProcessId));
     RegSetValueExW(hKey, L"TokenHandle", 0, REG_QWORD, (PBYTE)&TokenHandle, sizeof(TokenHandle));
     RegCloseKey(hKey);
