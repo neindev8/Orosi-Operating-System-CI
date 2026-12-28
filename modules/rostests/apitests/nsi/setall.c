@@ -17,15 +17,24 @@
 #include <wine/nsi.h>
 #include <pseh/pseh2.h>
 
-/* NsiSetAllParameters, reporting an exception (an unimplemented export) as a failure code */
+typedef DWORD (WINAPI *NSI_SET_ALL_PARAMETERS)(DWORD, DWORD, const NPI_MODULEID *, DWORD, const void *, DWORD,
+                                               const void *, DWORD);
+
+/* NsiSetAllParameters, reporting an exception (an unimplemented export) as a failure code. It is
+   looked up at run time, so the test also builds and runs where nsi.dll only has a stub for it. */
 static DWORD
 SetRw(const NPI_MODULEID *Module, DWORD Table, const void *Key, DWORD KeySize, const void *Rw, DWORD RwSize)
 {
+    NSI_SET_ALL_PARAMETERS SetAll;
     DWORD Error = 0xdeadbeef;
 
+    SetAll = (NSI_SET_ALL_PARAMETERS)GetProcAddress(GetModuleHandleW(L"nsi.dll"), "NsiSetAllParameters");
+    ok(SetAll != NULL, "nsi.dll has no NsiSetAllParameters export\n");
+    if (!SetAll)
+        return Error;
     _SEH2_TRY
     {
-        Error = NsiSetAllParameters(1, 0, Module, Table, Key, KeySize, Rw, RwSize);
+        Error = SetAll(1, 0, Module, Table, Key, KeySize, Rw, RwSize);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
