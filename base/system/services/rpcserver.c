@@ -7540,9 +7540,11 @@ RNotifyServiceStatusChange(
     if (NotifyParams.dwInfoLevel != 2 || NotifyParams.pStatusChangeParam2 == NULL)
         return ERROR_INVALID_LEVEL;
 
+    if (NotifyParams.pStatusChangeParam2->dwNotifyMask == 0)
+        return ERROR_INVALID_PARAMETER;
+
     /* A service handle has no database to watch: creation and deletion events need a manager handle */
-    if (NotifyParams.pStatusChangeParam2->dwNotifyMask != 0 &&
-        !(NotifyParams.pStatusChangeParam2->dwNotifyMask & ~(SERVICE_NOTIFY_CREATED | SERVICE_NOTIFY_DELETED)))
+    if (!(NotifyParams.pStatusChangeParam2->dwNotifyMask & ~(SERVICE_NOTIFY_CREATED | SERVICE_NOTIFY_DELETED)))
         return ERROR_INVALID_HANDLE;
 
     pNotify = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(NOTIFY_HANDLE));

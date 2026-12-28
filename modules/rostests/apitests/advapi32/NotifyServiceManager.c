@@ -55,6 +55,9 @@ START_TEST(NotifyServiceManager)
     error = NotifyServiceStatusChangeW(scm, SERVICE_NOTIFY_RUNNING, &notify);
     ok(error == ERROR_INVALID_PARAMETER, "mask RUNNING on a manager handle returned %lu, expected ERROR_INVALID_PARAMETER\n", error);
 
+    error = NotifyServiceStatusChangeW(scm, 0, &notify);
+    ok(error == ERROR_INVALID_PARAMETER, "mask 0 on a manager handle returned %lu, expected ERROR_INVALID_PARAMETER\n", error);
+
     /* Created. */
     ZeroMemory(&notify, sizeof(notify));
     notify.dwVersion = SERVICE_NOTIFY_STATUS_CHANGE;
@@ -88,6 +91,14 @@ START_TEST(NotifyServiceManager)
                 if (notify.pszServiceNames)
                     LocalFree(notify.pszServiceNames);
             }
+
+            ZeroMemory(&notify, sizeof(notify));
+            notify.dwVersion = SERVICE_NOTIFY_STATUS_CHANGE;
+            notify.pfnNotifyCallback = notify_callback;
+            error = NotifyServiceStatusChangeW(service, 0, &notify);
+            ok(error == ERROR_INVALID_PARAMETER, "mask 0 on a service handle returned %lu, expected ERROR_INVALID_PARAMETER\n", error);
+            error = NotifyServiceStatusChangeW(service, SERVICE_NOTIFY_CREATED, &notify);
+            ok(error == ERROR_INVALID_HANDLE, "mask CREATED on a service handle returned %lu, expected ERROR_INVALID_HANDLE\n", error);
 
             /* Delete pending, then deleted (when the last handle closes). */
             ZeroMemory(&notify, sizeof(notify));
