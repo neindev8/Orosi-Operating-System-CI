@@ -468,16 +468,14 @@ struct Editor : EditSession
         auto p = SelectObject(dc, border);
         auto b = SelectObject(dc, GetStockObject(NULL_BRUSH));
         Rectangle(dc, box.left, box.top, box.right, box.bottom);
-        if (dragging || current.crop != Crop{0, 0, width(), height()})
+        // Rule-of-thirds guides from the moment Crop opens, as Windows Photos shows them.
+        for (int i = 1; i <= 2; i++)
         {
-            for (int i = 1; i <= 2; i++)
-            {
-                int dx = box.left + (box.right - box.left) * i / 3, dy = box.top + (box.bottom - box.top) * i / 3;
-                MoveToEx(dc, dx, box.top, nullptr);
-                LineTo(dc, dx, box.bottom);
-                MoveToEx(dc, box.left, dy, nullptr);
-                LineTo(dc, box.right, dy);
-            }
+            int dx = box.left + (box.right - box.left) * i / 3, dy = box.top + (box.bottom - box.top) * i / 3;
+            MoveToEx(dc, dx, box.top, nullptr);
+            LineTo(dc, dx, box.bottom);
+            MoveToEx(dc, box.left, dy, nullptr);
+            LineTo(dc, box.right, dy);
         }
         SelectObject(dc, p);
         DeleteObject(border);
