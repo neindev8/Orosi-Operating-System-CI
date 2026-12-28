@@ -23,6 +23,7 @@
 #include <stdlib.h>
 #include "windef.h"
 #include "winbase.h"
+#include "winreg.h"
 #ifdef __REACTOS__
 #include "wine/winternl.h"
 #else
@@ -968,6 +969,53 @@ static BOOL wts_duplicate_if_logon(HANDLE process_token, const LUID *logon_id, P
     return ret;
 }
 
+/* Winlogon keeps the token from the logon on; it publishes its process and the handle until the logoff */
+static BOOL wts_duplicate_published_token(DWORD session_id, const LUID *logon_id, PHANDLE token)
+{
+    static const WCHAR prefix[] = L"SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\SessionTokens\\";
+    WCHAR path[ARRAY_SIZE(prefix) + 12];
+    ULONGLONG handle = 0;
+    DWORD pid = 0, size;
+    HANDLE process, source = NULL;
+    DWORD number = session_id, length, count = 0;
+    WCHAR digits[12];
+    HKEY key;
+    BOOL ret = FALSE;
+
+    lstrcpyW(path, prefix);
+    length = lstrlenW(path);
+    do
+    {
+        digits[count++] = L'0' + number % 10;
+        number /= 10;
+    } while (number);
+    while (count)
+        path[length++] = digits[--count];
+    path[length] = 0;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, path, 0, KEY_QUERY_VALUE, &key))
+        return FALSE;
+    size = sizeof(pid);
+    if (RegQueryValueExW(key, L"ProcessId", NULL, NULL, (BYTE *)&pid, &size))
+        pid = 0;
+    size = sizeof(handle);
+    if (RegQueryValueExW(key, L"TokenHandle", NULL, NULL, (BYTE *)&handle, &size))
+        handle = 0;
+    RegCloseKey(key);
+    if (!pid || !handle)
+        return FALSE;
+
+    if (!(process = OpenProcess(PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)))
+        return FALSE;
+    if (DuplicateHandle(process, (HANDLE)(ULONG_PTR)handle, GetCurrentProcess(), &source,
+                        TOKEN_QUERY | TOKEN_DUPLICATE, FALSE, 0))
+    {
+        ret = wts_duplicate_if_logon(source, logon_id, token);
+        CloseHandle(source);
+    }
+    CloseHandle(process);
+    return ret;
+}
+
 /* FIXME: Windows hands out the token the local session manager kept at logon; here it is duplicated from a process of that logon */
 static BOOL wts_duplicate_logon_token(DWORD session_id, const LUID *logon_id, PHANDLE token)
 {
@@ -975,6 +1023,8 @@ static BOOL wts_duplicate_logon_token(DWORD session_id, const LUID *logon_id, PH
     HANDLE process, process_token;
     BOOL found = FALSE;
 
+    if (wts_duplicate_published_token(session_id, logon_id, token))
+        return TRUE;
     if (!(nt_info = wts_query_processes()))
         return FALSE;
 
