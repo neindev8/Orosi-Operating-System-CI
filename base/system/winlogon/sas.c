@@ -16,6 +16,7 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <aclapi.h>
+#include <sddl.h>
 #include <mmsystem.h>
 #include <userenv.h>
 #include <ndk/setypes.h>
@@ -934,16 +935,27 @@ PublishSessionToken(
     HKEY hKey;
     DWORD ProcessId = GetCurrentProcessId();
     ULONGLONG TokenHandle = (ULONG_PTR)Session->UserToken;
+    SECURITY_ATTRIBUTES Sa = { sizeof(Sa), NULL, FALSE };
 
     StringCchPrintfW(KeyName, ARRAYSIZE(KeyName),
                      L"SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\SessionTokens\\%lu",
                      NtCurrentPeb()->SessionId);
-    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, KeyName, 0, NULL, REG_OPTION_VOLATILE,
-                        KEY_SET_VALUE, NULL, &hKey, NULL) != ERROR_SUCCESS)
+    /* A key left by an earlier winlogon of this session must not keep its handle */
+    RegDeleteKeyW(HKEY_LOCAL_MACHINE, KeyName);
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;KA;;;SY)", SDDL_REVISION_1,
+                                                              &Sa.lpSecurityDescriptor, NULL))
     {
+        WARN("WL: Could not build the security of the logon token key\n");
+        return;
+    }
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, KeyName, 0, NULL, REG_OPTION_VOLATILE,
+                        KEY_SET_VALUE, &Sa, &hKey, NULL) != ERROR_SUCCESS)
+    {
+        LocalFree(Sa.lpSecurityDescriptor);
         WARN("WL: Could not publish the logon token of the session\n");
         return;
     }
+    LocalFree(Sa.lpSecurityDescriptor);
     RegSetValueExW(hKey, L"ProcessId", 0, REG_DWORD, (PBYTE)&ProcessId, sizeof(ProcessId));
     RegSetValueExW(hKey, L"TokenHandle", 0, REG_QWORD, (PBYTE)&TokenHandle, sizeof(TokenHandle));
     RegCloseKey(hKey);
