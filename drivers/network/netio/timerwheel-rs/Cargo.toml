@@ -1,0 +1,16 @@
+# Timer wheel of netio.sys (the Rtl*TimerWheel* exports): no_std rlib, no heap, no imports, no panic
+# path. It is linked into the wfp-pend staticlib, which owns the crate's panic handler.
+[package]
+name = "timerwheel"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "timerwheel"
+crate-type = ["rlib"]
+
+[features]
+# Host build for `cargo test`: drops #![no_std].
+std = []

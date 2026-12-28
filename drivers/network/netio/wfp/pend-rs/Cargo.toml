@@ -11,9 +11,12 @@ publish = false
 name = "wfp_pend"
 crate-type = ["staticlib", "rlib"]
 
+[dependencies]
+timerwheel = { path = "../../timerwheel-rs" }
+
 [features]
 # Host build for `cargo test`: drops #![no_std] and the crate's panic handler.
-std = []
+std = ["timerwheel/std"]
 
 [profile.dev]
 panic = "abort"

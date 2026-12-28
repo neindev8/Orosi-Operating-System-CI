@@ -159,3 +159,20 @@
 @ stdcall -arch=win64 NsiSetParameterEx()
 @ stub -arch=win64 WfpNblInfoCleanup
 @ stub -arch=win64 WfpNblInfoClone
+
+; Timer wheel (Rust, timerwheel-rs)
+@ stdcall -arch=x86_64 RtlInitializeTimerWheel(ptr long long long long)
+@ stdcall -arch=x86_64 RtlInitializeTimerWheelEntry(ptr ptr long long)
+@ stdcall -arch=x86_64 RtlCleanupTimerWheel(ptr)
+@ stdcall -arch=x86_64 RtlIsTimerWheelSuspended(ptr)
+@ stdcall -arch=x86_64 RtlSuspendTimerWheel(ptr)
+@ stdcall -arch=x86_64 RtlResumeTimerWheel(ptr long)
+@ stdcall -arch=x86_64 RtlUpdateCurrentTimerWheelTick(ptr long)
+@ stdcall -arch=x86_64 RtlGetNextExpirationTimerWheelTick(ptr)
+@ stdcall -arch=x86_64 RtlGetNextExpiredTimerWheelEntry(ptr)
+@ stdcall -arch=x86_64 RtlIndicateTimerWheelEntryTimerStart(ptr ptr)
+@ stdcall -arch=x86_64 RtlReturnTimerWheelEntry(ptr ptr)
+@ stdcall -arch=x86_64 RtlCleanupTimerWheelEntry(ptr ptr ptr)
+@ stdcall -arch=x86_64 RtlInitializeTimerWheelEnumeration(ptr)
+@ stdcall -arch=x86_64 RtlEnumerateNextTimerWheelEntry(ptr)
+@ stdcall -arch=x86_64 RtlEndTimerWheelEnumeration(ptr)

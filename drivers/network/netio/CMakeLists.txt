@@ -73,6 +73,11 @@ if(_wfp_pend_rust)
     target_link_libraries(netio wfp_pend_rs)
 else()
     set_source_files_properties(wfp/pend.c wfp/device.c wfp/engine.c PROPERTIES COMPILE_DEFINITIONS WFP_PEND_NO_RUST)
+    # The Rtl*TimerWheel* exports (timerwheel-rs, x64) are linked in through the wfp-pend crate;
+    # without the Rust part they still have to resolve.
+    if(ARCH STREQUAL "amd64")
+        target_sources(netio PRIVATE timerwheel_stub.c)
+    endif()
 endif()
 target_compile_definitions(netio PRIVATE NDIS620)
 set_module_type(netio kernelmodedriver)

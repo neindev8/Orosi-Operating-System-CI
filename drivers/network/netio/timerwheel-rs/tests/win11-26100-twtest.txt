@@ -1,0 +1,181 @@
+== T1 parameter validation (Slots, TimersPerEntry) -> return
+ Init(3,1) -> 0
+ Init(4,0) -> 0
+ Init(4,1) -> 1
+ Init(32768,16384) -> 1
+ Init(32769,1) -> 0
+ Init(4,16385) -> 0
+ Init(6,1) -> 1
+ Init(0,1) -> 0
+ Init(65535,1) -> 0
+== T2 layout: Init(8,2,arg4=0x12345678,start=0) on 0xCC-filled memory
+ ret=1
+ u32@0=1 u32@4=1 u32@8=0 u32@0c=0x0 cursorOff=0x50 u16@18=7 u16@1a=2 u16@1c=1 u16@1e=0x1 u64@20=0x0
+ marker@28 Flink-self=1 Blink-self=1; slot0 self=1 slot7 self=1 slot u32@+10=0 u32@+14=0x0; byte after 0x38+8*24 = 0xcc (0xCC = untouched)
+== T3 start tick 100, Slots 8:    [init100] Base=100 Cur=100 Cached=0 flags=0x1 cursor=slot4
+== T4 suspend/resume on an empty wheel
+ IsSuspended=0
+ Suspend=1
+   [suspended] Base=0 Cur=0 Cached=0 flags=0x1 cursor=slot0
+ IsSuspended=1
+ Resume(0)=1
+   [resumed0] Base=1 Cur=1 Cached=0 flags=0x1 cursor=slot1
+ Resume(50) when running=0
+   [after] Base=1 Cur=1 Cached=0 flags=0x1 cursor=slot1
+ Suspend=1 Resume(37)=1
+   [resumed37] Base=37 Cur=37 Cached=0 flags=0x1 cursor=slot5
+== T5 scheduling: Init(8,2,start=1)
+   [init] Base=1 Cur=1 Cached=0 flags=0x1 cursor=slot1
+ NextExpirationTick=0
+   [after nx] Base=1 Cur=1 Cached=0 flags=0x1 cursor=slot1
+ Indicate(E1 t={5,0}) unlinked -> 1
+   E1 Due=5 linked=1 t0=5 t1=0
+   [i1] Base=1 Cur=1 Cached=5 flags=0x1 cursor=slot1
+   slotMin: 0 0 0 0 0 5 0 0
+ Indicate(E2 t={3,7}) -> 1
+   E2 Due=3 linked=1 t0=3 t1=7
+   [i2] Base=1 Cur=1 Cached=3 flags=0x1 cursor=slot1
+   slotMin: 0 0 0 3 0 5 0 0
+ Indicate(E3 t={20,0}) -> 0
+   E3 Due=20 linked=1 t0=20 t1=0
+   [i3] Base=1 Cur=1 Cached=3 flags=0x1 cursor=slot1
+   slotMin: 0 0 0 3 20 5 0 0
+ InitEntry(E4, Due 0x30, Insert) -> 0
+   E4 Due=48 linked=1 t0=0 t1=0
+   [ie4] Base=1 Cur=1 Cached=3 flags=0x1 cursor=slot1
+ InitEntry(E5, Due 9, no insert) -> 0
+   E5 Due=85 linked=0 t0=9 t1=0
+ InitEntry(E6, Due 0, Insert) -> 1
+   E6 Due=2 linked=1 t0=0 t1=0
+   [ie6] Base=1 Cur=1 Cached=2 flags=0x1 cursor=slot1
+   slotMin: 48 0 2 3 20 5 0 0
+ NextExpirationTick=2
+ Indicate(E1) again with t={2,0} (earlier) -> 0
+   E1 Due=2 linked=1 t0=2 t1=0
+   [i1b] Base=1 Cur=1 Cached=2 flags=0x1 cursor=slot1
+   slotMin: 48 0 2 3 20 5 0 0
+ Suspend with entries -> 0
+ Update(4)=1 Update(4)=0 Update(2)=0
+   [upd4] Base=1 Cur=4 Cached=2 flags=0x0 cursor=slot1
+ NextExpirationTick=5
+ GetNextExpired -> E6 (Due 2, linked 1)
+ Return(E6) after clearing fired timers -> 1
+   E6 Due=0 linked=0 t0=0 t1=0
+   [after Return] Base=2 Cur=4 Cached=2 flags=0x0 cursor=slot2
+ GetNextExpired -> E1 (Due 2, linked 1)
+ Return(E1) after clearing fired timers -> 1
+   E1 Due=0 linked=0 t0=0 t1=0
+   [after Return] Base=2 Cur=4 Cached=2 flags=0x0 cursor=slot2
+ GetNextExpired -> E2 (Due 3, linked 1)
+ Return(E2) after clearing fired timers -> 1
+   E2 Due=7 linked=1 t0=0 t1=7
+   [after Return] Base=3 Cur=4 Cached=2 flags=0x0 cursor=slot3
+ GetNextExpired -> NULL
+   [drained] Base=4 Cur=4 Cached=2 flags=0x1 cursor=slot4
+ NextExpirationTick=5
+   slotMin: 48 0 0 0 20 5 0 7
+ Indicate(E7 t={6,0}) while idle -> 0
+   E7 Due=6 linked=1 t0=6 t1=0
+   [i7] Base=4 Cur=4 Cached=5 flags=0x1 cursor=slot4
+ Indicate(E0 t={1,0}) (in the past) -> 0
+   E0 Due=5 linked=1 t0=4 t1=0
+   [i0] Base=4 Cur=4 Cached=5 flags=0x1 cursor=slot4
+ Update(25)=1
+ GetNextExpired -> E0 (Due 5, linked 1)
+ Return(E0) after clearing fired timers -> 1
+   E0 Due=0 linked=0 t0=0 t1=0
+   [after Return] Base=5 Cur=25 Cached=5 flags=0x0 cursor=slot5
+ GetNextExpired -> E7 (Due 6, linked 1)
+ Return(E7) after clearing fired timers -> 1
+   E7 Due=0 linked=0 t0=0 t1=0
+   [after Return] Base=6 Cur=25 Cached=5 flags=0x0 cursor=slot6
+ GetNextExpired -> E2 (Due 7, linked 1)
+ Return(E2) after clearing fired timers -> 1
+   E2 Due=0 linked=0 t0=0 t1=0
+   [after Return] Base=7 Cur=25 Cached=5 flags=0x0 cursor=slot7
+ GetNextExpired -> E3 (Due 20, linked 1)
+ Return(E3) after clearing fired timers -> 1
+   E3 Due=0 linked=0 t0=0 t1=0
+   [after Return] Base=20 Cur=25 Cached=5 flags=0x0 cursor=slot4
+ GetNextExpired -> NULL
+   [drained] Base=25 Cur=25 Cached=5 flags=0x1 cursor=slot1
+ NextExpirationTick=48
+   slotMin: 48 0 0 0 0 0 0 0
+   E0 Due=0 linked=0 t0=0 t1=0
+   E1 Due=0 linked=0 t0=0 t1=0
+   E2 Due=0 linked=0 t0=0 t1=0
+   E3 Due=0 linked=0 t0=0 t1=0
+   E4 Due=48 linked=1 t0=0 t1=0
+   E5 Due=85 linked=0 t0=9 t1=0
+   E6 Due=0 linked=0 t0=0 t1=0
+   E7 Due=0 linked=0 t0=0 t1=0
+== T6 enumeration
+ InitEnum=1 InitEnum again=0
+ enum: E3(Due 26) E1(Due 30) E2(Due 31) E4(Due 48) NULL
+ after NULL, next call -> -1
+ End; marker self=1; InitEnum=1
+== T7 cleanup
+   [before] Base=25 Cur=25 Cached=26 flags=0x1 cursor=slot1
+   slotMin: 48 0 26 0 0 0 30 31
+ NextExpirationTick=26
+ Cleanup(E0) -> 0 changed=0; nx=26
+   E0 Due=0 linked=0 t0=0 t1=0
+   [c] Base=25 Cur=25 Cached=26 flags=0x1 cursor=slot1
+ Cleanup(E1) -> 1 changed=0; nx=26
+   E1 Due=0 linked=0 t0=30 t1=0
+   [c] Base=25 Cur=25 Cached=26 flags=0x1 cursor=slot1
+ Cleanup(E2) -> 1 changed=0; nx=26
+   E2 Due=0 linked=0 t0=31 t1=0
+   [c] Base=25 Cur=25 Cached=26 flags=0x1 cursor=slot1
+ Cleanup(E3) -> 1 changed=0; nx=26
+   E3 Due=0 linked=0 t0=26 t1=0
+   [c] Base=25 Cur=25 Cached=26 flags=0x1 cursor=slot1
+ Cleanup(E4) -> 1 changed=0; nx=26
+   E4 Due=0 linked=0 t0=0 t1=0
+   [c] Base=25 Cur=25 Cached=26 flags=0x1 cursor=slot1
+ Cleanup(E5) -> 1 changed=0; nx=26
+   E5 Due=0 linked=0 t0=9 t1=0
+   [c] Base=25 Cur=25 Cached=26 flags=0x1 cursor=slot1
+ Cleanup(E6) -> 0 changed=0; nx=26
+   E6 Due=0 linked=0 t0=0 t1=0
+   [c] Base=25 Cur=25 Cached=26 flags=0x1 cursor=slot1
+ Cleanup(E7) -> 0 changed=0; nx=26
+   E7 Due=0 linked=0 t0=0 t1=0
+   [c] Base=25 Cur=25 Cached=26 flags=0x1 cursor=slot1
+ Suspend=1 IsSuspended=1
+ CleanupTimerWheel done
+== T8 wrap: Init(8,2,start=0xFFFFFFF0)
+ Indicate(E1 t={0x10}) -> 1
+   E1 Due=16 linked=1 t0=16 t1=0
+   [w] Base=4294967280 Cur=4294967280 Cached=16 flags=0x1 cursor=slot0
+ Indicate(E2 t={0xFFFFFFF8}) -> 1
+   [w2] Base=4294967280 Cur=4294967280 Cached=4294967288 flags=0x1 cursor=slot0
+ nx=4294967288
+ Update(0xFFFFFFFF)=1
+ GetNextExpired -> E2 (Due 4294967288, linked 1)
+ Return(E2) after clearing fired timers -> 1
+   E2 Due=0 linked=0 t0=0 t1=0
+   [after Return] Base=4294967288 Cur=4294967295 Cached=4294967288 flags=0x0 cursor=E1
+ GetNextExpired -> NULL
+   [drained] Base=4294967295 Cur=4294967295 Cached=4294967288 flags=0x1 cursor=slot7
+ Update(0)=1
+   [u0] Base=4294967295 Cur=1 Cached=4294967288 flags=0x0 cursor=slot7
+ Update(0x10)=1
+ GetNextExpired -> E1 (Due 16, linked 1)
+ Return(E1) after clearing fired timers -> 1
+   E1 Due=0 linked=0 t0=0 t1=0
+   [after Return] Base=16 Cur=16 Cached=4294967288 flags=0x0 cursor=slot0
+ GetNextExpired -> NULL
+   [drained] Base=16 Cur=16 Cached=4294967288 flags=0x1 cursor=slot0
+   E1 Due=0 linked=0 t0=0 t1=0
+== T9 far future: Init(8,2,1), E1 t={1000}, Update(999) then Update(1000)
+ nx=1000
+ GetNextExpired -> NULL
+   [drained] Base=999 Cur=999 Cached=1000 flags=0x1 cursor=slot7
+ GetNextExpired -> E1 (Due 1000, linked 1)
+ Return(E1) after clearing fired timers -> 1
+   E1 Due=0 linked=0 t0=0 t1=0
+   [after Return] Base=1000 Cur=1000 Cached=1000 flags=0x0 cursor=slot0
+ GetNextExpired -> NULL
+   [drained] Base=1000 Cur=1000 Cached=1000 flags=0x1 cursor=slot0
+== END

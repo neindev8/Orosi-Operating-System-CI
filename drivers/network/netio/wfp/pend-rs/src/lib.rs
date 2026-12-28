@@ -37,6 +37,10 @@ pub mod sd;
 
 use core::mem::size_of;
 
+// The Rtl*TimerWheel* exports of netio.sys live in the timerwheel crate; linking it into this
+// staticlib shares one panic handler. Referencing the crate keeps its symbols in the archive.
+extern crate timerwheel;
+
 /// NTSTATUS values returned through the C ABI.
 pub const STATUS_SUCCESS: i32 = 0;
 pub const STATUS_INVALID_HANDLE: i32 = 0xC000_0008_u32 as i32;
