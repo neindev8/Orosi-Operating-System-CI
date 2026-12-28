@@ -54,7 +54,8 @@ pub fn build(
     data_offset: usize,
 ) -> Result<(), u32> {
     let fields_end = module.len().wrapping_add(FIELDS_SIZE as usize);
-    if module.len() % 4 != 0
+    if module.len() > MAX_PART as usize
+        || module.len() % 4 != 0
         || data_offset != fields_end
         || key.len() > MAX_PART as usize
         || rw.len() > MAX_PART as usize
@@ -194,5 +195,7 @@ mod tests {
         assert_eq!(build(&mut out, &module, 1, 0, 2, &[0; 8], &[0; 8], 40), Err(87));
         assert_eq!(build(&mut out, &module, 1, 0, 2, &[0; 8], &[0; 9], 44), Err(87));
         assert_eq!(build(&mut out, &[0u8; 22], 1, 0, 2, &[0; 8], &[0; 8], 42), Err(87));
+        let big = vec![0u8; 0x1_0004];
+        assert_eq!(build(&mut out, &big, 1, 0, 2, &[0; 8], &[0; 8], 0x1_0004 + 20), Err(87));
     }
 }
