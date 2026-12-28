@@ -177,6 +177,8 @@ static void service_process(void)
     CloseHandle(pipe_handle);
 }
 
+static volatile LONG pipe_stop;
+
 static DWORD WINAPI pipe_thread(void *arg)
 {
     char buf[512];
@@ -186,7 +188,7 @@ static DWORD WINAPI pipe_thread(void *arg)
     for (;;)
     {
         res = ConnectNamedPipe(pipe_handle, NULL);
-        if (!res && GetLastError() != ERROR_PIPE_CONNECTED)
+        if (pipe_stop || (!res && GetLastError() != ERROR_PIPE_CONNECTED))
             break;
 
         while (ReadFile(pipe_handle, buf, sizeof(buf), &read, NULL))
@@ -318,9 +320,20 @@ static void test_runner(BOOL restart_scenario)
         CloseServiceHandle(service);
     }
 
-    /* The thread blocks in ConnectNamedPipe; ending the process ends it */
+    /* Wake the thread out of ConnectNamedPipe with a throwaway client and wait for it */
     if (thread)
+    {
+        HANDLE client;
+
+        InterlockedExchange(&pipe_stop, 1);
+        client = CreateFileW(named_pipe_name, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (client != INVALID_HANDLE_VALUE)
+            CloseHandle(client);
+        if (WaitForSingleObject(thread, 5000) != WAIT_OBJECT_0)
+            trace("pipe thread did not exit\n");
         CloseHandle(thread);
+    }
+    InterlockedExchange(&pipe_stop, 0);
     CloseHandle(pipe_handle);
 }
 
