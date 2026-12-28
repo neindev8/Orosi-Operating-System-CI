@@ -199,4 +199,14 @@
  Cleanup(E1) -> 1 changed=0
    [d] Base=1 Cur=3 Cached=10 flags=0x0 cursor=slot1
    slotMin: 0 0 10 0 0 0 0 0
+== T10e busy wheel (Base 1, Current 3): window bounds
+ slot5 (outside): Cleanup(E1 Due 13, E2 Due 21 stays) -> 1 changed=0
+   [e] Base=1 Cur=3 Cached=13 flags=0x0 cursor=slot1
+   slotMin: 0 0 0 0 0 21 0 0
+ slot1 (Base slot): Cleanup(E3 Due 9, E4 Due 17 stays) -> 1 changed=0
+   [e] Base=1 Cur=3 Cached=9 flags=0x0 cursor=slot1
+   slotMin: 0 17 0 0 0 0 0 0
+ slot3 (Current slot): Cleanup(E5 Due 11, E6 Due 19 stays) -> 1 changed=0
+   [e] Base=1 Cur=3 Cached=11 flags=0x0 cursor=slot1
+   slotMin: 0 0 0 11 0 0 0 0
 == END

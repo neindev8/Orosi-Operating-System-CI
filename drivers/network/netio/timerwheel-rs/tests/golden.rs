@@ -406,6 +406,25 @@ unsafe fn run() -> String {
     RtlUpdateCurrentTimerWheelTick(w, 3);
     t.out.push_str(" d) same as a) but not idle (Update(3)):\n");
     t.cancel(1, "d", false);
+    t.out.push_str("== T10e busy wheel (Base 1, Current 3): window bounds\n");
+    let cs: [(usize, usize, u32, u32, &str); 3] = [
+        (1, 2, 13, 21, "slot5 (outside)"),
+        (3, 4, 9, 17, "slot1 (Base slot)"),
+        (5, 6, 11, 19, "slot3 (Current slot)"),
+    ];
+    for (a, b, da, db, n) in cs {
+        RtlInitializeTimerWheel(w, 8, 2, 0, 1);
+        t.new_e(a, da, 0);
+        RtlIndicateTimerWheelEntryTimerStart(w, e[a]);
+        t.new_e(b, db, 0);
+        RtlIndicateTimerWheelEntryTimerStart(w, e[b]);
+        RtlUpdateCurrentTimerWheelTick(w, 3);
+        let mut ch: u8 = 7;
+        let r = RtlCleanupTimerWheelEntry(w, e[a], &mut ch);
+        writeln!(t.out, " {}: Cleanup(E{} Due {}, E{} Due {} stays) -> {} changed={}", n, a, da, b, db, r, ch).unwrap();
+        t.s("e");
+        t.sm();
+    }
     t.out.push_str("== END\n");
     t.out
 }
