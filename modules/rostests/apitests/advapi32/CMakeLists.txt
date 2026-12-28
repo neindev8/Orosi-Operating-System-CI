@@ -15,6 +15,7 @@ list(APPEND SOURCE
     ConvertToAutoInherit.c
     ServiceSidInfo.c
     ServiceStartReason.c
+    SubscribeServiceChange.c
     NullDacl.c
     NotifyServiceManager.c
     CopySid.c
