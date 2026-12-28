@@ -135,6 +135,8 @@ list(APPEND KMTEST_DRV_SOURCE
     hal/HalRealTimeClock.c
     hal/HalSystemInfo.c
     hdaudbus/HdAudBusInterface.c
+    tcpip/LanMediaDecisions.c
+    ${REACTOS_SOURCE_DIR}/drivers/network/tcpip/datalink/lanmedia.c
     ndis/NdisIfProvider.c
     ndis/NdisRwLock.c
     ndis/NdisTimerObject.c
@@ -590,7 +592,11 @@ if(ARCH_64BIT)
 endif()
 
 add_library(kmtest_drv MODULE ${KMTEST_DRV_SOURCE})
+set_source_files_properties(
+    ${REACTOS_SOURCE_DIR}/drivers/network/tcpip/datalink/lanmedia.c
+    PROPERTIES COMPILE_DEFINITIONS "NDIS60=1")
 target_include_directories(kmtest_drv PRIVATE
+    ${REACTOS_SOURCE_DIR}/drivers/network/tcpip/include
     ${REACTOS_SOURCE_DIR}/drivers/bus/acpi
     ${REACTOS_SOURCE_DIR}/drivers/input/i8042prt
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl

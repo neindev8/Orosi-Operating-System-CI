@@ -441,6 +441,7 @@ KMT_TESTFUNC Test_MmSpecialPoolDoubleFree;
 KMT_TESTFUNC Test_MmSpecialPoolControl;
 KMT_TESTFUNC Test_MmUserLayout;
 KMT_TESTFUNC Test_MmLoaderBlock;
+KMT_TESTFUNC Test_LanMediaDecisions;
 KMT_TESTFUNC Test_NdisIfProvider;
 KMT_TESTFUNC Test_NdisRwLock;
 KMT_TESTFUNC Test_NdisTimerObject;
@@ -989,6 +990,7 @@ const KMT_TEST TestList[] =
     { "MmUserLayout",                       Test_MmUserLayout },
     { "MmLoaderBlock",                      Test_MmLoaderBlock },
     { "MonitorBrightnessKey",               Test_MonitorBrightnessKey },
+    { "LanMediaDecisions",                  Test_LanMediaDecisions },
     { "NdisIfProvider",                     Test_NdisIfProvider },
     { "NdisRwLock",                         Test_NdisRwLock },
     { "NdisTimerObject",                    Test_NdisTimerObject },
