@@ -81,6 +81,19 @@ static ULONG count_records(void)
     return count;
 }
 
+static BOOL wait_for_count(ULONG count, DWORD timeout)
+{
+    DWORD start = GetTickCount();
+
+    while (count_records() < count)
+    {
+        if (GetTickCount() - start >= timeout)
+            return FALSE;
+        WaitForSingleObject(signal_event, 100);
+    }
+    return TRUE;
+}
+
 static VOID WINAPI service_handler(DWORD ctrl)
 {
     SERVICE_STATUS status;
@@ -156,7 +169,7 @@ static void test_parameters(SC_HANDLE scm)
 
     subscription = (PVOID)(ULONG_PTR)0x1234;
     ret = pSubscribe(NULL, EVENT_DATABASE_CHANGE, record_callback, NULL, &subscription);
-    ok(ret == ERROR_INVALID_HANDLE || ret == ERROR_INVALID_PARAMETER, "NULL handle: %lu\n", ret);
+    ok(ret == ERROR_INVALID_HANDLE, "NULL handle: %lu\n", ret);
 
     ret = pSubscribe(scm, EVENT_DATABASE_CHANGE, NULL, NULL, &subscription);
     ok(ret == ERROR_INVALID_PARAMETER, "NULL callback: %lu\n", ret);
@@ -165,7 +178,7 @@ static void test_parameters(SC_HANDLE scm)
     ok(ret == ERROR_INVALID_PARAMETER, "bad event type: %lu\n", ret);
 
     ret = pSubscribe(scm, EVENT_STATUS_CHANGE, record_callback, NULL, &subscription);
-    ok(ret == ERROR_INVALID_HANDLE || ret == ERROR_INVALID_PARAMETER, "status change on the SCM handle: %lu\n", ret);
+    ok(ret == ERROR_INVALID_HANDLE, "status change on the SCM handle: %lu\n", ret);
 }
 
 static void test_database_change(SC_HANDLE scm)
@@ -181,20 +194,25 @@ static void test_database_change(SC_HANDLE scm)
         return;
     ok(subscription != NULL, "no subscription returned\n");
 
+    /* Windows reports once at subscribe time, then once per created or deleted service; the value is always 0 */
+    ok(wait_for_count(1, 5000), "no notification at subscribe time\n");
     Sleep(300);
-    ok(count_records() == 0, "%lu notifications before any change\n", count_records());
+    ok(count_records() == 1, "%lu notifications before any change\n", count_records());
+    ok(recorded[0] == 0, "subscribe time notification %lx\n", recorded[0]);
 
     StringCbPrintfW(service_nameW, sizeof(service_nameW), L"LiberNTSubscribe%lu", GetTickCount());
     service = register_service(scm, SERVICE_ALL_ACCESS);
     ok(service != NULL, "CreateService failed: %lu\n", GetLastError());
     if (service)
     {
-        ok(wait_for_notify(SERVICE_NOTIFY_CREATED, 5000), "no created notification\n");
+        ok(wait_for_count(2, 5000), "no created notification\n");
+        ok(recorded[1] == 0, "created notification %lx\n", recorded[1]);
         ok(recorded_context[0] == context, "context %p\n", recorded_context[0]);
 
         ok(DeleteService(service), "DeleteService failed: %lu\n", GetLastError());
         CloseServiceHandle(service);
-        ok(wait_for_notify(SERVICE_NOTIFY_DELETED, 5000), "no deleted notification\n");
+        ok(wait_for_count(3, 5000), "no deleted notification\n");
+        ok(recorded[2] == 0, "deleted notification %lx\n", recorded[2]);
     }
 
     /* A second change after the first one was delivered is also reported */
@@ -203,7 +221,7 @@ static void test_database_change(SC_HANDLE scm)
     service = register_service(scm, SERVICE_ALL_ACCESS);
     if (service)
     {
-        ok(wait_for_notify(SERVICE_NOTIFY_CREATED, 5000), "no created notification for the second service\n");
+        ok(wait_for_notify(0, 5000), "no created notification for the second service\n");
         pUnsubscribe(subscription);
 
         reset_records();
@@ -228,6 +246,9 @@ static void test_status_change(SC_HANDLE scm)
     ok(service != NULL, "CreateService failed: %lu\n", GetLastError());
     if (!service)
         return;
+
+    ret = pSubscribe(service, EVENT_DATABASE_CHANGE, record_callback, NULL, &subscription);
+    ok(ret == ERROR_INVALID_HANDLE, "database change on a service handle: %lu\n", ret);
 
     reset_records();
     ret = pSubscribe(service, EVENT_STATUS_CHANGE, record_callback, NULL, &subscription);
