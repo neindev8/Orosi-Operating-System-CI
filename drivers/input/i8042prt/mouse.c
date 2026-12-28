@@ -320,6 +320,8 @@ i8042MouDpcRoutine(
 			;/* nothing, don't want a warning */
 	}
 
+	i8042PacketDpc(PortDeviceExtension);
+
 	/* Should be unlikely */
 	if (!DeviceExtension->MouseComplete)
 		return;
@@ -525,14 +527,35 @@ cleanup:
 		}
 		case IOCTL_INTERNAL_I8042_MOUSE_WRITE_BUFFER:
 		{
-			DPRINT1("IOCTL_INTERNAL_I8042_MOUSE_WRITE_BUFFER not implemented\n");
-			Status = STATUS_NOT_IMPLEMENTED;
-			break;
+			TRACE_(I8042PRT, "IRP_MJ_INTERNAL_DEVICE_CONTROL / IOCTL_INTERNAL_I8042_MOUSE_WRITE_BUFFER\n");
+			if (!Stack->Parameters.DeviceIoControl.Type3InputBuffer ||
+			    Stack->Parameters.DeviceIoControl.InputBufferLength == 0)
+			{
+				Status = STATUS_INVALID_PARAMETER;
+				break;
+			}
+
+			/* The bytes go out one by one through the packet engine, each one acknowledged by the device */
+			IoMarkIrpPending(Irp);
+			IoStartPacket(DeviceObject, Irp, NULL, NULL);
+			return STATUS_PENDING;
 		}
 		case IOCTL_INTERNAL_I8042_MOUSE_START_INFORMATION:
 		{
-			DPRINT1("IOCTL_INTERNAL_I8042_MOUSE_START_INFORMATION not implemented\n");
-			Status = STATUS_NOT_IMPLEMENTED;
+			PINTERNAL_I8042_START_INFORMATION Info;
+
+			TRACE_(I8042PRT, "IRP_MJ_INTERNAL_DEVICE_CONTROL / IOCTL_INTERNAL_I8042_MOUSE_START_INFORMATION\n");
+			Info = Stack->Parameters.DeviceIoControl.Type3InputBuffer;
+			if (!Info || Stack->Parameters.DeviceIoControl.InputBufferLength < sizeof(*Info))
+			{
+				Status = STATUS_INVALID_PARAMETER;
+				break;
+			}
+
+			RtlZeroMemory(Info, sizeof(*Info));
+			Info->Size = sizeof(*Info);
+			Info->InterruptObject = DeviceExtension->Common.PortDeviceExtension->MouseInterrupt.Object;
+			Status = STATUS_SUCCESS;
 			break;
 		}
 		case IOCTL_MOUSE_QUERY_ATTRIBUTES:
@@ -600,6 +623,24 @@ i8042MouInputTestTimeout(
 
 	if (DeviceExtension->MouseState == MouseIdle)
 		DeviceExtension->MousePacketStartTime.QuadPart = Now.QuadPart;
+}
+
+VOID NTAPI
+i8042MouStartIo(
+	IN PDEVICE_OBJECT DeviceObject,
+	IN PIRP Irp)
+{
+	PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+	PI8042_MOUSE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
+
+	ASSERT(Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_INTERNAL_I8042_MOUSE_WRITE_BUFFER);
+
+	i8042StartPacket(
+		DeviceExtension->Common.PortDeviceExtension,
+		&DeviceExtension->Common,
+		Stack->Parameters.DeviceIoControl.Type3InputBuffer,
+		Stack->Parameters.DeviceIoControl.InputBufferLength,
+		Irp);
 }
 
 /*
