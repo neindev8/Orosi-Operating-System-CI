@@ -843,6 +843,16 @@ TiNsiSettingsFrom(
     } while (0)
 
 C_ASSERT(sizeof(struct nsi_ip_interface_rw) == 240);
+/* The offsets nsi-rs reads (InterfaceRw in its lib.rs) */
+C_ASSERT(FIELD_OFFSET(struct nsi_ip_interface_rw, router_discovery_behaviour) == 20);
+C_ASSERT(FIELD_OFFSET(struct nsi_ip_interface_rw, metric) == 28);
+C_ASSERT(FIELD_OFFSET(struct nsi_ip_interface_rw, base_reachable_time) == 32);
+C_ASSERT(FIELD_OFFSET(struct nsi_ip_interface_rw, dad_transmits) == 44);
+C_ASSERT(FIELD_OFFSET(struct nsi_ip_interface_rw, link_local_address_behavior) == 48);
+C_ASSERT(FIELD_OFFSET(struct nsi_ip_interface_rw, link_local_address_timeout) == 52);
+C_ASSERT(FIELD_OFFSET(struct nsi_ip_interface_rw, zone_indices) == 56);
+C_ASSERT(FIELD_OFFSET(struct nsi_ip_interface_rw, mtu) == 120);
+C_ASSERT(FIELD_OFFSET(struct nsi_ip_interface_rw, site_prefix_len) == 124);
 C_ASSERT(sizeof(TI_NSI_INTERFACE_SETTINGS) == 26 * sizeof(ULONG));
 
 static NTSTATUS NTAPI

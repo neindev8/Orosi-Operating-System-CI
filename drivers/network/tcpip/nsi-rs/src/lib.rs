@@ -233,6 +233,20 @@ mod tests {
     }
 
     #[test]
+    fn offsets_are_the_c_ones() {
+        use core::mem::offset_of;
+        assert_eq!(offset_of!(InterfaceRw, router_discovery_behaviour), 20);
+        assert_eq!(offset_of!(InterfaceRw, metric), 28);
+        assert_eq!(offset_of!(InterfaceRw, base_reachable_time), 32);
+        assert_eq!(offset_of!(InterfaceRw, dad_transmits), 44);
+        assert_eq!(offset_of!(InterfaceRw, link_local_address_behavior), 48);
+        assert_eq!(offset_of!(InterfaceRw, link_local_address_timeout), 52);
+        assert_eq!(offset_of!(InterfaceRw, zone_indices), 56);
+        assert_eq!(offset_of!(InterfaceRw, mtu), 120);
+        assert_eq!(offset_of!(InterfaceRw, site_prefix_len), 124);
+    }
+
+    #[test]
     fn unchanged_row_changes_nothing() {
         let mut s = current();
         assert_eq!(merge(&row(), &row(), &mut s, AF_INET), Ok(false));
