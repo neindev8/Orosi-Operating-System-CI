@@ -2264,6 +2264,41 @@ static UINT calculate_file_cost( MSIPACKAGE *package )
     return ERROR_SUCCESS;
 }
 
+static UINT ITERATE_CountRows( MSIRECORD *row, void *param )
+{
+    (*(int *)param)++;
+    return ERROR_SUCCESS;
+}
+
+/* Registry rows cost 128 bytes each, rounded up to 1 KB per component; a shortcut costs one 4 KB cluster. */
+static void calculate_table_cost( MSIPACKAGE *package )
+{
+    MSICOMPONENT *comp;
+
+    LIST_FOR_EACH_ENTRY( comp, &package->components, MSICOMPONENT, entry )
+    {
+        MSIQUERY *view;
+        int rows = 0;
+
+        if (!comp->Enabled || comp->Installed == INSTALLSTATE_LOCAL) continue;
+
+        if (!MSI_OpenQuery( package->db, &view, L"SELECT * FROM `Registry` WHERE `Component_` = %s", comp->Component ))
+        {
+            MSI_IterateRecords( view, NULL, ITERATE_CountRows, &rows );
+            msiobj_release( &view->hdr );
+        }
+        if (rows) comp->cost += 2 * ((rows * 128 + 1023) / 1024);
+
+        rows = 0;
+        if (!MSI_OpenQuery( package->db, &view, L"SELECT * FROM `Shortcut` WHERE `Component_` = %s", comp->Component ))
+        {
+            MSI_IterateRecords( view, NULL, ITERATE_CountRows, &rows );
+            msiobj_release( &view->hdr );
+        }
+        comp->cost += rows * cost_from_size( 4096 );
+    }
+}
+
 WCHAR *msi_normalize_path( const WCHAR *in )
 {
     const WCHAR *p = in;
@@ -2487,6 +2522,7 @@ static UINT ACTION_CostFinalize(MSIPACKAGE *package)
 
     TRACE("Calculating file cost\n");
     calculate_file_cost( package );
+    calculate_table_cost( package );
 
     msi_set_property( package->db, L"CostingComplete", L"1", -1 );
     /* set default run level if not set */
