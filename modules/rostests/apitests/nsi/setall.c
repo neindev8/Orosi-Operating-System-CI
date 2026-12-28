@@ -61,12 +61,25 @@ ReadNlMtu(USHORT Family, NET_LUID Luid)
     return Error ? 0 : Row.NlMtu;
 }
 
+static DWORD
+SetNlMtu(USHORT Family, NET_LUID Luid, ULONG Mtu)
+{
+    MIB_IPINTERFACE_ROW Row;
+
+    InitializeIpInterfaceEntry(&Row);
+    Row.Family = Family;
+    Row.InterfaceLuid = Luid;
+    Row.NlMtu = Mtu;
+    return SetIpInterfaceEntry(&Row);
+}
+
 static void
 TestFamily(USHORT Family, const NPI_MODULEID *Module, const char *Name, ULONG Minimum)
 {
     struct nsi_ip_interface_key *Keys = NULL, Key;
     struct nsi_ip_interface_rw *Rws = NULL, Rw;
     MIB_IPINTERFACE_ROW Row;
+    MIB_IF_ROW2 IfRow;
     DWORD Count = 0, Error, i;
     ULONG Original, Target;
     BOOL Found = FALSE;
@@ -116,6 +129,29 @@ TestFamily(USHORT Family, const NPI_MODULEID *Module, const char *Name, ULONG Mi
     ok(Error == ERROR_SUCCESS, "%s: SetIpInterfaceEntry(NlMtu %lu): %lu\n", Name, Original, Error);
     ok(ReadMtu(Module, &Key) == Original, "%s: NSI mtu not restored to %lu\n", Name, Original);
     ok(ReadNlMtu(Family, Key.luid) == Original, "%s: NlMtu not restored to %lu\n", Name, Original);
+
+    /* The protocol minimum itself is accepted */
+    Error = SetNlMtu(Family, Key.luid, Minimum);
+    ok(Error == ERROR_SUCCESS, "%s: SetIpInterfaceEntry(NlMtu %lu): %lu\n", Name, Minimum, Error);
+    ok(ReadNlMtu(Family, Key.luid) == Minimum, "%s: NlMtu not %lu\n", Name, Minimum);
+
+    /* Above the link MTU the write succeeds and the value is capped at the link MTU */
+    RtlZeroMemory(&IfRow, sizeof(IfRow));
+    IfRow.InterfaceLuid = Key.luid;
+    Error = GetIfEntry2(&IfRow);
+    ok(Error == ERROR_SUCCESS, "%s: GetIfEntry2: %lu\n", Name, Error);
+    if (Error == ERROR_SUCCESS && IfRow.Mtu >= Minimum && IfRow.Mtu < 9000)
+    {
+        Error = SetNlMtu(Family, Key.luid, 9000);
+        ok(Error == ERROR_SUCCESS, "%s: SetIpInterfaceEntry(NlMtu 9000): %lu\n", Name, Error);
+        Target = ReadNlMtu(Family, Key.luid);
+        ok(Target == IfRow.Mtu, "%s: NlMtu %lu after writing 9000, link mtu %lu\n", Name, Target, IfRow.Mtu);
+    }
+    else
+        skip(0, "%s: link mtu %lu leaves no room above it\n", Name, IfRow.Mtu);
+
+    Error = SetNlMtu(Family, Key.luid, Original);
+    ok(Error == ERROR_SUCCESS, "%s: restoring NlMtu %lu: %lu\n", Name, Original, Error);
 
     /* Below the protocol minimum is refused and changes nothing */
     InitializeIpInterfaceEntry(&Row);
