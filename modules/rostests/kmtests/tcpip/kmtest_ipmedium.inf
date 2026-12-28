@@ -1,0 +1,82 @@
+; SPDX-License-Identifier: GPL-3.0-or-later
+; Copyright 2026 Leeway Open Software
+;
+; A root enumerated virtual miniport on NdisMediumIP. The values below are
+; the ones a real tunnel miniport declares - they are taken from the
+; ovpn-dco INF, so an adapter installed from this file is indistinguishable
+; to the protocol from the drivers this exists to carry.
+[Version]
+Signature="$WINDOWS NT$"
+Class=Net
+ClassGuid={4d36e972-e325-11ce-bfc1-08002be10318}
+Provider=%Provider%
+DriverVer=12/28/2026,1.0.0.0
+CatalogFile=kmtest_ipmedium.cat
+PnpLockdown=1
+
+[Manufacturer]
+%Provider%=Models,NTx86,NTamd64,NTarm64,NTriscv64
+
+[Models.NTx86]
+%Device%=Miniport,kmtest_ipmedium
+
+[Models.NTamd64]
+%Device%=Miniport,kmtest_ipmedium
+
+[Models.NTarm64]
+%Device%=Miniport,kmtest_ipmedium
+
+[Models.NTriscv64]
+%Device%=Miniport,kmtest_ipmedium
+
+[Miniport.NT]
+Characteristics=0x1         ; NCF_VIRTUAL
+*IfType=53                  ; IF_TYPE_PROP_VIRTUAL
+*MediaType=19               ; NdisMediumIP
+*PhysicalMediaType=0        ; NdisPhysicalMediumUnspecified
+*IfConnectorPresent=0
+*ConnectionType=1           ; NET_IF_CONNECTION_PASSIVE
+*DirectionType=0            ; NET_IF_DIRECTION_SENDRECEIVE
+*AccessType=2               ; NET_IF_ACCESS_POINT_TO_POINT
+*HardwareLoopback=0
+EnableDhcp=0
+AddReg=MiniportReg
+CopyFiles=DriverCopy
+
+[Miniport.NT.Services]
+AddService=kmtest_ipmedium,0x2,MiniportService
+
+; The three values the test varies. They are read in MiniportInitializeEx
+; only, so changing one takes a restart of the device.
+[MiniportReg]
+HKR,Ndi,Service,0,"kmtest_ipmedium"
+HKR,Ndi\Interfaces,UpperRange,0,"ndis5"
+HKR,Ndi\Interfaces,LowerRange,0,"nolower"
+HKR,,TestMtuSize,0x10001,1500
+HKR,,TestReportFrameType,0x10001,1
+HKR,,TestFailLookahead,0x10001,0
+
+[MiniportService]
+DisplayName=%Device%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\ipmedium_drv.sys
+LoadOrderGroup=NDIS
+
+[DestinationDirs]
+DriverCopy=12
+
+[DriverCopy]
+ipmedium_drv.sys,,,0x10
+
+[SourceDisksNames]
+1=%Disk%,,,
+
+[SourceDisksFiles]
+ipmedium_drv.sys=1
+
+[Strings]
+Provider="Orosi kernel tests"
+Device="Kmtest IP medium miniport"
+Disk="Kmtest driver package"
