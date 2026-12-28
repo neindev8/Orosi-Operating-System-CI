@@ -35,6 +35,7 @@ typedef struct _SCMGR_HANDLE
 
 
 struct _NOTIFY_HANDLE;
+struct _SERVICE_HANDLE;
 
 typedef struct _MANAGER_HANDLE
 {
@@ -53,6 +54,7 @@ typedef struct _NOTIFY_HANDLE
     PSC_RPC_NOTIFY_PARAMS_LIST pParamsList;
     LIST_ENTRY ManagerEntry;
     PMANAGER_HANDLE pManager;
+    struct _SERVICE_HANDLE *pService;
 } NOTIFY_HANDLE, *PNOTIFY_HANDLE;
 
 
@@ -406,6 +408,7 @@ ScmNotifyServiceStatus(PSERVICE lpService)
         if (hSvc->pNotify != NULL && (hSvc->pNotify->dwNotifyMask & dwMask))
         {
             ScmFillNotify(hSvc->pNotify, lpService);
+            hSvc->pNotify->pService = NULL;
             ScmReleaseNotify(hSvc->pNotify);
             hSvc->pNotify = NULL;
             hSvc->bStatusNotified = TRUE;
@@ -1274,6 +1277,7 @@ RCloseServiceHandle(
         RemoveEntryList(&hService->HandleListEntry);
         if (hService->pNotify != NULL)
         {
+            hService->pNotify->pService = NULL;
             SetEvent(hService->pNotify->hEvent);
             ScmReleaseNotify(hService->pNotify);
             hService->pNotify = NULL;
@@ -7571,6 +7575,7 @@ RNotifyServiceStatusChange(
     else
     {
         InterlockedIncrement(&pNotify->RefCount);
+        pNotify->pService = hSvc;
         hSvc->pNotify = pNotify;
     }
 
@@ -7642,6 +7647,24 @@ RCloseNotifyHandle(
 
     *pfApcFired = FALSE;
     *phNotify = NULL;
+
+    EnterCriticalSection(&ScmNotifyLock);
+    if (pNotify->pManager != NULL)
+    {
+        RemoveEntryList(&pNotify->ManagerEntry);
+        pNotify->pManager->pNotify = NULL;
+        pNotify->pManager = NULL;
+        SetEvent(pNotify->hEvent);
+        ScmReleaseNotify(pNotify);
+    }
+    else if (pNotify->pService != NULL)
+    {
+        pNotify->pService->pNotify = NULL;
+        pNotify->pService = NULL;
+        SetEvent(pNotify->hEvent);
+        ScmReleaseNotify(pNotify);
+    }
+    LeaveCriticalSection(&ScmNotifyLock);
 
     ScmReleaseNotify(pNotify);
 

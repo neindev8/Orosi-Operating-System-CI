@@ -14,6 +14,7 @@ extern void func_AddMandatoryAce(void);
 extern void func_ControlServiceEx(void);
 extern void func_ConvertToAutoInherit(void);
 extern void func_ServiceSidInfo(void);
+extern void func_SubscribeServiceChange(void);
 extern void func_NotifyServiceManager(void);
 extern void func_CopySid(void);
 extern void func_RedistributableFileOwner(void);
@@ -123,6 +124,7 @@ const struct test winetest_testlist[] =
     { "ControlServiceEx", func_ControlServiceEx },
     { "ConvertToAutoInherit", func_ConvertToAutoInherit },
     { "ServiceSidInfo", func_ServiceSidInfo },
+    { "SubscribeServiceChange", func_SubscribeServiceChange },
     { "NotifyServiceManager", func_NotifyServiceManager },
     { "CopySid", func_CopySid },
     { "RedistributableFileOwner", func_RedistributableFileOwner },

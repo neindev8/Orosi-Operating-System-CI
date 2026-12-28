@@ -14,6 +14,7 @@ list(APPEND SOURCE
     ControlServiceEx.c
     ConvertToAutoInherit.c
     ServiceSidInfo.c
+    SubscribeServiceChange.c
     NullDacl.c
     NotifyServiceManager.c
     CopySid.c
