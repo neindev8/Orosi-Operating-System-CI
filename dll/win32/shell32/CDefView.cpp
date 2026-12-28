@@ -8088,8 +8088,8 @@ INT CDefView::GetThumbnailSize()
     SHELLSTATE ss;
     INT size;
 
-    /* Not on the desktop, never in This PC */
-    if (m_Destroyed || !m_ListView.m_hWnd || IsDesktop() || m_IsComputerFolder)
+    /* Never in This PC */
+    if (m_Destroyed || !m_ListView.m_hWnd || m_IsComputerFolder)
         return 0;
     switch (m_FolderSettings.ViewMode)
     {
