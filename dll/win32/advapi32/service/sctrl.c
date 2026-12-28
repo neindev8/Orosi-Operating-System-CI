@@ -1373,7 +1373,8 @@ QueryServiceDynamicInformation(
 
     for (i = 0; lpActiveServices != NULL && i < dwActiveServiceCount; i++)
     {
-        if (lpActiveServices[i].hServiceStatus == hServiceStatus)
+        /* Entries not started yet have a NULL handle; hServiceStatus is set before the service can call in */
+        if (hServiceStatus != NULL && lpActiveServices[i].hServiceStatus == hServiceStatus)
         {
             Service = &lpActiveServices[i];
             break;
