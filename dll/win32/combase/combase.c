@@ -2321,34 +2321,10 @@ HRESULT WINAPI CoCreateInstanceFromApp(REFCLSID rclsid, IUnknown *outer, DWORD c
             count, results);
 }
 
-/* A loopback address: IPv4 127.0.0.0/8 in dotted form, or IPv6 ::1, bracketed or not */
-static BOOL com_is_loopback_address(const WCHAR *name)
-{
-    const WCHAR *p;
-    UINT dots = 0;
-
-    if (!wcscmp(name, L"::1") || !wcscmp(name, L"[::1]"))
-        return TRUE;
-    if (wcsncmp(name, L"127.", 4))
-        return FALSE;
-    for (p = name + 3; *p; p++)
-    {
-        if (*p == '.')
-        {
-            if (p[1] < '0' || p[1] > '9')
-                return FALSE;
-            dots++;
-        }
-        else if (*p < '0' || *p > '9')
-            return FALSE;
-    }
-    return dots == 3;
-}
-
-/* An activation names this computer when it names no computer at all, or one of the
- * names this computer answers to, a loopback address included. COM serves such a
- * CLSCTX_REMOTE_SERVER request with
- * the class's local server, as it does without the flag. */
+/* An activation names this computer when it names one of the names this computer
+ * answers to, or the IPv4 loopback address. COM serves such a CLSCTX_REMOTE_SERVER
+ * request with the class's local server, as it does without the flag. No server info,
+ * or one without a name, names no computer: such a remote-only request fails. */
 static BOOL com_server_info_is_local(const COSERVERINFO *server_info)
 {
     static const COMPUTER_NAME_FORMAT formats[] =
@@ -2361,12 +2337,12 @@ static BOOL com_server_info_is_local(const COSERVERINFO *server_info)
     UINT i;
 
     if (!server_info || !server_info->pwszName || !server_info->pwszName[0])
-        return TRUE;
+        return FALSE;
 
     target = server_info->pwszName;
     if (target[0] == '\\' && target[1] == '\\')
         target += 2;
-    if (!wcsicmp(target, L"localhost") || com_is_loopback_address(target))
+    if (!wcsicmp(target, L"localhost") || !wcscmp(target, L"127.0.0.1"))
         return TRUE;
 
     for (i = 0; i < ARRAY_SIZE(formats); i++)
