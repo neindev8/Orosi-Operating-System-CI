@@ -915,12 +915,21 @@ NsiSetAllParameters(
     /* The decisions below live in the pend crate; a build without it has no write path */
     UNREFERENCED_PARAMETER(Store);
     UNREFERENCED_PARAMETER(Action);
-    UNREFERENCED_PARAMETER(Table);
     UNREFERENCED_PARAMETER(Key);
     UNREFERENCED_PARAMETER(KeySize);
     UNREFERENCED_PARAMETER(Rw);
     UNREFERENCED_PARAMETER(RwSize);
-    return Module == NULL ? STATUS_INVALID_PARAMETER : STATUS_NOT_SUPPORTED;
+    if (Module == NULL)
+        return STATUS_INVALID_PARAMETER;
+    {
+        /* A known table is read-only; an unknown one is still not found */
+        PNSI_PROVIDER Known = NsiReferenceProvider(Module, Table);
+
+        if (Known == NULL)
+            return STATUS_NOT_FOUND;
+        NsiDereferenceProvider(Known);
+    }
+    return STATUS_NOT_SUPPORTED;
 #else
     PNSI_PROVIDER Provider;
     const NSI_ROW_SIZES *Own;
