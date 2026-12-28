@@ -53,6 +53,8 @@ typedef struct _NOTIFY_HANDLE
     DWORD dwNotifyMask;
     PSC_RPC_NOTIFY_PARAMS_LIST pParamsList;
     LIST_ENTRY ManagerEntry;
+    LIST_ENTRY AllEntry;
+    BOOL bClosed;
     PMANAGER_HANDLE pManager;
     struct _SERVICE_HANDLE *pService;
 } NOTIFY_HANDLE, *PNOTIFY_HANDLE;
@@ -123,6 +125,7 @@ ScmServiceMapping = {SERVICE_READ,
 DWORD g_dwServiceBits = 0;
 
 static CRITICAL_SECTION ScmNotifyLock;
+static LIST_ENTRY ScmAllNotifyList;
 static LIST_ENTRY ScmManagerNotifyList;
 CRITICAL_SECTION ScmStatusChangeLock;
 CONDITION_VARIABLE ScmStatusChanged;
@@ -240,26 +243,33 @@ ScmInitServiceNotify(VOID)
 {
     InitializeCriticalSection(&ScmNotifyLock);
     InitializeListHead(&ScmManagerNotifyList);
+    InitializeListHead(&ScmAllNotifyList);
     InitializeCriticalSection(&ScmStatusChangeLock);
     InitializeConditionVariable(&ScmStatusChanged);
 }
 
 
+/* Looks the handle up among live notify objects and takes a reference. */
 static PNOTIFY_HANDLE
-ScmGetNotifyFromHandle(SC_NOTIFY_RPC_HANDLE Handle)
+ScmAcquireNotify(SC_NOTIFY_RPC_HANDLE Handle)
 {
     PNOTIFY_HANDLE pNotify = NULL;
+    PLIST_ENTRY Entry;
 
-    _SEH2_TRY
+    EnterCriticalSection(&ScmNotifyLock);
+    for (Entry = ScmAllNotifyList.Flink; Entry != &ScmAllNotifyList; Entry = Entry->Flink)
     {
-        if (((PNOTIFY_HANDLE)Handle)->Handle.Tag == NOTIFY_TAG)
+        if ((PVOID)CONTAINING_RECORD(Entry, NOTIFY_HANDLE, AllEntry) == (PVOID)Handle)
+        {
             pNotify = (PNOTIFY_HANDLE)Handle;
+            if (pNotify->bClosed)
+                pNotify = NULL;
+            else
+                InterlockedIncrement(&pNotify->RefCount);
+            break;
+        }
     }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        DPRINT1("Exception: Invalid notify handle\n");
-    }
-    _SEH2_END;
+    LeaveCriticalSection(&ScmNotifyLock);
 
     return pNotify;
 }
@@ -270,6 +280,11 @@ ScmReleaseNotify(PNOTIFY_HANDLE pNotify)
 {
     if (InterlockedDecrement(&pNotify->RefCount) != 0)
         return;
+
+    EnterCriticalSection(&ScmNotifyLock);
+    if (pNotify->AllEntry.Flink != NULL)
+        RemoveEntryList(&pNotify->AllEntry);
+    LeaveCriticalSection(&ScmNotifyLock);
 
     CloseHandle(pNotify->hEvent);
     if (pNotify->pParamsList != NULL)
@@ -7490,6 +7505,7 @@ ScmRegisterManagerNotify(
     pNotify->pManager = hMgr;
     hMgr->pNotify = pNotify;
     InsertTailList(&ScmManagerNotifyList, &pNotify->ManagerEntry);
+    InsertTailList(&ScmAllNotifyList, &pNotify->AllEntry);
     LeaveCriticalSection(&ScmNotifyLock);
 
     *pfCreateRemoteQueue = FALSE;
@@ -7585,6 +7601,7 @@ RNotifyServiceStatusChange(
         pNotify->pService = hSvc;
         hSvc->pNotify = pNotify;
     }
+    InsertTailList(&ScmAllNotifyList, &pNotify->AllEntry);
 
     LeaveCriticalSection(&ScmNotifyLock);
     ScmUnlockDatabase();
@@ -7610,11 +7627,9 @@ RGetNotifyResults(
 
     *ppNotifyParams = NULL;
 
-    pNotify = ScmGetNotifyFromHandle(hNotify);
+    pNotify = ScmAcquireNotify(hNotify);
     if (pNotify == NULL)
         return ERROR_INVALID_HANDLE;
-
-    InterlockedIncrement(&pNotify->RefCount);
 
     if (WaitForSingleObject(pNotify->hEvent, INFINITE) != WAIT_OBJECT_0)
     {
@@ -7648,7 +7663,7 @@ RCloseNotifyHandle(
     if (phNotify == NULL || *phNotify == NULL)
         return ERROR_INVALID_HANDLE;
 
-    pNotify = ScmGetNotifyFromHandle(*phNotify);
+    pNotify = ScmAcquireNotify(*phNotify);
     if (pNotify == NULL)
         return ERROR_INVALID_HANDLE;
 
@@ -7656,23 +7671,25 @@ RCloseNotifyHandle(
     *phNotify = NULL;
 
     EnterCriticalSection(&ScmNotifyLock);
+    pNotify->bClosed = TRUE;
+    SetEvent(pNotify->hEvent);
     if (pNotify->pManager != NULL)
     {
         RemoveEntryList(&pNotify->ManagerEntry);
         pNotify->pManager->pNotify = NULL;
         pNotify->pManager = NULL;
-        SetEvent(pNotify->hEvent);
         ScmReleaseNotify(pNotify);
     }
     else if (pNotify->pService != NULL)
     {
         pNotify->pService->pNotify = NULL;
         pNotify->pService = NULL;
-        SetEvent(pNotify->hEvent);
         ScmReleaseNotify(pNotify);
     }
     LeaveCriticalSection(&ScmNotifyLock);
 
+    /* The client's reference and the one taken above */
+    ScmReleaseNotify(pNotify);
     ScmReleaseNotify(pNotify);
 
     return ERROR_SUCCESS;
