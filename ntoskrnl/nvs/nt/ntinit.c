@@ -314,8 +314,10 @@ MiSetDirectListCache(const MI_FRAME_NUMBER *Frames, ULONG Count, ULONG Flags)
                 Changed[Index] = TRUE;
         }
     }
-    /* CLFLUSH reaches the caches of every processor, so no interrupt is
-     * needed to write the old lines back. */
+    /* Write the lines cached through the old type back.  CLFLUSH reaches
+     * the caches of every processor, so no interrupt is needed; without
+     * CLFLUSH, KeInvalidateRangeAllCaches falls back to WBINVD on this
+     * processor only. */
     for (Index = 0; Index < RTL_NUMBER_OF(Bases); Index++)
     {
         if (!Changed[Index])
@@ -355,6 +357,24 @@ MiSetDirectListCache(const MI_FRAME_NUMBER *Frames, ULONG Count, ULONG Flags)
         {
             if (Slots[Index][Page] != NULL)
                 MiArchPteWrite(Slots[Index][Page], Updated[Index][Page]);
+        }
+    }
+
+    /* Until the TLB invalidation, another processor could still load a line
+     * through its old translation, speculatively or not.  Flush again now
+     * that no old translation is left: CLFLUSH evicts the line whatever
+     * the type of the mapping it is given, and the caller owns the frames,
+     * so nothing else uses them in between. */
+    if (!Changed[0] && !Changed[1])
+        return STATUS_SUCCESS;
+    if (Contiguous)
+        KeInvalidateRangeAllCaches((PVOID)(ULONG_PTR)Bases[0], Count << PAGE_SHIFT);
+    else
+    {
+        for (Page = 0; Page < Count; Page++)
+        {
+            if (Slots[0][Page] != NULL || Slots[1][Page] != NULL)
+                KeInvalidateRangeAllCaches(MiArchMapFrame((ULONG)Frames[Page]), PAGE_SIZE);
         }
     }
     return STATUS_SUCCESS;
