@@ -1524,7 +1524,7 @@ static DWORD WINAPI subscription_thread( void *user )
     SC_RPC_NOTIFY_PARAMS_LIST *list;
     SERVICE_NOTIFY_STATUS_CHANGE_PARAMS_2 *cparams;
     SC_NOTIFY_RPC_HANDLE handle;
-    DWORD err, notify;
+    DWORD err, notify, rearm_err;
 
     for (;;)
     {
@@ -1556,11 +1556,12 @@ static DWORD WINAPI subscription_thread( void *user )
         MIDL_user_free( list );
 
         subscription_close_handle( sub );
-        if (InterlockedCompareExchange( &sub->stop, 0, 0 ) || subscription_arm( sub )) break;
+        if (InterlockedCompareExchange( &sub->stop, 0, 0 )) break;
+        rearm_err = subscription_arm( sub );
         if (InterlockedCompareExchange( &sub->stop, 0, 0 )) break;
 
         sub->callback( notify, sub->context );
-        if (InterlockedCompareExchange( &sub->stop, 0, 0 )) break;
+        if (rearm_err || InterlockedCompareExchange( &sub->stop, 0, 0 )) break;
     }
 
     subscription_close_handle( sub );
