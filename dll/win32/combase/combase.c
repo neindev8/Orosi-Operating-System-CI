@@ -2321,6 +2321,63 @@ HRESULT WINAPI CoCreateInstanceFromApp(REFCLSID rclsid, IUnknown *outer, DWORD c
             count, results);
 }
 
+/* A loopback address: IPv4 127.0.0.0/8 in dotted form, or IPv6 ::1, bracketed or not */
+static BOOL com_is_loopback_address(const WCHAR *name)
+{
+    const WCHAR *p;
+    UINT dots = 0;
+
+    if (!wcscmp(name, L"::1") || !wcscmp(name, L"[::1]"))
+        return TRUE;
+    if (wcsncmp(name, L"127.", 4))
+        return FALSE;
+    for (p = name + 3; *p; p++)
+    {
+        if (*p == '.')
+        {
+            if (p[1] < '0' || p[1] > '9')
+                return FALSE;
+            dots++;
+        }
+        else if (*p < '0' || *p > '9')
+            return FALSE;
+    }
+    return dots == 3;
+}
+
+/* An activation names this computer when it names no computer at all, or one of the
+ * names this computer answers to, a loopback address included. COM serves such a
+ * CLSCTX_REMOTE_SERVER request with
+ * the class's local server, as it does without the flag. */
+static BOOL com_server_info_is_local(const COSERVERINFO *server_info)
+{
+    static const COMPUTER_NAME_FORMAT formats[] =
+    {
+        ComputerNameNetBIOS, ComputerNameDnsHostname, ComputerNameDnsFullyQualified
+    };
+    const WCHAR *target;
+    WCHAR name[256];
+    DWORD len;
+    UINT i;
+
+    if (!server_info || !server_info->pwszName || !server_info->pwszName[0])
+        return TRUE;
+
+    target = server_info->pwszName;
+    if (target[0] == '\\' && target[1] == '\\')
+        target += 2;
+    if (!wcsicmp(target, L"localhost") || com_is_loopback_address(target))
+        return TRUE;
+
+    for (i = 0; i < ARRAY_SIZE(formats); i++)
+    {
+        len = ARRAY_SIZE(name);
+        if (GetComputerNameExW(formats[i], name, &len) && !wcsicmp(target, name))
+            return TRUE;
+    }
+    return FALSE;
+}
+
 static HRESULT com_get_class_object(REFCLSID rclsid, DWORD clscontext,
         COSERVERINFO *server_info, REFIID riid, void **obj)
 {
@@ -2340,7 +2397,9 @@ static HRESULT com_get_class_object(REFCLSID rclsid, DWORD clscontext,
         return CO_E_NOTINITIALIZED;
     }
 
-    if (server_info)
+    if ((clscontext & CLSCTX_REMOTE_SERVER) && com_server_info_is_local(server_info))
+        clscontext = (clscontext & ~CLSCTX_REMOTE_SERVER) | CLSCTX_LOCAL_SERVER;
+    else if (server_info)
         FIXME("server_info name %s, authinfo %p\n", debugstr_w(server_info->pwszName), server_info->pAuthInfo);
 
     if (clscontext & CLSCTX_INPROC_SERVER)
@@ -2506,16 +2565,13 @@ HRESULT WINAPI DECLSPEC_HOTPATCH CoCreateInstanceEx(REFCLSID rclsid, IUnknown *o
     if (!count || !results)
         return E_INVALIDARG;
 
-    if (server_info)
-        FIXME("Server info is not supported.\n");
-
     init_multi_qi(count, results, E_NOINTERFACE);
 
     clsid = *rclsid;
     if (!(cls_context & CLSCTX_APPCONTAINER))
         CoGetTreatAsClass(rclsid, &clsid);
 
-    if (FAILED(hr = com_get_class_object(&clsid, cls_context, NULL, &IID_IClassFactory, (void **)&factory)))
+    if (FAILED(hr = com_get_class_object(&clsid, cls_context, server_info, &IID_IClassFactory, (void **)&factory)))
         return hr;
 
     hr = IClassFactory_CreateInstance(factory, outer, results[0].pIID, (void **)&unk);
