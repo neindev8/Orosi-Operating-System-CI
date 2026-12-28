@@ -138,6 +138,9 @@ static void test_invalid(void)
     query = EvtQuery(NULL, L"Application", L"*[System[EventID=", EvtQueryChannelPath);
     ok(!query && GetLastError() == ERROR_EVT_INVALID_QUERY, "bad query: %p, error %lu\n", query, GetLastError());
     SetLastError(0xdeadbeef);
+    query = EvtQuery(NULL, L"Application", L"System[EventID=", EvtQueryChannelPath);
+    ok(!query && GetLastError() == ERROR_EVT_INVALID_QUERY, "bad System query: %p, error %lu\n", query, GetLastError());
+    SetLastError(0xdeadbeef);
     query = EvtQuery(NULL, L"Application", L"*", EvtQueryChannelPath | EvtQueryForwardDirection | EvtQueryReverseDirection);
     ok(!query && GetLastError() == ERROR_INVALID_PARAMETER, "both directions: %p, error %lu\n", query, GetLastError());
     SetLastError(0xdeadbeef);
@@ -275,6 +278,24 @@ static BOOL report(DWORD id, WORD type, WORD category, const WCHAR *s1, const WC
 }
 
 /* Newest event matching the query, or NULL */
+static void check_selects_nothing(const WCHAR *query, int line)
+{
+    EVT_HANDLE set, event = NULL;
+    DWORD returned = 0;
+    BOOL ret;
+
+    SetLastError(0xdeadbeef);
+    set = EvtQuery(NULL, L"Application", query, EvtQueryChannelPath | EvtQueryReverseDirection);
+    ok_(__FILE__, line)(set != NULL, "EvtQuery(%s) failed: %lu\n", wine_dbgstr_w(query), GetLastError());
+    if (!set) return;
+    SetLastError(0xdeadbeef);
+    ret = EvtNext(set, 1, &event, INFINITE, 0, &returned);
+    ok_(__FILE__, line)(!ret && GetLastError() == ERROR_NO_MORE_ITEMS, "%s: ret %d, error %lu\n",
+                        wine_dbgstr_w(query), ret, GetLastError());
+    if (ret) EvtClose(event);
+    EvtClose(set);
+}
+
 static EVT_HANDLE newest(const WCHAR *path, const WCHAR *query, DWORD flags)
 {
     EVT_HANDLE set, event = NULL;
@@ -311,6 +332,23 @@ static void test_written_event(void)
     event = newest(L"Application", L"*[System[(EventID=1234) and Level=3 and Provider[@Name='WevtapiTest']]]",
                    EvtQueryChannelPath);
     if (!event) return;
+
+    /* A path from System or Provider instead of Event is valid but selects nothing */
+    check_selects_nothing(L"System[(EventID=1234) and Provider[@Name='WevtapiTest']]", __LINE__);
+    check_selects_nothing(L"Provider[@Name='WevtapiTest']", __LINE__);
+
+    /* Level 4 is an information event */
+    if (report(1237, EVENTLOG_INFORMATION_TYPE, 0, L"info", L"level4"))
+    {
+        EVT_HANDLE info = newest(L"Application", L"*[System[Level=4]]", EvtQueryChannelPath);
+        if (info)
+        {
+            xml = render_xml(info);
+            check_contains(xml, L"<Level>4</Level>");
+            HeapFree(GetProcessHeap(), 0, xml);
+            EvtClose(info);
+        }
+    }
 
     xml = render_xml(event);
     check_contains(xml, L"<Provider Name='WevtapiTest'/>");

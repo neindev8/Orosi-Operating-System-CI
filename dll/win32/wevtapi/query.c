@@ -7,7 +7,7 @@
  * Query language: the XPath 1.0 subset the event log documents for event
  * selection, applied to the System part of classic records:
  *
- *   *  |  Event  |  *[expr]  |  Event/System[expr]
+ *   *  |  Event  |  *[expr]  |  Event/System[expr]  |  System[expr]  |  Provider[...]
  *   expr := and-expr ('or' and-expr)*
  *   and-expr := unary ('and' unary)*
  *   unary := '(' expr ')' | 'System' '[' expr ']' | ['System/'] predicate
@@ -30,6 +30,8 @@
  * Malformed XML is ERROR_EVT_MALFORMED_XML_TEXT, a QueryList without a Query
  * is ERROR_INVALID_PARAMETER, anything else is ERROR_EVT_INVALID_QUERY. With
  * the tolerate flag a Select or Suppress whose XPath is invalid is dropped.
+ * A path that starts at System or Provider is valid but selects nothing, as on
+ * Windows, where the root element of an event is Event.
  */
 
 #include "wevtapi_private.h"
@@ -391,6 +393,14 @@ static BOOL parse_xpath(const WCHAR *query, struct evt_filter **out)
     ps.time_created = FALSE;
 
     if (match_tok(&ps, L"*")) { }
+    else if (match_tok(&ps, L"System") || match_tok(&ps, L"Provider"))
+    {
+        /* Checked with the predicate grammar, then never matches */
+        ps.p = query;
+        evt_free_filter(parse_unary(&ps));
+        if (!ps.error)
+            f = new_filter(&ps, F_NEVER);
+    }
     else if (match_tok(&ps, L"Event"))
     {
         if (match_tok(&ps, L"/"))
