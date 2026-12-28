@@ -41,17 +41,17 @@ static const PCWSTR Queries[] =
     L"INSERT INTO `Directory` (`Directory`, `Directory_Parent`, `DefaultDir`) VALUES ('TARGETDIR', '', 'SourceDir')",
     L"INSERT INTO `Directory` (`Directory`, `Directory_Parent`, `DefaultDir`) VALUES ('APPDIR', 'TARGETDIR', 'msifc')",
     COMP(L"cF", L"01", L"0", L"'kfile'"),
-    COMP(L"cR1", L"02", L"4", L"'a1'"),
+    COMP(L"c.R1", L"02", L"4", L"'a1'"),
     COMP(L"cR16", L"03", L"4", L"'b01'"),
-    COMP(L"cS", L"04", L"0", L"NULL"),
-    FEAT(L"fF", L"cF"), FEAT(L"fR1", L"cR1"), FEAT(L"fR16", L"cR16"), FEAT(L"fS", L"cS"),
+    COMP(L"c.S", L"04", L"0", L"NULL"),
+    FEAT(L"fF", L"cF"), FEAT(L"fR1", L"c.R1"), FEAT(L"fR16", L"cR16"), FEAT(L"fS", L"c.S"),
     L"INSERT INTO `File` (`File`, `Component_`, `FileName`, `FileSize`, `Attributes`, `Sequence`) VALUES ('kfile', 'cF', 'msifc.txt', 1, 8192, 1)",
-    REG(L"a1", L"cR1"),
+    REG(L"a1", L"c.R1"),
     REG(L"b01", L"cR16"), REG(L"b02", L"cR16"), REG(L"b03", L"cR16"), REG(L"b04", L"cR16"),
     REG(L"b05", L"cR16"), REG(L"b06", L"cR16"), REG(L"b07", L"cR16"), REG(L"b08", L"cR16"),
     REG(L"b09", L"cR16"), REG(L"b10", L"cR16"), REG(L"b11", L"cR16"), REG(L"b12", L"cR16"),
     REG(L"b13", L"cR16"), REG(L"b14", L"cR16"), REG(L"b15", L"cR16"), REG(L"b16", L"cR16"),
-    L"INSERT INTO `Shortcut` (`Shortcut`, `Directory_`, `Name`, `Component_`, `Target`) VALUES ('s1', 'APPDIR', 'msifc', 'cS', 'kfile')",
+    L"INSERT INTO `Shortcut` (`Shortcut`, `Directory_`, `Name`, `Component_`, `Target`) VALUES ('s1', 'APPDIR', 'msifc', 'c.S', 'kfile')",
     L"INSERT INTO `Media` (`DiskId`, `LastSequence`) VALUES (1, 1)",
     SEQ(L"CostInitialize", L"800"),
     SEQ(L"FileCost", L"900"),
@@ -136,6 +136,7 @@ START_TEST(featurecost)
     if (file != 8)
     {
         skip("A package opened without a UI does not cost features here (got %d)\n", file);
+        trace("fF cost %d\n", file);
     }
     else
     {

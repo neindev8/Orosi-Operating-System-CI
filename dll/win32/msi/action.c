@@ -2282,7 +2282,7 @@ static void calculate_table_cost( MSIPACKAGE *package )
 
         if (!comp->Enabled || comp->Installed == INSTALLSTATE_LOCAL) continue;
 
-        if (!MSI_OpenQuery( package->db, &view, L"SELECT * FROM `Registry` WHERE `Component_` = %s", comp->Component ))
+        if (!MSI_OpenQuery( package->db, &view, L"SELECT * FROM `Registry` WHERE `Component_` = '%s'", comp->Component ))
         {
             MSI_IterateRecords( view, NULL, ITERATE_CountRows, &rows );
             msiobj_release( &view->hdr );
@@ -2290,7 +2290,7 @@ static void calculate_table_cost( MSIPACKAGE *package )
         if (rows) comp->cost += 2 * ((rows * 128 + 1023) / 1024);
 
         rows = 0;
-        if (!MSI_OpenQuery( package->db, &view, L"SELECT * FROM `Shortcut` WHERE `Component_` = %s", comp->Component ))
+        if (!MSI_OpenQuery( package->db, &view, L"SELECT * FROM `Shortcut` WHERE `Component_` = '%s'", comp->Component ))
         {
             MSI_IterateRecords( view, NULL, ITERATE_CountRows, &rows );
             msiobj_release( &view->hdr );
