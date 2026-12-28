@@ -1505,6 +1505,7 @@ static void subscription_close_handle( struct _SC_NOTIFICATION_REGISTRATION *sub
     EnterCriticalSection( &service_cs );
     if (sub->notify_handle)
     {
+        DbgPrint("SCH close rpc begin %p tid=%lu\n", sub->notify_handle, GetCurrentThreadId());
         __TRY
         {
             svcctl_CloseNotifyHandle( &sub->notify_handle, &dummy );
@@ -1514,6 +1515,7 @@ static void subscription_close_handle( struct _SC_NOTIFICATION_REGISTRATION *sub
             sub->notify_handle = NULL;
         }
         __ENDTRY
+        DbgPrint("SCH close rpc end tid=%lu\n", GetCurrentThreadId());
     }
     LeaveCriticalSection( &service_cs );
 }
@@ -1532,12 +1534,14 @@ static DWORD WINAPI subscription_thread( void *user )
 
     for (;;)
     {
+        DbgPrint("SCH thr %p loop stop=%ld handle=%p\n", sub, sub->stop, sub->notify_handle);
         if (InterlockedCompareExchange( &sub->stop, 0, 0 )) break;
         list = NULL;
         EnterCriticalSection( &service_cs );
         handle = sub->notify_handle;
         LeaveCriticalSection( &service_cs );
         if (!handle) break;
+        DbgPrint("SCH thr %p Get(%p) begin\n", sub, handle);
         __TRY
         {
             err = svcctl_GetNotifyResults( handle, &list );
@@ -1548,6 +1552,7 @@ static DWORD WINAPI subscription_thread( void *user )
         }
         __ENDTRY
 
+        DbgPrint("SCH thr %p Get end err=%lu list=%p stop=%ld\n", sub, err, list, sub->stop);
         if (err != ERROR_SUCCESS || !list || InterlockedCompareExchange( &sub->stop, 0, 0 ))
         {
             if (list) MIDL_user_free( list );
@@ -1639,8 +1644,11 @@ void WINAPI UnsubscribeServiceChangeNotifications( PSC_NOTIFICATION_REGISTRATION
     }
 
     InterlockedExchange( &sub->stop, 1 );
+    DbgPrint("SCH unsub %p close begin handle=%p\n", sub, sub->notify_handle);
     subscription_close_handle( sub );
+    DbgPrint("SCH unsub %p close end, join\n", sub);
     WaitForSingleObject( sub->thread, INFINITE );
+    DbgPrint("SCH unsub %p joined\n", sub);
     CloseHandle( sub->thread );
     free( sub );
 }

@@ -7628,6 +7628,7 @@ RGetNotifyResults(
     *ppNotifyParams = NULL;
 
     pNotify = ScmAcquireNotify(hNotify);
+    DbgPrint("SCM Get(%p) acquired=%p\n", hNotify, pNotify);
     if (pNotify == NULL)
         return ERROR_INVALID_HANDLE;
 
@@ -7643,6 +7644,7 @@ RGetNotifyResults(
     LeaveCriticalSection(&ScmNotifyLock);
 
     ScmReleaseNotify(pNotify);
+    DbgPrint("SCM Get(%p) woke params=%p\n", hNotify, *ppNotifyParams);
 
     if (*ppNotifyParams == NULL)
         return ERROR_REQUEST_ABORTED;
@@ -7663,6 +7665,7 @@ RCloseNotifyHandle(
     if (phNotify == NULL || *phNotify == NULL)
         return ERROR_INVALID_HANDLE;
 
+    DbgPrint("SCM Close(%p) begin\n", *phNotify);
     pNotify = ScmAcquireNotify(*phNotify);
     if (pNotify == NULL)
         return ERROR_INVALID_HANDLE;
@@ -7691,6 +7694,7 @@ RCloseNotifyHandle(
     /* The client's reference and the one taken above */
     ScmReleaseNotify(pNotify);
     ScmReleaseNotify(pNotify);
+    DbgPrint("SCM Close end\n");
 
     return ERROR_SUCCESS;
 }
