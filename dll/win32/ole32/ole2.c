@@ -2247,13 +2247,43 @@ static HRESULT WINAPI DefaultDrop(HWND hwndAccepter,
     hr = pDataObj->lpVtbl->GetData(pDataObj, &fme, &stgm);
     if (SUCCEEDED(hr))
     {
-        hGlobal = stgm.hGlobal;
+        hGlobal = NULL;
+        if (stgm.tymed == TYMED_HGLOBAL && stgm.hGlobal)
+        {
+            /* The target frees the handle with DragFinish, so it gets its own copy. */
+            SIZE_T size = GlobalSize(stgm.hGlobal);
+            const void *src = GlobalLock(stgm.hGlobal);
+
+            if (src)
+            {
+                hGlobal = GlobalAlloc(GMEM_DDESHARE | GMEM_MOVEABLE, size);
+                if (hGlobal)
+                {
+                    void *dst = GlobalLock(hGlobal);
+                    if (dst)
+                    {
+                        memcpy(dst, src, size);
+                        GlobalUnlock(hGlobal);
+                    }
+                    else
+                    {
+                        GlobalFree(hGlobal);
+                        hGlobal = NULL;
+                    }
+                }
+                GlobalUnlock(stgm.hGlobal);
+            }
+        }
         if (hGlobal)
         {
+            BOOL posted;
+
             if (IsWindowUnicode(hwndAccepter))
-                PostMessageW(hwndAccepter, WM_DROPFILES, (WPARAM)hGlobal, 0);
+                posted = PostMessageW(hwndAccepter, WM_DROPFILES, (WPARAM)hGlobal, 0);
             else
-                PostMessageA(hwndAccepter, WM_DROPFILES, (WPARAM)hGlobal, 0);
+                posted = PostMessageA(hwndAccepter, WM_DROPFILES, (WPARAM)hGlobal, 0);
+            if (!posted)
+                GlobalFree(hGlobal);
         }
         ReleaseStgMedium(&stgm);
     }
