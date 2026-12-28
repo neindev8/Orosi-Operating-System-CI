@@ -511,6 +511,9 @@ C_ASSERT(sizeof(E1000_TRANSMIT_DESCRIPTOR) == 16);
 #define MAX_INTS_PER_SEC        8000
 #define DEFAULT_ITR             1000000000/(MAX_INTS_PER_SEC * 256)
 
+/* ITR/EITR count the minimum interrupt gap in 256 ns units */
+#define E1000_ITR_FROM_RATE(IntsPerSec) (1000000000 / ((IntsPerSec) * 256))
+
 /* Interrupt throttling rates for adaptive moderation */
 #define E1000_ITR_LOW           (1000000000 / (2000 * 256))   /* Low load: ~2000 int/sec */
 #define E1000_ITR_MEDIUM        (1000000000 / (8000 * 256))   /* Medium load: ~8000 int/sec */

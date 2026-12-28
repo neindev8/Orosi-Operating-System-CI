@@ -443,19 +443,12 @@ E1000ConfigureInterruptThrottling(
     ULONG ItrValue;
 
     /*
-     * Configure interrupt throttle rate (ITR)
-     * ITR register value = 1000000000 / (desired_int_per_sec * 256)
+     * Configure interrupt throttle rate (ITR).
+     * The register holds the minimum gap between interrupts in 256 ns
+     * units, so register = 1000000000 / (interrupts_per_sec * 256):
+     *   20000 int/sec -> 195 (51 us),  4000 int/sec -> 976 (250 us).
      *
-     * Common values:
-     *   20000 = ~195 int/sec (bulk latency - high throughput)
-     *   8000  = ~488 int/sec (low latency)
-     *   2000  = ~1953 int/sec (lowest latency)
-     *
-     * Note: Hardware interprets ITR value differently on different models.
-     * 82574L uses 256ns units, so ITR=20000 means 20000*256ns = 5.12ms between
-     * interrupts, which is ~195 int/sec.
-     *
-     * For initial configuration, use a balanced value and enable dynamic mode.
+     * Start at the low-latency rate and let dynamic mode adjust it.
      */
 
     /* Initialize adaptive ITR state */
@@ -466,8 +459,8 @@ E1000ConfigureInterruptThrottling(
     Adapter->TotalTxBytes = 0;
     KeQuerySystemTime(&Adapter->LastItrUpdateTime);
 
-    /* Start with medium latency value */
-    ItrValue = 8000;  /* ~488 int/sec - balanced starting point */
+    /* Start at the low-latency rate */
+    ItrValue = E1000_ITR_FROM_RATE(20000);
     Adapter->CurrentItr = ItrValue;
 
     /* Set global ITR */
@@ -531,10 +524,11 @@ E1000WriteItr(
  *   - low_latency: Moderate traffic -> balanced int rate
  *   - bulk_latency: Large packets/high throughput -> lowest int rate
  *
- * Linux e1000e uses these ITR values (in 256ns units):
- *   - lowest_latency: 70000 (~56 int/sec, very aggressive coalescing)
- *   - low_latency:    20000 (~195 int/sec)
- *   - bulk_latency:    4000 (~976 int/sec, minimal coalescing)
+ * Linux e1000e targets these interrupt rates (interrupts per second, not
+ * register values; register = 1000000000 / (rate * 256)):
+ *   - lowest_latency: 70000 int/sec (register 55)
+ *   - low_latency:    20000 int/sec (register 195)
+ *   - bulk_latency:    4000 int/sec (register 976)
  *
  * Note: Lower ITR value = higher interrupt rate (less coalescing)
  *       Higher ITR value = lower interrupt rate (more coalescing)
@@ -558,22 +552,11 @@ E1000UpdateAdaptiveItr(
     ULONG NewItrValue;
     ULONG CurrentSetting;
 
-    /*
-     * ITR values following Linux e1000e semantics.
-     * These are in 256ns units for the hardware register.
-     *
-     * Linux values from netdev.c e1000_update_itr():
-     *   lowest_latency = 70000 (very aggressive coalescing, low int rate)
-     *   low_latency    = 20000 (balanced)
-     *   bulk_latency   = 4000  (minimal coalescing, high int rate for throughput)
-     *
-     * IMPORTANT: In e1000e, LOWER values mean HIGHER interrupt rates.
-     * This is counter-intuitive but matches the hardware behavior.
-     */
+    /* Interrupt rates following Linux e1000e, converted to register units */
     static const ULONG ItrValues[] = {
-        5000,   /* lowest_latency: ~780 int/sec - responsive for small packets */
-        10000,  /* low_latency: ~390 int/sec - balanced */
-        20000   /* bulk_latency: ~195 int/sec - throughput optimized */
+        E1000_ITR_FROM_RATE(70000),  /* lowest_latency: 55 (14 us) */
+        E1000_ITR_FROM_RATE(20000),  /* low_latency: 195 (51 us) */
+        E1000_ITR_FROM_RATE(4000)    /* bulk_latency: 976 (250 us) */
     };
 
     /* Only adjust if in dynamic mode */
@@ -729,11 +712,12 @@ E1000EnableInterrupts(
     /* Store mask for later reference */
     Adapter->InterruptMask = InterruptMask;
 
-    /* Clear pending interrupts first */
-    if (Adapter->InterruptMode != E1000InterruptModeMsix)
-    {
-        E1000_READ_REG(Adapter, E1000_REG_ICR);
-    }
+    /*
+     * Do not read ICR here. It clears on read, and this runs at the end of
+     * every DPC: a receive that completed after the ring was scanned would
+     * lose its cause and wait for the next frame. The ISR already read the
+     * causes it handled; anything still set must raise a new interrupt.
+     */
 
     /* Enable interrupts */
     E1000_WRITE_REG(Adapter, E1000_REG_IMS, InterruptMask);
