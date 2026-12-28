@@ -175,6 +175,25 @@ MiArchSetFrameCache(ULONG Frame, ULONG Count, ULONG Flags)
     return STATUS_SUCCESS;
 }
 
+NTSTATUS
+MiArchSetFrameListCache(const ULONG_PTR *Frames, ULONG Count, ULONG Flags)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (Frames[Index] >= MachineCurrent->FrameCount)
+            return STATUS_INVALID_PARAMETER;
+        if (MachineCurrent->FrameCacheFailureFramePlusOne != 0 &&
+            MachineCurrent->FrameCacheFailureFramePlusOne - 1 == Frames[Index])
+            return STATUS_NOT_SUPPORTED;
+    }
+    for (Index = 0; Index < Count; Index++)
+        __atomic_store_n(&MachineCurrent->FrameCache[Frames[Index]], Flags, __ATOMIC_RELEASE);
+    __atomic_fetch_add(&MachineCurrent->FrameCacheCalls, 1, __ATOMIC_RELAXED);
+    return STATUS_SUCCESS;
+}
+
 VOID
 MiArchSyncInstructionCache(_In_ PVOID BaseAddress, _In_ SIZE_T Length)
 {

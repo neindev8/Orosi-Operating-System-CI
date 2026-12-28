@@ -48,6 +48,14 @@ MiArchSetFrameCache(ULONG Frame, ULONG Count, ULONG Flags)
     return STATUS_SUCCESS;
 }
 
+NTSTATUS
+MiArchSetFrameListCache(const ULONG_PTR *Frames, ULONG Count, ULONG Flags)
+{
+    if (MiRiscvPbmtEnabled)
+        return MiSetDirectFrameListCache(Frames, Count, Flags);
+    return STATUS_SUCCESS;
+}
+
 ULONG64
 MiArchBootFrameAlias(ULONG Frame)
 {

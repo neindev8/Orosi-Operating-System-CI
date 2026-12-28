@@ -43,6 +43,14 @@ MiArchSetFrameCache(ULONG Frame, ULONG Count, ULONG Flags)
     return Flags == 0 ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
 }
 
+NTSTATUS
+MiArchSetFrameListCache(const ULONG_PTR *Frames, ULONG Count, ULONG Flags)
+{
+    UNREFERENCED_PARAMETER(Frames);
+    UNREFERENCED_PARAMETER(Count);
+    return Flags == 0 ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
+}
+
 ULONG64
 MiArchBootFrameAlias(ULONG Frame)
 {

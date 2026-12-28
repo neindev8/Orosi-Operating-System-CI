@@ -349,40 +349,38 @@ MiPfnSetCacheFrames(PMI_PFN_DATABASE Db, const MI_FRAME_NUMBER *Frames, ULONG Co
 
     while (Index < Count)
     {
-        ULONG First = (ULONG)Frames[Index];
-        ULONG Run = 1, Page;
-        NTSTATUS Status = STATUS_SUCCESS;
+        MI_FRAME_NUMBER Batch[MI_FRAME_CACHE_BATCH];
+        ULONG Run = 0, Page;
+        NTSTATUS Status;
 
-        MI_ASSERT(Frames[Index] < Db->FrameCount);
-        if ((ULONG)MI_ATOMIC_READ32(&Db->Pfn[First].CacheFlags) == Flags)
+        /* Frames outside the direct map have no kernel alias to change. */
+        for (; Index < Count && Run < MI_FRAME_CACHE_BATCH; Index++)
         {
-            Index++;
+            ULONG Frame = (ULONG)Frames[Index];
+
+            MI_ASSERT(Frames[Index] < Db->FrameCount);
+            if ((ULONG)MI_ATOMIC_READ32(&Db->Pfn[Frame].CacheFlags) == Flags)
+                continue;
+            if (Frame < Db->DirectFrames)
+                Batch[Run++] = Frame;
+            else
+                MI_ATOMIC_WRITE32(&Db->Pfn[Frame].CacheFlags, Flags);
+        }
+        if (Run == 0)
             continue;
-        }
-        while (Run < MI_FRAME_CACHE_BATCH && Run < Count - Index && Run < Db->FrameCount - First &&
-               Frames[Index + Run] == (MI_FRAME_NUMBER)First + Run &&
-               (First + Run < Db->DirectFrames) == (First < Db->DirectFrames) &&
-               (ULONG)MI_ATOMIC_READ32(&Db->Pfn[First + Run].CacheFlags) != Flags)
+        Status = MiArchSetFrameListCache(Batch, Run, Flags);
+        for (Page = 0; Page < Run; Page++)
         {
-            Run++;
-        }
-        if (First < Db->DirectFrames)
-            Status = MiArchSetFrameCache(First, Run, Flags);
-        if (!NT_SUCCESS(Status))
-        {
-            for (Page = 0; Page < Run; Page++)
+            if (NT_SUCCESS(Status))
+                MI_ATOMIC_WRITE32(&Db->Pfn[Batch[Page]].CacheFlags, Flags);
+            else
             {
-                Status = MiPfnSetCache(Db, First + Page, Flags);
-                if (!NT_SUCCESS(Status))
-                    return Status;
+                NTSTATUS PageStatus = MiPfnSetCache(Db, (ULONG)Batch[Page], Flags);
+
+                if (!NT_SUCCESS(PageStatus))
+                    return PageStatus;
             }
         }
-        else
-        {
-            for (Page = 0; Page < Run; Page++)
-                MI_ATOMIC_WRITE32(&Db->Pfn[First + Page].CacheFlags, Flags);
-        }
-        Index += Run;
     }
     return STATUS_SUCCESS;
 }

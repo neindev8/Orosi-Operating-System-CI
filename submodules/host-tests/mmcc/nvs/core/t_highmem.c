@@ -302,8 +302,9 @@ HighMemCacheRuns(void)
     Frames[5] = High;
 
     Calls = World.Machine.FrameCacheCalls;
+    /* The direct frames, contiguous or not, change in one batch. */
     MiPfnSetCacheFrames(Db, Frames, RTL_NUMBER_OF(Frames), MI_LEAF_WRITECOMBINE);
-    CHECK(World.Machine.FrameCacheCalls == Calls + 2);
+    CHECK(World.Machine.FrameCacheCalls == Calls + 1);
     for (i = 0; i < RTL_NUMBER_OF(Frames); i++)
     {
         CHECK((ULONG)Db->Pfn[Frames[i]].CacheFlags == MI_LEAF_WRITECOMBINE);
@@ -311,12 +312,13 @@ HighMemCacheRuns(void)
     }
 
     MiPfnSetCacheFrames(Db, Frames, RTL_NUMBER_OF(Frames), MI_LEAF_WRITECOMBINE);
-    CHECK(World.Machine.FrameCacheCalls == Calls + 2);
+    CHECK(World.Machine.FrameCacheCalls == Calls + 1);
 
     CHECK(MiPfnSetCache(Db, First + 1, 0) == STATUS_SUCCESS);
     Calls = World.Machine.FrameCacheCalls;
+    /* A frame already cached in the middle does not split the batch. */
     MiPfnSetCacheFrames(Db, Frames, RTL_NUMBER_OF(Frames), 0);
-    CHECK(World.Machine.FrameCacheCalls == Calls + 3);
+    CHECK(World.Machine.FrameCacheCalls == Calls + 1);
     for (i = 0; i < RTL_NUMBER_OF(Frames); i++)
     {
         CHECK(Db->Pfn[Frames[i]].CacheFlags == 0);

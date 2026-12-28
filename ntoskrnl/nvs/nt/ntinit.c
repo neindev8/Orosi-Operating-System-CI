@@ -241,30 +241,44 @@ MiClampBytes(
 
 #define MI_DIRECT_CACHE_RUN MI_FRAME_CACHE_BATCH
 
+/*
+ * Changes the cache type of up to MI_DIRECT_CACHE_RUN frames in the kernel
+ * aliases that map every frame.  The frames need not be contiguous: freed
+ * frames come back from the free lists in any order, and invalidating the
+ * TLB of every processor once per frame made a large write-combined
+ * allocation cost an interprocessor interrupt per page.  A contiguous run
+ * still invalidates just its range; scattered frames invalidate the whole
+ * TLB once.
+ */
 static NTSTATUS
-MiSetDirectRunCache(ULONG Frame, ULONG Count, ULONG Flags)
+MiSetDirectListCache(const MI_FRAME_NUMBER *Frames, ULONG Count, ULONG Flags)
 {
     ULONG64 Bases[2];
     PMI_PTE Slots[2][MI_DIRECT_CACHE_RUN];
     MI_PTE Updated[2][MI_DIRECT_CACHE_RUN];
     BOOLEAN Changed[2] = { FALSE, FALSE };
+    BOOLEAN Contiguous = TRUE;
     ULONG Index, Page;
 
-    Bases[0] = (ULONG64)(ULONG_PTR)MiArchMapFrame(Frame);
-    Bases[1] = MiArchBootFrameAlias(Frame);
+    ASSERT(Count != 0 && Count <= MI_DIRECT_CACHE_RUN);
+    Bases[0] = (ULONG64)(ULONG_PTR)MiArchMapFrame((ULONG)Frames[0]);
+    Bases[1] = MiArchBootFrameAlias((ULONG)Frames[0]);
 
     for (Page = 0; Page < Count; Page++)
     {
+        ULONG Frame = (ULONG)Frames[Page];
         ULONG64 Addresses[2];
 
-        Addresses[0] = (ULONG64)(ULONG_PTR)MiArchMapFrame(Frame + Page);
-        Addresses[1] = MiArchBootFrameAlias(Frame + Page);
-        if (Addresses[0] != Bases[0] + ((ULONG64)Page << PAGE_SHIFT))
-            return STATUS_NOT_SUPPORTED;
+        Addresses[0] = (ULONG64)(ULONG_PTR)MiArchMapFrame(Frame);
+        Addresses[1] = MiArchBootFrameAlias(Frame);
         if ((Addresses[1] == 0 || Addresses[1] == Addresses[0]) != (Bases[1] == 0 || Bases[1] == Bases[0]))
             return STATUS_NOT_SUPPORTED;
-        if (Bases[1] != 0 && Bases[1] != Bases[0] && Addresses[1] != Bases[1] + ((ULONG64)Page << PAGE_SHIFT))
-            return STATUS_NOT_SUPPORTED;
+        if (Frame != (ULONG)Frames[0] + Page ||
+            Addresses[0] != Bases[0] + ((ULONG64)Page << PAGE_SHIFT) ||
+            (Bases[1] != 0 && Bases[1] != Bases[0] && Addresses[1] != Bases[1] + ((ULONG64)Page << PAGE_SHIFT)))
+        {
+            Contiguous = FALSE;
+        }
 
         for (Index = 0; Index < RTL_NUMBER_OF(Addresses); Index++)
         {
@@ -279,12 +293,12 @@ MiSetDirectRunCache(ULONG Frame, ULONG Count, ULONG Flags)
             {
                 if (Index == 0 ||
                     (MiPtTranslate(&MiSystem.SystemSpace, Addresses[Index], &Physical, NULL) &&
-                     (Physical >> PAGE_SHIFT) == Frame + Page))
+                     (Physical >> PAGE_SHIFT) == Frame))
                     return STATUS_NOT_SUPPORTED;
                 continue;
             }
             Entry = MiArchPteRead(Slots[Index][Page]);
-            if (!MiArchPteIsValid(Entry) || MiArchPteFrame(Entry) != Frame + Page)
+            if (!MiArchPteIsValid(Entry) || MiArchPteFrame(Entry) != Frame)
             {
                 if (Index == 0)
                     return STATUS_NOT_SUPPORTED;
@@ -300,10 +314,24 @@ MiSetDirectRunCache(ULONG Frame, ULONG Count, ULONG Flags)
                 Changed[Index] = TRUE;
         }
     }
+    /* CLFLUSH reaches the caches of every processor, so no interrupt is
+     * needed to write the old lines back. */
     for (Index = 0; Index < RTL_NUMBER_OF(Bases); Index++)
     {
-        if (Changed[Index])
+        if (!Changed[Index])
+            continue;
+        if (Contiguous)
+        {
             KeInvalidateRangeAllCaches((PVOID)(ULONG_PTR)Bases[Index], Count << PAGE_SHIFT);
+            continue;
+        }
+        for (Page = 0; Page < Count; Page++)
+        {
+            if (Slots[Index][Page] != NULL)
+                KeInvalidateRangeAllCaches(Index == 0 ? MiArchMapFrame((ULONG)Frames[Page])
+                                                      : (PVOID)(ULONG_PTR)MiArchBootFrameAlias((ULONG)Frames[Page]),
+                                           PAGE_SIZE);
+        }
     }
     for (Index = 0; Index < RTL_NUMBER_OF(Bases); Index++)
     {
@@ -314,7 +342,15 @@ MiSetDirectRunCache(ULONG Frame, ULONG Count, ULONG Flags)
             if (Slots[Index][Page] != NULL)
                 MiArchPteWrite(Slots[Index][Page], 0);
         }
-        MiArchTlbInvalidate(Bases[Index], Count, TRUE);
+        if (Contiguous)
+            MiArchTlbInvalidate(Bases[Index], Count, TRUE);
+    }
+    if (!Contiguous && (Changed[0] || Changed[1]))
+        MiArchTlbInvalidateAll(TRUE);
+    for (Index = 0; Index < RTL_NUMBER_OF(Bases); Index++)
+    {
+        if (!Changed[Index])
+            continue;
         for (Page = 0; Page < Count; Page++)
         {
             if (Slots[Index][Page] != NULL)
@@ -336,13 +372,30 @@ MiSetDirectFrameCache(ULONG Frame, ULONG Count, ULONG Flags)
         Count = MiSystem.Pfn.DirectFrames - Frame;
     while (Count != 0 && NT_SUCCESS(Status))
     {
-        ULONG Run = (Count < MI_DIRECT_CACHE_RUN) ? Count : MI_DIRECT_CACHE_RUN;
+        MI_FRAME_NUMBER Frames[MI_DIRECT_CACHE_RUN];
+        ULONG Run = (Count < MI_DIRECT_CACHE_RUN) ? Count : MI_DIRECT_CACHE_RUN, Page;
 
-        Status = MiSetDirectRunCache(Frame, Run, Flags);
+        for (Page = 0; Page < Run; Page++)
+            Frames[Page] = (MI_FRAME_NUMBER)Frame + Page;
+        Status = MiSetDirectListCache(Frames, Run, Flags);
         Frame += Run;
         Count -= Run;
     }
     return Status;
+}
+
+NTSTATUS
+MiSetDirectFrameListCache(const MI_FRAME_NUMBER *Frames, ULONG Count, ULONG Flags)
+{
+    ULONG Index;
+
+    ASSERT(Count <= MI_FRAME_CACHE_BATCH);
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (Frames[Index] >= MiSystem.Pfn.DirectFrames)
+            return STATUS_INVALID_PARAMETER;
+    }
+    return Count == 0 ? STATUS_SUCCESS : MiSetDirectListCache(Frames, Count, Flags);
 }
 
 static NTSTATUS

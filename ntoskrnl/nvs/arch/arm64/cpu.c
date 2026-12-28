@@ -63,6 +63,12 @@ MiArchSetFrameCache(ULONG Frame, ULONG Count, ULONG Flags)
     return MiSetDirectFrameCache(Frame, Count, Flags);
 }
 
+NTSTATUS
+MiArchSetFrameListCache(const ULONG_PTR *Frames, ULONG Count, ULONG Flags)
+{
+    return MiSetDirectFrameListCache(Frames, Count, Flags);
+}
+
 ULONG64
 MiArchBootFrameAlias(ULONG Frame)
 {
