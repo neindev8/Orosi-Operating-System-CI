@@ -1449,6 +1449,194 @@ DWORD WINAPI DECLSPEC_HOTPATCH NotifyServiceStatusChangeA( SC_HANDLE service, DW
 }
 #endif
 
+struct _SC_NOTIFICATION_REGISTRATION
+{
+    SC_HANDLE service;
+    SC_EVENT_TYPE type;
+    PSC_NOTIFICATION_CALLBACK callback;
+    void *context;
+    SC_NOTIFY_RPC_HANDLE notify_handle;
+    HANDLE thread;
+    DWORD thread_id;
+    LONG stop;
+};
+
+static DWORD subscription_mask( SC_EVENT_TYPE type )
+{
+    if (type == SC_EVENT_DATABASE_CHANGE)
+        return SERVICE_NOTIFY_CREATED | SERVICE_NOTIFY_DELETED;
+    return SERVICE_NOTIFY_STOPPED | SERVICE_NOTIFY_START_PENDING | SERVICE_NOTIFY_STOP_PENDING |
+           SERVICE_NOTIFY_RUNNING | SERVICE_NOTIFY_CONTINUE_PENDING | SERVICE_NOTIFY_PAUSE_PENDING |
+           SERVICE_NOTIFY_PAUSED;
+}
+
+static DWORD subscription_arm( struct _SC_NOTIFICATION_REGISTRATION *sub )
+{
+    SC_RPC_NOTIFY_PARAMS params;
+    SERVICE_NOTIFY_STATUS_CHANGE_PARAMS_2 cparams = {0};
+    BOOL create_queue = FALSE;
+    GUID client_guid = {0}, scm_guid = {0};
+    DWORD err;
+
+    params.dwInfoLevel = 2;
+    params.params = &cparams;
+    cparams.dwNotifyMask = subscription_mask( sub->type );
+
+    EnterCriticalSection( &service_cs );
+    __TRY
+    {
+        err = svcctl_NotifyServiceStatusChange( sub->service, params, &client_guid, &scm_guid,
+                                                &create_queue, &sub->notify_handle );
+    }
+    __EXCEPT(rpc_filter)
+    {
+        err = map_exception_code( GetExceptionCode() );
+    }
+    __ENDTRY
+    LeaveCriticalSection( &service_cs );
+
+    return err;
+}
+
+static void subscription_close_handle( struct _SC_NOTIFICATION_REGISTRATION *sub )
+{
+    BOOL dummy;
+
+    EnterCriticalSection( &service_cs );
+    if (sub->notify_handle)
+    {
+        __TRY
+        {
+            svcctl_CloseNotifyHandle( &sub->notify_handle, &dummy );
+        }
+        __EXCEPT(rpc_filter)
+        {
+            sub->notify_handle = NULL;
+        }
+        __ENDTRY
+    }
+    LeaveCriticalSection( &service_cs );
+}
+
+static DWORD WINAPI subscription_thread( void *user )
+{
+    struct _SC_NOTIFICATION_REGISTRATION *sub = user;
+    SC_RPC_NOTIFY_PARAMS_LIST *list;
+    SERVICE_NOTIFY_STATUS_CHANGE_PARAMS_2 *cparams;
+    SC_NOTIFY_RPC_HANDLE handle;
+    DWORD err, notify;
+
+    for (;;)
+    {
+        list = NULL;
+        EnterCriticalSection( &service_cs );
+        handle = sub->notify_handle;
+        LeaveCriticalSection( &service_cs );
+        if (!handle) break;
+        __TRY
+        {
+            err = svcctl_GetNotifyResults( handle, &list );
+        }
+        __EXCEPT(rpc_filter)
+        {
+            err = map_exception_code( GetExceptionCode() );
+        }
+        __ENDTRY
+
+        if (err != ERROR_SUCCESS || !list || InterlockedCompareExchange( &sub->stop, 0, 0 ))
+        {
+            if (list) MIDL_user_free( list );
+            break;
+        }
+
+        cparams = list->NotifyParamsArray[0].params;
+        notify = cparams->dwNotificationTriggered;
+        if (cparams->pszServiceNames) MIDL_user_free( cparams->pszServiceNames );
+        MIDL_user_free( cparams );
+        MIDL_user_free( list );
+
+        subscription_close_handle( sub );
+        if (InterlockedCompareExchange( &sub->stop, 0, 0 ) || subscription_arm( sub )) break;
+        if (InterlockedCompareExchange( &sub->stop, 0, 0 )) break;
+
+        sub->callback( notify, sub->context );
+        if (InterlockedCompareExchange( &sub->stop, 0, 0 )) break;
+    }
+
+    subscription_close_handle( sub );
+    if (InterlockedCompareExchange( &sub->stop, 0, 0 ) == 2)
+    {
+        CloseHandle( sub->thread );
+        free( sub );
+    }
+    return 0;
+}
+
+/******************************************************************************
+ *     SubscribeServiceChangeNotifications   (sechost.@)
+ */
+DWORD WINAPI SubscribeServiceChangeNotifications( SC_HANDLE service, SC_EVENT_TYPE type,
+                                                  PSC_NOTIFICATION_CALLBACK callback, void *context,
+                                                  PSC_NOTIFICATION_REGISTRATION *subscription )
+{
+    struct _SC_NOTIFICATION_REGISTRATION *sub;
+    DWORD err;
+
+    TRACE( "%p %d %p %p %p\n", service, type, callback, context, subscription );
+
+    if (!service || !callback || !subscription || (unsigned int)type > SC_EVENT_STATUS_CHANGE)
+        return ERROR_INVALID_PARAMETER;
+    /* FIXME: SC_EVENT_PROPERTY_CHANGE needs a server-side configuration change notification */
+    if (type == SC_EVENT_PROPERTY_CHANGE) return ERROR_INVALID_PARAMETER;
+
+    if (!(sub = calloc( 1, sizeof(*sub) ))) return ERROR_NOT_ENOUGH_MEMORY;
+    sub->service = service;
+    sub->type = type;
+    sub->callback = callback;
+    sub->context = context;
+
+    if ((err = subscription_arm( sub )))
+    {
+        free( sub );
+        return err;
+    }
+
+    if (!(sub->thread = CreateThread( NULL, 0, subscription_thread, sub, 0, &sub->thread_id )))
+    {
+        err = GetLastError();
+        subscription_close_handle( sub );
+        free( sub );
+        return err;
+    }
+
+    *subscription = sub;
+    return ERROR_SUCCESS;
+}
+
+/******************************************************************************
+ *     UnsubscribeServiceChangeNotifications   (sechost.@)
+ */
+void WINAPI UnsubscribeServiceChangeNotifications( PSC_NOTIFICATION_REGISTRATION subscription )
+{
+    struct _SC_NOTIFICATION_REGISTRATION *sub = subscription;
+
+    TRACE( "%p\n", subscription );
+
+    if (!sub) return;
+
+    if (GetCurrentThreadId() == sub->thread_id)
+    {
+        InterlockedExchange( &sub->stop, 2 );
+        return;
+    }
+
+    InterlockedExchange( &sub->stop, 1 );
+    subscription_close_handle( sub );
+    WaitForSingleObject( sub->thread, INFINITE );
+    CloseHandle( sub->thread );
+    free( sub );
+}
+
 /* thunk for calling the RegisterServiceCtrlHandler handler function */
 static DWORD WINAPI ctrl_handler_thunk( DWORD control, DWORD type, void *data, void *context )
 {
