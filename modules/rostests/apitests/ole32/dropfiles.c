@@ -129,50 +129,81 @@ static DWORD WINAPI MouseThread(void *param)
     return 0;
 }
 
-START_TEST(dropfiles)
+static HWND CreateTarget(HINSTANCE inst)
 {
     WNDCLASSW wc = { 0 };
     HWND hwnd;
-    HRESULT hr;
-    HANDLE thread;
-    POINT pt;
-    DWORD effect = DROPEFFECT_COPY;
-    MSG msg;
-    DWORD end;
-
-    hr = OleInitialize(NULL);
-    ok(hr == S_OK, "OleInitialize returned 0x%08lx\n", hr);
 
     wc.lpfnWndProc = WndProc;
-    wc.hInstance = GetModuleHandleW(NULL);
+    wc.hInstance = inst;
     wc.lpszClassName = g_ClassName;
     RegisterClassW(&wc);
     hwnd = CreateWindowExW(WS_EX_ACCEPTFILES | WS_EX_TOPMOST, g_ClassName, L"drop here", WS_POPUP | WS_VISIBLE,
-                           100, 100, 200, 200, NULL, NULL, wc.hInstance, NULL);
-    if (!hwnd)
-    {
-        skip("Cannot create the target window\n");
-        OleUninitialize();
-        return;
-    }
-    UpdateWindow(hwnd);
+                           100, 100, 200, 200, NULL, NULL, inst, NULL);
+    if (hwnd)
+        UpdateWindow(hwnd);
+    return hwnd;
+}
 
-    pt.x = 200;
-    pt.y = 200;
-    SetCursorPos(100, 100);
-    thread = CreateThread(NULL, 0, MouseThread, &pt, 0, NULL);
-    hr = DoDragDrop(&g_DataObject, &g_DropSource, DROPEFFECT_COPY, &effect);
-    WaitForSingleObject(thread, 5000);
-    CloseHandle(thread);
+static void PumpUntilDrop(DWORD timeout)
+{
+    MSG msg;
+    DWORD end = GetTickCount() + timeout;
 
-    end = GetTickCount() + 2000;
     while (!g_Drops && GetTickCount() < end)
     {
         while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
             DispatchMessageW(&msg);
         Sleep(10);
     }
+}
 
+static HRESULT DragOntoTarget(void)
+{
+    POINT pt = { 200, 200 };
+    DWORD effect = DROPEFFECT_COPY;
+    HANDLE thread;
+    HRESULT hr;
+
+    SetCursorPos(100, 100);
+    thread = CreateThread(NULL, 0, MouseThread, &pt, 0, NULL);
+    hr = DoDragDrop(&g_DataObject, &g_DropSource, DROPEFFECT_COPY, &effect);
+    WaitForSingleObject(thread, 5000);
+    CloseHandle(thread);
+    return hr;
+}
+
+/* The child owns the target window; its exit code is 100 + the dropped files, or 1 for no drop */
+static int RunChild(void)
+{
+    HWND hwnd;
+    HANDLE ready;
+
+    OleInitialize(NULL);
+    hwnd = CreateTarget(GetModuleHandleW(NULL));
+    if (!hwnd)
+        return 2;
+    ready = CreateEventW(NULL, TRUE, FALSE, L"dropfiles_apitest_ready");
+    SetEvent(ready);
+    PumpUntilDrop(20000);
+    DestroyWindow(hwnd);
+    OleUninitialize();
+    return g_Drops ? 100 + g_DroppedFiles : 1;
+}
+
+static void test_same_process(void)
+{
+    HWND hwnd = CreateTarget(GetModuleHandleW(NULL));
+    HRESULT hr;
+
+    if (!hwnd)
+    {
+        skip("Cannot create the target window\n");
+        return;
+    }
+
+    hr = DragOntoTarget();
+    PumpUntilDrop(2000);
     if (!g_Drops)
     {
         skip("No drop was delivered (no input desktop?), hr 0x%08lx\n", hr);
@@ -182,11 +213,74 @@ START_TEST(dropfiles)
         ok(g_Drops == 1, "%lu WM_DROPFILES messages\n", g_Drops);
         ok(!g_SamePointer, "The target received the HGLOBAL of the data object\n");
         ok(g_DroppedFiles == 2, "%u files in the dropped HDROP\n", g_DroppedFiles);
-        /* A double free of the HDROP corrupts the heap and fails here or earlier */
         ok(HeapValidate(GetProcessHeap(), 0, NULL), "The process heap is corrupt\n");
     }
-
     DestroyWindow(hwnd);
-    UnregisterClassW(g_ClassName, wc.hInstance);
+}
+
+/* The path of the shell: the target is in another process, user32 copies and frees the handle */
+static void test_other_process(void)
+{
+    WCHAR cmd[MAX_PATH * 2];
+    WCHAR path[MAX_PATH];
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    HANDLE ready;
+    DWORD code = 0, wait;
+    HRESULT hr;
+
+    GetModuleFileNameW(NULL, path, _countof(path));
+    swprintf(cmd, _countof(cmd), L"\"%ls\" dropfiles child", path);
+    ready = CreateEventW(NULL, TRUE, FALSE, L"dropfiles_apitest_ready");
+    ResetEvent(ready);
+    if (!CreateProcessW(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+    {
+        skip("Cannot start the child process\n");
+        CloseHandle(ready);
+        return;
+    }
+    if (WaitForSingleObject(ready, 10000) != WAIT_OBJECT_0)
+    {
+        skip("The child has no window\n");
+        TerminateProcess(pi.hProcess, 0);
+    }
+    else
+    {
+        Sleep(300);
+        hr = DragOntoTarget();
+        wait = WaitForSingleObject(pi.hProcess, 5000);
+        if (wait == WAIT_OBJECT_0 && GetExitCodeProcess(pi.hProcess, &code) && code == 1)
+            skip("No drop was delivered to the child (no input desktop?), hr 0x%08lx\n", hr);
+        else
+        {
+            ok(wait == WAIT_OBJECT_0, "The child did not finish\n");
+            ok(code == 102, "The child got %lu files in its HDROP\n", code ? code - 100 : 0);
+            ok(HeapValidate(GetProcessHeap(), 0, NULL), "The process heap is corrupt\n");
+            if (wait != WAIT_OBJECT_0)
+                TerminateProcess(pi.hProcess, 0);
+        }
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    CloseHandle(ready);
+}
+
+START_TEST(dropfiles)
+{
+    char **argv;
+    int argc = winetest_get_mainargs(&argv);
+    HRESULT hr;
+
+    if (argc >= 3 && !strcmp(argv[2], "child"))
+    {
+        ExitProcess(RunChild());
+    }
+
+    hr = OleInitialize(NULL);
+    ok(hr == S_OK, "OleInitialize returned 0x%08lx\n", hr);
+    test_same_process();
+    g_Drops = 0;
+    test_other_process();
+    UnregisterClassW(g_ClassName, GetModuleHandleW(NULL));
     OleUninitialize();
 }

@@ -2282,8 +2282,16 @@ static HRESULT WINAPI DefaultDrop(HWND hwndAccepter,
                 posted = PostMessageW(hwndAccepter, WM_DROPFILES, (WPARAM)hGlobal, 0);
             else
                 posted = PostMessageA(hwndAccepter, WM_DROPFILES, (WPARAM)hGlobal, 0);
+            /* For a target in another process user32 has already copied the
+               handle and freed it, even when the post then fails. */
             if (!posted)
-                GlobalFree(hGlobal);
+            {
+                DWORD pid = 0;
+
+                GetWindowThreadProcessId(hwndAccepter, &pid);
+                if (pid == GetCurrentProcessId())
+                    GlobalFree(hGlobal);
+            }
         }
         ReleaseStgMedium(&stgm);
     }
