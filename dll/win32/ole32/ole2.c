@@ -2222,6 +2222,9 @@ static HRESULT WINAPI DefaultDragEnter(HWND hwndTarget,
     return S_OK;
 }
 
+/* The start of the shell DROPFILES block (shlobj.h) */
+typedef struct { DWORD pFiles; POINT pt; BOOL fNC; BOOL fWide; } DROPFILES_HEADER;
+
 static HRESULT WINAPI DefaultDrop(HWND hwndAccepter,
                                   IDataObject* pDataObj,
                                   DWORD grfKeyState,
@@ -2263,6 +2266,19 @@ static HRESULT WINAPI DefaultDrop(HWND hwndAccepter,
                     if (dst)
                     {
                         memcpy(dst, src, size);
+                        if (size >= sizeof(DROPFILES_HEADER))
+                        {
+                            /* The drop point in client coordinates, fNC when it is outside the client area */
+                            DROPFILES_HEADER *df = dst;
+                            POINT client = { pt.x, pt.y };
+                            RECT rc;
+
+                            if (ScreenToClient(hwndAccepter, &client) && GetClientRect(hwndAccepter, &rc))
+                            {
+                                df->pt = client;
+                                df->fNC = !PtInRect(&rc, client);
+                            }
+                        }
                         GlobalUnlock(hGlobal);
                     }
                     else

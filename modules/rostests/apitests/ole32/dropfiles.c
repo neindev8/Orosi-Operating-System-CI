@@ -12,6 +12,8 @@ static HGLOBAL g_SourceHdrop;
 static ULONG g_Drops;
 static UINT g_DroppedFiles;
 static BOOL g_SamePointer;
+static POINT g_DropPoint;
+static BOOL g_InClient;
 static LONG g_Refs = 1;
 
 static HRESULT WINAPI Data_QueryInterface(IDataObject *This, REFIID riid, void **ppv)
@@ -107,6 +109,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
         g_Drops++;
         g_SamePointer = (HGLOBAL)drop == g_SourceHdrop;
+        g_InClient = DragQueryPoint(drop, &g_DropPoint);
         g_DroppedFiles = DragQueryFileW(drop, 0xFFFFFFFF, NULL, 0);
         DragFinish(drop);
         return 0;
@@ -213,6 +216,8 @@ static void test_same_process(void)
         ok(g_Drops == 1, "%lu WM_DROPFILES messages\n", g_Drops);
         ok(!g_SamePointer, "The target received the HGLOBAL of the data object\n");
         ok(g_DroppedFiles == 2, "%u files in the dropped HDROP\n", g_DroppedFiles);
+        ok(g_InClient, "The drop point is not in the client area\n");
+        ok(g_DropPoint.x == 100 && g_DropPoint.y == 100, "The drop point is %ld,%ld, expected 100,100\n", g_DropPoint.x, g_DropPoint.y);
         ok(HeapValidate(GetProcessHeap(), 0, NULL), "The process heap is corrupt\n");
     }
     DestroyWindow(hwnd);
