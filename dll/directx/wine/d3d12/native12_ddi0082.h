@@ -6,6 +6,12 @@
  */
 #pragma once
 
+/*
+ * Builds 0081 to 0084 of interface 12.80 share the device table of build
+ * 0080 and the command list table of build 0074 with build 0082; they
+ * differ only in the size of the D3D12_OPTIONS and SHADER capability data.
+ * Intel Gen9 drivers stop at build 0084.
+ */
 static inline UINT Native12SelectDdiBuild(const UINT64 *versions, UINT32 count)
 {
     UINT best = 0;
@@ -14,10 +20,42 @@ static inline UINT Native12SelectDdiBuild(const UINT64 *versions, UINT32 count)
     {
         UINT build = versions[i] == D3D12DDI_SUPPORTED_0110 ? D3D12DDI_BUILD_VERSION_0110
                 : versions[i] == D3D12DDI_SUPPORTED_0102 ? D3D12DDI_BUILD_VERSION_0102
-                : versions[i] == D3D12DDI_SUPPORTED_0082 ? D3D12DDI_BUILD_VERSION_0082 : 0;
+                : versions[i] == D3D12DDI_SUPPORTED_0084 ? D3D12DDI_BUILD_VERSION_0084
+                : versions[i] == D3D12DDI_SUPPORTED_0083 ? D3D12DDI_BUILD_VERSION_0083
+                : versions[i] == D3D12DDI_SUPPORTED_0082 ? D3D12DDI_BUILD_VERSION_0082
+                : versions[i] == D3D12DDI_SUPPORTED_0081 ? D3D12DDI_BUILD_VERSION_0081 : 0;
         if (build > best) best = build;
     }
     return best;
+}
+
+/* Each newer capability structure appends fields to the one before it. */
+C_ASSERT(sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0081)
+        == FIELD_OFFSET(D3D12DDI_D3D12_OPTIONS_DATA_0089, VariableRateShadingSumCombinerSupported));
+C_ASSERT(sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0083)
+        == FIELD_OFFSET(D3D12DDI_D3D12_OPTIONS_DATA_0089, MSPrimitivesPipelineStatisticIncludesCulledPrimitives));
+C_ASSERT(sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0086)
+        == FIELD_OFFSET(D3D12DDI_D3D12_OPTIONS_DATA_0089, EnhancedBarriersSupported));
+C_ASSERT(sizeof(D3D12DDI_SHADER_CAPS_0042)
+        == FIELD_OFFSET(D3D12DDI_SHADER_CAPS_0084, AtomicInt64OnTypedResource));
+C_ASSERT(sizeof(D3D12DDI_SHADER_CAPS_0082)
+        == FIELD_OFFSET(D3D12DDI_SHADER_CAPS_0084, AtomicInt64OnDescriptorHeapResource));
+
+/* Size of the D3D12_OPTIONS data a driver of this build fills. */
+static inline UINT Native12OptionsSize(UINT ddi_build)
+{
+    return ddi_build >= D3D12DDI_BUILD_VERSION_0089 ? sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0089)
+            : ddi_build >= D3D12DDI_BUILD_VERSION_0086 ? sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0086)
+            : ddi_build >= D3D12DDI_BUILD_VERSION_0083 ? sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0083)
+            : sizeof(D3D12DDI_D3D12_OPTIONS_DATA_0081);
+}
+
+/* Size of the SHADER capability data a driver of this build fills. */
+static inline UINT Native12ShaderCapsSize(UINT ddi_build)
+{
+    return ddi_build >= D3D12DDI_BUILD_VERSION_0084 ? sizeof(D3D12DDI_SHADER_CAPS_0084)
+            : ddi_build >= D3D12DDI_BUILD_VERSION_0082 ? sizeof(D3D12DDI_SHADER_CAPS_0082)
+            : sizeof(D3D12DDI_SHADER_CAPS_0042);
 }
 
 static inline D3D12DDI_RASTERIZER_DESC_0010 Native12RasterizerDesc0010(const D3D12DDI_RASTERIZER_DESC_0102 &input)

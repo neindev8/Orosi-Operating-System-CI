@@ -662,8 +662,7 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
     HeapFree(GetProcessHeap(), 0, versions);
     if (!ddi_build)
     {
-        WARN("The driver offers none of the D3D12 DDI builds %u, %u and %u.\n", D3D12DDI_BUILD_VERSION_0110,
-                D3D12DDI_BUILD_VERSION_0102, D3D12DDI_BUILD_VERSION_0082);
+        WARN("The driver offers none of the D3D12 DDI builds 0110, 0102 and 0081 to 0084.\n");
         return DXGI_ERROR_UNSUPPORTED;
     }
 
@@ -797,7 +796,7 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
     }
     if (FAILED(hr = FillListTables(list_table_size))) return hr;
 
-    QueryCaps(D3D12DDICAPS_TYPE_D3D12_OPTIONS, NULL, &options, sizeof(options));
+    QueryCaps(D3D12DDICAPS_TYPE_D3D12_OPTIONS, NULL, &options, Native12OptionsSize(ddi_build));
     if (ddi_build >= D3D12DDI_BUILD_VERSION_0090)
         QueryCaps(D3D12DDICAPS_TYPE_OPTIONS_0090, NULL, &relaxed_casting, sizeof(relaxed_casting));
     background_supported = options.BackgroundProcessingSupported && functions.pfnSetBackgroundProcessingMode;
@@ -807,7 +806,7 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
         functions.pfnSetBackgroundProcessingMode(driver_device, D3D12DDI_BACKGROUND_PROCESSING_MODE_0062_ALLOWED,
                 D3D12DDI_MEASUREMENTS_ACTION_0062_KEEP_ALL, &further);
     }
-    QueryCaps(D3D12DDICAPS_TYPE_SHADER, NULL, &shader_caps, sizeof(shader_caps));
+    QueryCaps(D3D12DDICAPS_TYPE_SHADER, NULL, &shader_caps, Native12ShaderCapsSize(ddi_build));
     QueryCaps(D3D12DDICAPS_TYPE_ARCHITECTURE_INFO, NULL, &architecture, sizeof(architecture));
     UINT node = 0;
     QueryCaps(D3D12DDICAPS_TYPE_MEMORY_ARCHITECTURE, &node, &memory, sizeof(memory));
