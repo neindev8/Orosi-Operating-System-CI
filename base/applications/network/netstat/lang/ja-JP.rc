@@ -79,6 +79,7 @@ END
 STRINGTABLE
 BEGIN
     IDS_TCP4_HEADER         "\nIPv4 の TCP 統計\n\n"
+    IDS_TCP6_HEADER         "\nIPv6 の TCP 統計\n\n"
     IDS_TCP_ACTIVE_OPEN     "  アクティブ オープン                 = %lu\n"
     IDS_TCP_PASS_OPEN       "  パッシブ オープン                   = %lu\n"
     IDS_TCP_FAIL_CONNECT    "  失敗した接続試行                    = %lu\n"

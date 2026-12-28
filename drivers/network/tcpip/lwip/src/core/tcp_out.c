@@ -1614,6 +1614,7 @@ tcp_output_segment(struct tcp_seg *seg, struct tcp_pcb *pcb, struct netif *netif
   }
 #endif /* CHECKSUM_GEN_TCP */
   TCP_STATS_INC(tcp.xmit);
+  TCP6_STATS_INC(IP_IS_V6(&pcb->local_ip), xmit);
 
   NETIF_SET_HINTS(netif, &(pcb->netif_hints));
   err = ip_output_if(seg->p, &pcb->local_ip, &pcb->remote_ip, pcb->ttl,
@@ -1780,6 +1781,7 @@ tcp_rexmit(struct tcp_pcb *pcb)
 
   /* Do the actual retransmission. */
   MIB2_STATS_INC(mib2.tcpretranssegs);
+  TCP6_STATS_INC(IP_IS_V6(&pcb->local_ip), retranssegs);
   /* No need to call tcp_output: we are always called from tcp_input()
      and thus tcp_output directly returns. */
   return ERR_OK;
@@ -1977,6 +1979,7 @@ tcp_output_control_segment_netif(const struct tcp_pcb *pcb, struct pbuf *p,
     tos = 0;
   }
   TCP_STATS_INC(tcp.xmit);
+  TCP6_STATS_INC(IP_IS_V6(src), xmit);
   err = ip_output_if(p, src, dst, ttl, tos, IP_PROTO_TCP, netif);
   NETIF_RESET_HINTS(netif);
 
@@ -2016,6 +2019,7 @@ tcp_rst_common(const struct tcp_pcb *pcb, u32_t seqno, u32_t ackno,
   tcp_output_fill_options(pcb, p, 0, 0);
 
   MIB2_STATS_INC(mib2.tcpoutrsts);
+  TCP6_STATS_INC(IP_IS_V6(local_ip), outrsts);
 
   LWIP_DEBUGF(TCP_RST_DEBUG, ("tcp_rst: seqno %"U32_F" ackno %"U32_F".\n", seqno, ackno));
   return p;

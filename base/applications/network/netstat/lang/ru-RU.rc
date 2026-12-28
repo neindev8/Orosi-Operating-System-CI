@@ -81,6 +81,7 @@ END
 STRINGTABLE
 BEGIN
     IDS_TCP4_HEADER         "\nСтатистика TCP для IPv4\n\n"
+    IDS_TCP6_HEADER         "\nСтатистика TCP для IPv6\n\n"
     IDS_TCP_ACTIVE_OPEN     "  Активных открыто                    = %lu\n"
     IDS_TCP_PASS_OPEN       "  Пассивных открыто                   = %lu\n"
     IDS_TCP_FAIL_CONNECT    "  Сбоев при подключении               = %lu\n"

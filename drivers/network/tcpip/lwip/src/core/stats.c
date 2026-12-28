@@ -48,6 +48,7 @@
 #include <string.h>
 
 struct stats_ lwip_stats;
+struct stats_tcpfam_ lwip_tcp_fam[2];
 
 void
 stats_init(void)

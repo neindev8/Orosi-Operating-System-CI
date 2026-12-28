@@ -78,6 +78,7 @@ END
 STRINGTABLE
 BEGIN
     IDS_TCP4_HEADER         "\nIPv4 的 TCP 統計資料\n\n"
+    IDS_TCP6_HEADER         "\nIPv6 的 TCP 統計資料\n\n"
     IDS_TCP_ACTIVE_OPEN     "  主動開啟                            = %lu\n"
     IDS_TCP_PASS_OPEN       "  被動開啟                            = %lu\n"
     IDS_TCP_FAIL_CONNECT    "  失敗的連線嘗試                      = %lu\n"

@@ -690,9 +690,8 @@ NTSTATUS IfInfoTcpStats(ULONG Family, PTCP_STATS_ROW Row)
 
     PAGED_CODE();
 
-    /* lwIP carries the TCP of both families and counts them together: each family reports the sum */
     RtlZeroMemory(Row, sizeof(*Row));
-    LibIPGetStats(&Stats);
+    LibIPGetStats(&Stats, Family == TI_NSI_FAMILY_IPV6);
     Row->ActiveOpens = Stats.TcpActiveOpens;
     Row->PassiveOpens = Stats.TcpPassiveOpens;
     Row->AttemptFails = Stats.TcpAttemptFails;

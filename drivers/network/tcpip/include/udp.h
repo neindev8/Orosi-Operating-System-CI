@@ -75,7 +75,7 @@ NTSTATUS LibIP6QueryTable(
     PULONG Needed,
     PVOID Statistics);
 
-/* TCP counters copied out of lwip_stats (IPv4 and IPv6 together); the MIB mapping lives in ninfo.c.
+/* TCP counters copied out of lwip_stats, per family; the MIB mapping lives in ninfo.c.
  * The IPv4 IP and UDP counters are native: IPStats (ip.h) and UDPStats. */
 struct lib_ip_stats
 {
@@ -83,7 +83,7 @@ struct lib_ip_stats
     ULONG TcpActiveOpens, TcpPassiveOpens, TcpAttemptFails, TcpEstabResets;
     ULONG TcpOutRsts, TcpRetransSegs, TcpMaxConn;
 };
-VOID LibIPGetStats(struct lib_ip_stats *Stats);
+VOID LibIPGetStats(struct lib_ip_stats *Stats, BOOLEAN V6);
 
 NTSTATUS LibICMP6EchoRequest(
     PDEVICE_OBJECT DeviceObject,

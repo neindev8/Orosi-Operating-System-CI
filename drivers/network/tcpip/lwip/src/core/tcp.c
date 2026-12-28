@@ -1179,6 +1179,7 @@ tcp_connect(struct tcp_pcb *pcb, const ip_addr_t *ipaddr, u16_t port,
     }
     TCP_REG_ACTIVE(pcb);
     MIB2_STATS_INC(mib2.tcpactiveopens);
+    TCP6_STATS_INC(IP_IS_V6(&pcb->local_ip), activeopens);
 
     tcp_output(pcb);
   }

@@ -943,19 +943,22 @@ LibIP6QueryCallback(void *arg)
 }
 
 VOID
-LibIPGetStats(struct lib_ip_stats *Stats)
+LibIPGetStats(struct lib_ip_stats *Stats, BOOLEAN V6)
 {
+    const struct stats_tcpfam_ *T = &lwip_tcp_fam[V6 != FALSE];
+
     RtlZeroMemory(Stats, sizeof(*Stats));
 
-    Stats->TcpInSegs = lwip_stats.tcp.recv;
-    Stats->TcpOutSegs = lwip_stats.tcp.xmit;
-    Stats->TcpInErrs = lwip_stats.tcp.chkerr + lwip_stats.tcp.lenerr + lwip_stats.tcp.proterr;
-    Stats->TcpActiveOpens = lwip_stats.mib2.tcpactiveopens;
-    Stats->TcpPassiveOpens = lwip_stats.mib2.tcppassiveopens;
-    Stats->TcpOutRsts = lwip_stats.mib2.tcpoutrsts;
-    Stats->TcpRetransSegs = lwip_stats.mib2.tcpretranssegs;
+    /* lwIP counts the TCP of both families together in lwip_stats; the per family counters are kept on the side. */
+    Stats->TcpInSegs = T->recv;
+    Stats->TcpOutSegs = T->xmit;
+    Stats->TcpActiveOpens = T->activeopens;
+    Stats->TcpPassiveOpens = T->passiveopens;
+    Stats->TcpOutRsts = T->outrsts;
+    Stats->TcpRetransSegs = T->retranssegs;
+    Stats->TcpInErrs = T->inerrs;
     Stats->TcpMaxConn = MEMP_NUM_TCP_PCB;
-    LibTCPGetFailureStats(&Stats->TcpAttemptFails, &Stats->TcpEstabResets);
+    LibTCPGetFailureStats(V6, &Stats->TcpAttemptFails, &Stats->TcpEstabResets);
 
     /* The IPv4 IP, UDP and ICMP counters are native (IPStats, UDPStats, ICMPStats): those
      * datagrams do not pass lwIP, and its IP counters would count the TCP segments twice. */

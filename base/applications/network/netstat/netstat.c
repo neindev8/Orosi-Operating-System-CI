@@ -210,6 +210,7 @@ static VOID ShowAllProtoStatistics(VOID)
     ShowIcmpStatistics();
     ShowIcmp6Statistics();
     ShowTcpStatistics();
+    ShowTcp6Statistics();
     ShowUdpStatistics();
 }
 
@@ -260,6 +261,8 @@ BOOL DisplayOutput(VOID)
                 DisplayTableHeader();
                 return (bDoShowAllCons ? ShowUdpTable() : TRUE);
             case TCPV6:
+                if (bDoShowProtoStats)
+                    ShowTcp6Statistics();
                 DisplayTableHeader();
                 return ShowTcp6Table();
             case UDPV6:
@@ -379,14 +382,14 @@ VOID ShowIcmp6Statistics(VOID)
     ConResPrintf(StdOut, IDS_ICMP_ERROR, IcmpStats.icmpInStats.dwErrors, IcmpStats.icmpOutStats.dwErrors);
 }
 
-VOID ShowTcpStatistics(VOID)
+static VOID ShowTcpFamilyStatistics(DWORD Family, UINT HeaderId)
 {
     MIB_TCPSTATS tcpStats;
     DWORD dwRetVal;
 
-    if ((dwRetVal = GetTcpStatistics(&tcpStats)) == NO_ERROR)
+    if ((dwRetVal = GetTcpStatisticsEx(&tcpStats, Family)) == NO_ERROR)
     {
-        ConResPuts(StdOut, IDS_TCP4_HEADER);
+        ConResPuts(StdOut, HeaderId);
         ConResPrintf(StdOut, IDS_TCP_ACTIVE_OPEN, tcpStats.dwActiveOpens);
         ConResPrintf(StdOut, IDS_TCP_PASS_OPEN, tcpStats.dwPassiveOpens);
         ConResPrintf(StdOut, IDS_TCP_FAIL_CONNECT, tcpStats.dwAttemptFails);
@@ -400,6 +403,16 @@ VOID ShowTcpStatistics(VOID)
     {
         DoFormatMessage(dwRetVal);
     }
+}
+
+VOID ShowTcpStatistics(VOID)
+{
+    ShowTcpFamilyStatistics(AF_INET, IDS_TCP4_HEADER);
+}
+
+VOID ShowTcp6Statistics(VOID)
+{
+    ShowTcpFamilyStatistics(AF_INET6, IDS_TCP6_HEADER);
 }
 
 VOID ShowUdpStatistics(VOID)

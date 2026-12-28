@@ -306,6 +306,13 @@ struct stats_ {
 /** Global variable containing lwIP internal statistics. Add this to your debugger's watchlist. */
 extern struct stats_ lwip_stats;
 
+/** TCP counters per IP family (index 1 is IPv6); lwip_stats.tcp counts both families together */
+struct stats_tcpfam_ {
+  u32_t recv, xmit, activeopens, passiveopens, retranssegs, outrsts, inerrs;
+};
+extern struct stats_tcpfam_ lwip_tcp_fam[2];
+#define TCP6_STATS_INC(isv6, x) do { lwip_tcp_fam[(isv6) ? 1 : 0].x++; } while (0)
+
 /** Init statistics */
 void stats_init(void);
 

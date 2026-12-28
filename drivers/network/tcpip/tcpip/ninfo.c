@@ -244,7 +244,7 @@ TDI_STATUS InfoTdiQueryGetTcpStats( PNDIS_BUFFER Buffer, PUINT BufferSize )
     struct lib_ip_stats LibStats;
 
     RtlZeroMemory(&TcpStats, sizeof(TcpStats));
-    LibIPGetStats(&LibStats);
+    LibIPGetStats(&LibStats, FALSE);
 
     TcpStats.dwInSegs = LibStats.TcpInSegs;
     TcpStats.dwOutSegs = LibStats.TcpOutSegs;

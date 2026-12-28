@@ -294,6 +294,7 @@ typedef struct _CONNECTION_ENDPOINT {
     /* For the TCP statistics; both are written on the lwIP thread only */
     BOOLEAN StatConnecting;     /* An active open is under way */
     BOOLEAN StatEstablished;    /* The connection reached the established state */
+    BOOLEAN StatV6;             /* The connection is IPv6 */
 
     volatile LONG PendingRecvCredit;
     volatile LONG CreditFlushQueued;

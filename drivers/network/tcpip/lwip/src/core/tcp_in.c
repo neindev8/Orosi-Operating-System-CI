@@ -136,6 +136,7 @@ tcp_input(struct pbuf *p, struct netif *inp)
   PERF_START;
 
   TCP_STATS_INC(tcp.recv);
+  TCP6_STATS_INC(ip_current_is_v6(), recv);
   MIB2_STATS_INC(mib2.tcpinsegs);
 
   tcphdr = (struct tcp_hdr *)p->payload;
@@ -149,6 +150,7 @@ tcp_input(struct pbuf *p, struct netif *inp)
     /* drop short packets */
     LWIP_DEBUGF(TCP_INPUT_DEBUG, ("tcp_input: short packet (%"U16_F" bytes) discarded\n", p->tot_len));
     TCP_STATS_INC(tcp.lenerr);
+    TCP6_STATS_INC(ip_current_is_v6(), inerrs);
     goto dropped;
   }
 
@@ -156,6 +158,7 @@ tcp_input(struct pbuf *p, struct netif *inp)
   if (ip_addr_isbroadcast(ip_current_dest_addr(), ip_current_netif()) ||
       ip_addr_ismulticast(ip_current_dest_addr())) {
     TCP_STATS_INC(tcp.proterr);
+    TCP6_STATS_INC(ip_current_is_v6(), inerrs);
     goto dropped;
   }
 
@@ -169,6 +172,7 @@ tcp_input(struct pbuf *p, struct netif *inp)
                                     chksum));
       tcp_debug_print(tcphdr);
       TCP_STATS_INC(tcp.chkerr);
+      TCP6_STATS_INC(ip_current_is_v6(), inerrs);
       goto dropped;
     }
   }
@@ -179,6 +183,7 @@ tcp_input(struct pbuf *p, struct netif *inp)
   if ((hdrlen_bytes < TCP_HLEN) || (hdrlen_bytes > p->tot_len)) {
     LWIP_DEBUGF(TCP_INPUT_DEBUG, ("tcp_input: invalid header length (%"U16_F")\n", (u16_t)hdrlen_bytes));
     TCP_STATS_INC(tcp.lenerr);
+    TCP6_STATS_INC(ip_current_is_v6(), inerrs);
     goto dropped;
   }
 
@@ -212,6 +217,7 @@ tcp_input(struct pbuf *p, struct netif *inp)
       /* drop short packets */
       LWIP_DEBUGF(TCP_INPUT_DEBUG, ("tcp_input: options overflow second pbuf (%"U16_F" bytes)\n", p->next->len));
       TCP_STATS_INC(tcp.lenerr);
+      TCP6_STATS_INC(ip_current_is_v6(), inerrs);
       goto dropped;
     }
 
@@ -242,6 +248,7 @@ tcp_input(struct pbuf *p, struct netif *inp)
       /* u16_t overflow, cannot handle this */
       LWIP_DEBUGF(TCP_INPUT_DEBUG, ("tcp_input: length u16_t overflow, cannot handle this\n"));
       TCP_STATS_INC(tcp.lenerr);
+      TCP6_STATS_INC(ip_current_is_v6(), inerrs);
       goto dropped;
     }
   }
@@ -601,6 +608,7 @@ aborted:
     LWIP_DEBUGF(TCP_RST_DEBUG, ("tcp_input: no PCB match found, resetting.\n"));
     if (!(TCPH_FLAGS(tcphdr) & TCP_RST)) {
       TCP_STATS_INC(tcp.proterr);
+      TCP6_STATS_INC(ip_current_is_v6(), inerrs);
       TCP_STATS_INC(tcp.drop);
       tcp_rst_netif(ip_data.current_input_netif, ackno, seqno + tcplen, ip_current_dest_addr(),
               ip_current_src_addr(), tcphdr->dest, tcphdr->src);
@@ -739,6 +747,7 @@ tcp_listen_input(struct tcp_pcb_listen *pcb)
 #endif /* TCP_CALCULATE_EFF_SEND_MSS */
 
     MIB2_STATS_INC(mib2.tcppassiveopens);
+    TCP6_STATS_INC(IP_IS_V6(&npcb->local_ip), passiveopens);
 
 #if LWIP_TCP_PCB_NUM_EXT_ARGS
     if (tcp_ext_arg_invoke_callbacks_passive_open(pcb, npcb) != ERR_OK) {

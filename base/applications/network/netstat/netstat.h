@@ -50,6 +50,7 @@ VOID ShowIpStatistics(VOID);
 VOID ShowIcmpStatistics(VOID);
 VOID ShowIcmp6Statistics(VOID);
 VOID ShowTcpStatistics(VOID);
+VOID ShowTcp6Statistics(VOID);
 VOID ShowUdpStatistics(VOID);
 VOID ShowEthernetStatistics(VOID);
 BOOL ShowTcpTable(VOID);

@@ -46,14 +46,14 @@ NTSTATUS TCPTranslateError(const err_t err);
 /* lwIP counts a failed attempt and a reset of an established connection when the owner closes a
  * connection in the ordinary way, and counts neither when the peer refuses or resets one. These
  * two are counted here instead. They change on the lwIP thread only. */
-static unsigned long LibTCPAttemptFails;
-static unsigned long LibTCPEstabResets;
+static unsigned long LibTCPAttemptFails[2];
+static unsigned long LibTCPEstabResets[2];
 
 void
-LibTCPGetFailureStats(unsigned long *AttemptFails, unsigned long *EstabResets)
+LibTCPGetFailureStats(BOOLEAN V6, unsigned long *AttemptFails, unsigned long *EstabResets)
 {
-    *AttemptFails = LibTCPAttemptFails;
-    *EstabResets = LibTCPEstabResets;
+    *AttemptFails = LibTCPAttemptFails[V6 != FALSE];
+    *EstabResets = LibTCPEstabResets[V6 != FALSE];
 }
 
 void
@@ -492,7 +492,7 @@ InternalPendingAcceptErrorEventHandler(void *arg, const err_t err)
 
     /* The connection was established and waited for an accept request */
     if (err == ERR_RST || err == ERR_ABRT)
-        LibTCPEstabResets++;
+        LibTCPEstabResets[IP_IS_V6(&((struct tcp_pcb *)Pending->SocketContext)->local_ip) != 0]++;
 
     Listener = Pending->Listener;
     LockObject(Listener);
@@ -637,9 +637,9 @@ InternalErrorEventHandler(void *arg, const err_t err)
     Connection->SocketContext = NULL;
 
     if (Connection->StatConnecting)
-        LibTCPAttemptFails++;
+        LibTCPAttemptFails[Connection->StatV6]++;
     else if (Connection->StatEstablished && (err == ERR_RST || err == ERR_ABRT))
-        LibTCPEstabResets++;
+        LibTCPEstabResets[Connection->StatV6]++;
     Connection->StatConnecting = FALSE;
     Connection->StatEstablished = FALSE;
 
@@ -966,7 +966,11 @@ LibTCPConnectCallback(void *arg)
                         msg->Input.Connect.IpAddress, lwip_ntohs(msg->Input.Connect.Port),
                         InternalConnectEventHandler);
     if (Error == ERR_OK)
+    {
         msg->Input.Connect.Connection->StatConnecting = TRUE;
+        msg->Input.Connect.Connection->StatV6 =
+            IP_IS_V6(&((PTCP_PCB)msg->Input.Connect.Connection->SocketContext)->local_ip) != 0;
+    }
 
     msg->Output.Connect.Error = Error == ERR_OK ? ERR_INPROGRESS : Error;
 
@@ -1103,9 +1107,9 @@ LibTCPAbortCallback(void *arg)
     }
 
     if (pcb->state == SYN_SENT)
-        LibTCPAttemptFails++;
+        LibTCPAttemptFails[IP_IS_V6(&pcb->local_ip) != 0]++;
     else if (pcb->state == ESTABLISHED || pcb->state == CLOSE_WAIT)
-        LibTCPEstabResets++;
+        LibTCPEstabResets[IP_IS_V6(&pcb->local_ip) != 0]++;
     Connection->StatConnecting = FALSE;
     Connection->StatEstablished = FALSE;
 
@@ -1261,6 +1265,7 @@ LibTCPAccept(PTCP_PCB pcb, struct tcp_pcb *listen_pcb, void *arg)
     tcp_err(pcb, InternalErrorEventHandler);
     tcp_arg(pcb, arg);
     ((PCONNECTION_ENDPOINT)arg)->StatEstablished = TRUE;
+    ((PCONNECTION_ENDPOINT)arg)->StatV6 = IP_IS_V6(&pcb->local_ip) != 0;
 
     tcp_accepted(listen_pcb);
 }
