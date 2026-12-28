@@ -5538,6 +5538,24 @@ DWORD WINAPI GetIpInterfaceEntry( MIB_IPINTERFACE_ROW *row )
     return ERROR_SUCCESS;
 }
 
+/* The IP MTU of an interface is written through NSI, as on Windows: a read-modify-write of the
+   interface row's read-write section, so the other settings in it stay as they are. */
+DWORD iphlpapi_set_ip_interface_mtu( USHORT family, NET_LUID luid, ULONG mtu )
+{
+    struct nsi_ip_interface_key key;
+    struct nsi_ip_interface_rw rw;
+    DWORD err;
+
+    key.luid = luid;
+    err = NsiGetAllParameters( 1, ip_module_id( family ), NSI_IP_INTERFACE_TABLE,
+                               &key, sizeof(key), &rw, sizeof(rw), NULL, 0, NULL, 0 );
+    if (err) return err;
+    if (rw.mtu == mtu) return ERROR_SUCCESS;
+    rw.mtu = mtu;
+    return NsiSetAllParameters( 1, 0, ip_module_id( family ), NSI_IP_INTERFACE_TABLE,
+                                &key, sizeof(key), &rw, sizeof(rw) );
+}
+
 static BOOL match_ip_address_with_prefix( const SOCKADDR_INET *addr, const IP_ADDRESS_PREFIX *pfx )
 {
     const BYTE *p1, *p2;

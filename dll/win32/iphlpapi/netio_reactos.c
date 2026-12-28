@@ -11,6 +11,9 @@
 #include <tcpioctl.h>
 #include <tcpip_undoc.h>
 
+/* iphlpapi_main.c */
+DWORD iphlpapi_set_ip_interface_mtu(USHORT Family, NET_LUID Luid, ULONG Mtu);
+
 WINE_DEFAULT_DEBUG_CHANNEL(iphlpapi);
 
 #define IPHLP_UNCHANGED_BOOLEAN 0xFF
@@ -514,7 +517,8 @@ DWORD WINAPI SetIpInterfaceEntry(PMIB_IPINTERFACE_ROW Row)
     MIB_IPINTERFACE_ROW Current;
     BOOLEAN Automatic, Advertising, Managed, Other;
     NET_IFINDEX Index;
-    ULONG Metric;
+    NET_LUID Luid;
+    ULONG Metric, Mtu;
     DWORD Error;
 
     TRACE("(%p)\n", Row);
@@ -554,6 +558,9 @@ DWORD WINAPI SetIpInterfaceEntry(PMIB_IPINTERFACE_ROW Row)
         (Row->Family == AF_INET || (!Advertising && !Current.AdvertisingEnabled)))
         return ERROR_INVALID_PARAMETER;
 
+    /* NlMtu goes through NSI below; the interface setters leave it alone (0) */
+    Mtu = interface_value(Row->NlMtu, Current.NlMtu, TRUE);
+
     Automatic = interface_flag(Row->UseAutomaticMetric, Current.UseAutomaticMetric);
     if (Automatic)
         Metric = 0;
@@ -571,7 +578,7 @@ DWORD WINAPI SetIpInterfaceEntry(PMIB_IPINTERFACE_ROW Row)
         Set.Index = Index;
         Set.UseAutomaticMetric = Automatic;
         Set.Metric = Metric;
-        Set.Mtu = interface_value(Row->NlMtu, Current.NlMtu, TRUE);
+        Set.Mtu = 0;
         Set.RetransmitTime = interface_value(Row->RetransmitTime, Current.RetransmitTime, TRUE);
         Set.BaseReachableTime = interface_value(Row->BaseReachableTime, Current.BaseReachableTime, TRUE);
         Set.DadTransmits = interface_value(Row->DadTransmits, Current.DadTransmits, FALSE);
@@ -595,7 +602,7 @@ DWORD WINAPI SetIpInterfaceEntry(PMIB_IPINTERFACE_ROW Row)
         Set.Index = Index;
         Set.UseAutomaticMetric = Automatic;
         Set.Metric = Metric;
-        Set.Mtu = (!Row->NlMtu || Row->NlMtu == IPHLP_UNCHANGED_ULONG) ? 0 : Row->NlMtu;
+        Set.Mtu = 0;
         Set.RouterDiscoveryBehavior = interface_value(Row->RouterDiscoveryBehavior, Current.RouterDiscoveryBehavior, FALSE);
         Set.RouterDiscovery = Set.RouterDiscoveryBehavior != RouterDiscoveryDisabled;
         Set.DadTransmits = interface_value(Row->DadTransmits, Current.DadTransmits, FALSE);
@@ -616,6 +623,12 @@ DWORD WINAPI SetIpInterfaceEntry(PMIB_IPINTERFACE_ROW Row)
         if (Set.SitePrefixLength > 128)
             return ERROR_INVALID_PARAMETER;
         Error = ip6_status_to_error(ip6_ioctl(IOCTL_IP6_SET_INTERFACE, &Set, sizeof(Set)), ERROR_FILE_NOT_FOUND);
+    }
+    if (Error == NO_ERROR && Mtu != Current.NlMtu)
+    {
+        Error = ConvertInterfaceIndexToLuid(Index, &Luid);
+        if (Error == NO_ERROR)
+            Error = iphlpapi_set_ip_interface_mtu(Row->Family, Luid, Mtu);
     }
     if (Error == NO_ERROR)
         ConvertInterfaceIndexToLuid(Index, &Row->InterfaceLuid);
