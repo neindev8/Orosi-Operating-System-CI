@@ -368,8 +368,9 @@ pub unsafe extern "C" fn RtlCleanupTimerWheelEntry(wheel: Ptr, entry: Ptr, chang
     if slot_min(wheel, s) == old {
         let lo = slot_of(wheel, base);
         let hi = slot_of(wheel, current);
-        let in_window = if lo <= hi { s >= lo && s <= hi } else { s >= lo || s <= hi };
-        if idle || in_window {
+        // The slots of the pending expiry walk, (Base, Current], keep their minimum.
+        let in_window = if lo <= hi { s > lo && s <= hi } else { s > lo || s <= hi };
+        if idle || !in_window {
             let head = slot_head(wheel, s);
             let mut m = 0u32;
             let marker = wheel.add(W_MARKER);

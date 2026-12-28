@@ -137,6 +137,17 @@ impl T {
         w32(e, 0x14, t0);
         w32(e, 0x18, t1);
     }
+    unsafe fn cancel(&mut self, i: usize, tag: &str, show_nx: bool) {
+        let mut ch: u8 = 7;
+        let r = RtlCleanupTimerWheelEntry(self.w, self.e[i], &mut ch);
+        writeln!(self.out, " Cleanup(E{}) -> {} changed={}", i, r, ch).unwrap();
+        self.s(tag);
+        self.sm();
+        if show_nx {
+            let n = RtlGetNextExpirationTimerWheelTick(self.w);
+            writeln!(self.out, " nx={}", n).unwrap();
+        }
+    }
     unsafe fn nx(&mut self) -> u32 {
         RtlGetNextExpirationTimerWheelTick(self.w)
     }
@@ -361,6 +372,40 @@ unsafe fn run() -> String {
     t.drain();
     RtlUpdateCurrentTimerWheelTick(w, 1000);
     t.drain();
+    t.out.push_str("== T10 cleanup changed flag\n");
+    RtlInitializeTimerWheel(w, 8, 2, 0, 1);
+    t.new_e(1, 10, 0);
+    RtlIndicateTimerWheelEntryTimerStart(w, e[1]);
+    t.new_e(2, 18, 0);
+    RtlIndicateTimerWheelEntryTimerStart(w, e[2]);
+    let n = t.nx();
+    writeln!(t.out, " a) E1 10 and E2 18 in slot2: nx={}", n).unwrap();
+    t.sm();
+    t.cancel(1, "a", true);
+    RtlInitializeTimerWheel(w, 8, 2, 0, 1);
+    t.new_e(1, 10, 0);
+    RtlIndicateTimerWheelEntryTimerStart(w, e[1]);
+    t.new_e(3, 12, 0);
+    RtlIndicateTimerWheelEntryTimerStart(w, e[3]);
+    let n = t.nx();
+    writeln!(t.out, " b) E1 10 (slot2), E3 12 (slot4): nx={}", n).unwrap();
+    t.cancel(1, "b", true);
+    RtlInitializeTimerWheel(w, 8, 2, 0, 1);
+    t.new_e(1, 10, 0);
+    RtlIndicateTimerWheelEntryTimerStart(w, e[1]);
+    t.new_e(3, 12, 0);
+    RtlIndicateTimerWheelEntryTimerStart(w, e[3]);
+    let n = t.nx();
+    writeln!(t.out, " c) cancel the later one E3 12: nx={}", n).unwrap();
+    t.cancel(3, "c", true);
+    RtlInitializeTimerWheel(w, 8, 2, 0, 1);
+    t.new_e(1, 10, 0);
+    RtlIndicateTimerWheelEntryTimerStart(w, e[1]);
+    t.new_e(2, 18, 0);
+    RtlIndicateTimerWheelEntryTimerStart(w, e[2]);
+    RtlUpdateCurrentTimerWheelTick(w, 3);
+    t.out.push_str(" d) same as a) but not idle (Update(3)):\n");
+    t.cancel(1, "d", false);
     t.out.push_str("== END\n");
     t.out
 }
