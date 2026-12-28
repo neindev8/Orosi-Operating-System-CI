@@ -319,43 +319,57 @@ err:
     return err;
 }
 
+#ifndef NSI_NO_RUST
+/* nsi-rs: the argument checks and the layout of the request (see its lib.rs) */
+UINT32 __cdecl nsi_set_all_request_size( UCHAR module_present, UCHAR key_present, UINT32 key_size,
+                                         UCHAR rw_present, UINT32 rw_size, UINT32 data_offset, UINT32 *size );
+UINT32 __cdecl nsi_set_all_build( BYTE *out, UINT32 out_size, const BYTE *module, UINT32 module_size,
+                                  UINT32 store, UINT32 action, UINT32 table, const BYTE *key, UINT32 key_size,
+                                  const BYTE *rw, UINT32 rw_size, UINT32 data_offset );
+C_ASSERT( FIELD_OFFSET( struct nsiproxy_set_all_parameters, data ) == sizeof(NPI_MODULEID) + 5 * sizeof(UINT) );
+#endif
+
 /* Writes the read-write section of an existing row (action 0, the active store). Goes through a
    handle opened for writing: the device grants that only to SYSTEM and administrators. */
 DWORD WINAPI NsiSetAllParameters( DWORD store, DWORD action, const NPI_MODULEID *module, DWORD table,
                                   const void *key, DWORD key_size, const void *rw_data, DWORD rw_size )
 {
-    struct nsiproxy_set_all_parameters *in;
-    ULONG in_size, received;
-    DWORD err = ERROR_SUCCESS;
+#ifndef NSI_NO_RUST
+    const UINT32 data_offset = FIELD_OFFSET( struct nsiproxy_set_all_parameters, data );
+    UINT32 in_size = 0;
+    ULONG received;
+    DWORD err;
     HANDLE device;
+    BYTE *in;
 
     TRACE( "%lu %lu %p %lu %p %lu %p %lu\n", store, action, module, table, key, key_size, rw_data, rw_size );
 
-    if (!module || (!key && key_size) || (!rw_data && rw_size) || key_size > 0x10000 || rw_size > 0x10000)
-        return ERROR_INVALID_PARAMETER;
-    in_size = FIELD_OFFSET( struct nsiproxy_set_all_parameters, data[key_size + rw_size] );
+    err = nsi_set_all_request_size( module != NULL, key != NULL, key_size, rw_data != NULL, rw_size,
+                                    data_offset, &in_size );
+    if (err) return err;
     if (!(in = malloc( in_size ))) return ERROR_OUTOFMEMORY;
-    in->module = *module;
-    in->first_arg = store;
-    in->action = action;
-    in->table = table;
-    in->key_size = key_size;
-    in->rw_size = rw_size;
-    if (key_size) memcpy( in->data, key, key_size );
-    if (rw_size) memcpy( in->data + key_size, rw_data, rw_size );
-
-    device = CreateFileW( L"\\\\.\\Nsi", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
-                          OPEN_EXISTING, 0, NULL );
-    if (device == INVALID_HANDLE_VALUE)
-        err = GetLastError();
-    else
+    err = nsi_set_all_build( in, in_size, (const BYTE *)module, sizeof(*module), store, action, table,
+                             key, key_size, rw_data, rw_size, data_offset );
+    if (!err)
     {
-        if (!DeviceIoControl( device, IOCTL_NSIPROXY_WINE_SET_ALL_PARAMETERS, in, in_size, NULL, 0, &received, NULL ))
+        device = CreateFileW( L"\\\\.\\Nsi", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                              NULL, OPEN_EXISTING, 0, NULL );
+        if (device == INVALID_HANDLE_VALUE)
             err = GetLastError();
-        CloseHandle( device );
+        else
+        {
+            if (!DeviceIoControl( device, IOCTL_NSIPROXY_WINE_SET_ALL_PARAMETERS, in, in_size, NULL, 0, &received, NULL ))
+                err = GetLastError();
+            CloseHandle( device );
+        }
     }
     free( in );
     return err;
+#else
+    FIXME( "%lu %lu %p %lu %p %lu %p %lu: built without nsi-rs\n", store, action, module, table, key, key_size,
+           rw_data, rw_size );
+    return ERROR_NOT_SUPPORTED;
+#endif
 }
 
 DWORD WINAPI NsiGetParameter( DWORD unk, const NPI_MODULEID *module, DWORD table, const void *key, DWORD key_size,
