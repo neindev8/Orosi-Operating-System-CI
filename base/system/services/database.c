@@ -3475,7 +3475,7 @@ ScmDelayedAutoStartThread(
             ppServices[i]->Status.dwCurrentState == SERVICE_STOPPED)
         {
             DPRINT("Delayed auto-start: %S\n", ppServices[i]->lpServiceName);
-            ScmStartService(ppServices[i], SERVICE_START_REASON_AUTO | SERVICE_START_REASON_DELAYEDAUTO, 0, NULL);
+            ScmStartService(ppServices[i], SERVICE_START_REASON_DELAYEDAUTO, 0, NULL);
         }
         LeaveCriticalSection(&ControlServiceCriticalSection);
         ScmDereferenceService(ppServices[i]);

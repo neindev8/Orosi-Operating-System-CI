@@ -430,7 +430,8 @@ ScmRunTriggerAction(PSERVICE lpService, DWORD dwAction)
     {
         if (lpService->dwStartType == SERVICE_DISABLED || lpService->Status.dwCurrentState != SERVICE_STOPPED)
             return;
-        dwError = ScmStartService(lpService, SERVICE_START_REASON_TRIGGER, ARRAYSIZE(TriggerArguments), TriggerArguments);
+        dwError = ScmStartService(lpService, SERVICE_START_REASON_TRIGGER | SERVICE_START_REASON_DEMAND,
+                                  ARRAYSIZE(TriggerArguments), TriggerArguments);
         if (dwError != ERROR_SUCCESS && dwError != ERROR_SERVICE_ALREADY_RUNNING)
             DPRINT1("Trigger start of %S failed (Error %lu)\n", lpService->lpServiceName, dwError);
         return;
