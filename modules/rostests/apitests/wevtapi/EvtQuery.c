@@ -141,6 +141,9 @@ static void test_invalid(void)
     query = EvtQuery(NULL, L"Application", L"System[EventID=", EvtQueryChannelPath);
     ok(!query && GetLastError() == ERROR_EVT_INVALID_QUERY, "bad System query: %p, error %lu\n", query, GetLastError());
     SetLastError(0xdeadbeef);
+    query = EvtQuery(NULL, L"Application", L"Provider[@Name=", EvtQueryChannelPath);
+    ok(!query && GetLastError() == ERROR_EVT_INVALID_QUERY, "bad Provider query: %p, error %lu\n", query, GetLastError());
+    SetLastError(0xdeadbeef);
     query = EvtQuery(NULL, L"Application", L"*", EvtQueryChannelPath | EvtQueryForwardDirection | EvtQueryReverseDirection);
     ok(!query && GetLastError() == ERROR_INVALID_PARAMETER, "both directions: %p, error %lu\n", query, GetLastError());
     SetLastError(0xdeadbeef);
@@ -277,7 +280,7 @@ static BOOL report(DWORD id, WORD type, WORD category, const WCHAR *s1, const WC
     return ret;
 }
 
-/* Newest event matching the query, or NULL */
+/* The query is valid and selects no event */
 static void check_selects_nothing(const WCHAR *query, int line)
 {
     EVT_HANDLE set, event = NULL;
@@ -296,6 +299,7 @@ static void check_selects_nothing(const WCHAR *query, int line)
     EvtClose(set);
 }
 
+/* Newest event matching the query, or NULL */
 static EVT_HANDLE newest(const WCHAR *path, const WCHAR *query, DWORD flags)
 {
     EVT_HANDLE set, event = NULL;
@@ -336,11 +340,16 @@ static void test_written_event(void)
     /* A path from System or Provider instead of Event is valid but selects nothing */
     check_selects_nothing(L"System[(EventID=1234) and Provider[@Name='WevtapiTest']]", __LINE__);
     check_selects_nothing(L"Provider[@Name='WevtapiTest']", __LINE__);
+    check_selects_nothing(L"System", __LINE__);
+    check_selects_nothing(L"Provider", __LINE__);
+    check_selects_nothing(L"System/Level=3", __LINE__);
+    check_selects_nothing(L"System/Provider[@Name='WevtapiTest']", __LINE__);
+    check_selects_nothing(L"System[Level=3] and System[EventID=1234]", __LINE__);
 
     /* Level 4 is an information event */
     if (report(1237, EVENTLOG_INFORMATION_TYPE, 0, L"info", L"level4"))
     {
-        EVT_HANDLE info = newest(L"Application", L"*[System[Level=4]]", EvtQueryChannelPath);
+        EVT_HANDLE info = newest(L"Application", L"*[System[Level=4 and EventID=1237]]", EvtQueryChannelPath);
         if (info)
         {
             xml = render_xml(info);

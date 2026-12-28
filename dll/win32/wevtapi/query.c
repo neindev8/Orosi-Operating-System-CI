@@ -7,7 +7,10 @@
  * Query language: the XPath 1.0 subset the event log documents for event
  * selection, applied to the System part of classic records:
  *
- *   *  |  Event  |  *[expr]  |  Event/System[expr]  |  System[expr]  |  Provider[...]
+ *   *  |  Event  |  *[expr]  |  Event/System[expr]  |  root-expr
+ *   root-expr := root-term (('and' | 'or') root-term)*
+ *   root-term := '(' root-expr ')' | 'System' ['[' expr ']' | '/' predicate]
+ *              | 'Provider' ['[' '@Name' ('=' | '!=') string ']'] | unary
  *   expr := and-expr ('or' and-expr)*
  *   and-expr := unary ('and' unary)*
  *   unary := '(' expr ')' | 'System' '[' expr ']' | ['System/'] predicate
@@ -30,8 +33,9 @@
  * Malformed XML is ERROR_EVT_MALFORMED_XML_TEXT, a QueryList without a Query
  * is ERROR_INVALID_PARAMETER, anything else is ERROR_EVT_INVALID_QUERY. With
  * the tolerate flag a Select or Suppress whose XPath is invalid is dropped.
- * A path that starts at System or Provider is valid but selects nothing, as on
- * Windows, where the root element of an event is Event.
+ * A root-expr, a path that starts at System or Provider, is valid but selects
+ * nothing, as on Windows, where the root element of an event is Event. Windows
+ * also accepts unknown element names in such a path; they are invalid here.
  */
 
 #include "wevtapi_private.h"
@@ -381,6 +385,57 @@ static struct evt_filter *parse_expr(struct parser *ps)
     return f;
 }
 
+static void parse_root_expr(struct parser *ps);
+
+/* A step of a path from System or Provider: bare, with its predicate, or System/predicate */
+static void parse_root_term(struct parser *ps)
+{
+    const WCHAR *start;
+
+    skip_ws(ps);
+    start = ps->p;
+    if (match_tok(ps, L"("))
+    {
+        parse_root_expr(ps);
+        expect_tok(ps, L")");
+    }
+    else if (match_tok(ps, L"System"))
+    {
+        if (match_tok(ps, L"["))
+        {
+            evt_free_filter(parse_expr(ps));
+            expect_tok(ps, L"]");
+        }
+        else if (match_tok(ps, L"/"))
+            evt_free_filter(parse_predicate(ps));
+    }
+    else if (match_tok(ps, L"Provider"))
+    {
+        skip_ws(ps);
+        if (*ps->p == '[')
+        {
+            ps->p = start;
+            evt_free_filter(parse_predicate(ps));
+        }
+    }
+    else
+        evt_free_filter(parse_unary(ps));
+}
+
+/* Steps joined by and/or; such a path selects no event, so only its syntax matters */
+static void parse_root_expr(struct parser *ps)
+{
+    if (++ps->depth > EVT_MAX_QUERY_DEPTH)
+    {
+        ps->error = TRUE;
+        ps->depth--;
+        return;
+    }
+    do parse_root_term(ps);
+    while (!ps->error && (match_tok(ps, L"and") || match_tok(ps, L"or")));
+    ps->depth--;
+}
+
 static BOOL parse_xpath(const WCHAR *query, struct evt_filter **out)
 {
     struct parser ps;
@@ -397,7 +452,7 @@ static BOOL parse_xpath(const WCHAR *query, struct evt_filter **out)
     {
         /* Checked with the predicate grammar, then never matches */
         ps.p = query;
-        evt_free_filter(parse_unary(&ps));
+        parse_root_expr(&ps);
         if (!ps.error)
             f = new_filter(&ps, F_NEVER);
     }
