@@ -847,6 +847,8 @@ C_ASSERT(sizeof(struct nsi_ip_interface_rw) == 240);
 C_ASSERT(FIELD_OFFSET(struct nsi_ip_interface_rw, router_discovery_behaviour) == 20);
 C_ASSERT(FIELD_OFFSET(struct nsi_ip_interface_rw, metric) == 28);
 C_ASSERT(FIELD_OFFSET(struct nsi_ip_interface_rw, base_reachable_time) == 32);
+C_ASSERT(FIELD_OFFSET(struct nsi_ip_interface_rw, retransmit_time) == 36);
+C_ASSERT(FIELD_OFFSET(struct nsi_ip_interface_rw, path_mtu_discovery_timeout) == 40);
 C_ASSERT(FIELD_OFFSET(struct nsi_ip_interface_rw, dad_transmits) == 44);
 C_ASSERT(FIELD_OFFSET(struct nsi_ip_interface_rw, link_local_address_behavior) == 48);
 C_ASSERT(FIELD_OFFSET(struct nsi_ip_interface_rw, link_local_address_timeout) == 52);

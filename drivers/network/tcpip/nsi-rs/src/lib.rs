@@ -238,6 +238,8 @@ mod tests {
         assert_eq!(offset_of!(InterfaceRw, router_discovery_behaviour), 20);
         assert_eq!(offset_of!(InterfaceRw, metric), 28);
         assert_eq!(offset_of!(InterfaceRw, base_reachable_time), 32);
+        assert_eq!(offset_of!(InterfaceRw, retransmit_time), 36);
+        assert_eq!(offset_of!(InterfaceRw, path_mtu_discovery_timeout), 40);
         assert_eq!(offset_of!(InterfaceRw, dad_transmits), 44);
         assert_eq!(offset_of!(InterfaceRw, link_local_address_behavior), 48);
         assert_eq!(offset_of!(InterfaceRw, link_local_address_timeout), 52);
