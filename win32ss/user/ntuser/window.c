@@ -831,6 +831,8 @@ LRESULT co_UserFreeWindow(PWND Window,
 
    DefWndDestroySmallIcon2(Window);
 
+   IntLayeredFreeProp(Window);
+
    if (Window->PropListItems)
    {
       UserRemoveWindowProps(Window);

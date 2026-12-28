@@ -176,6 +176,8 @@ BOOL FASTCALL SetLayeredStatus(PWND pWnd, BYTE set);
 BOOL FASTCALL GetLayeredStatus(PWND pWnd);
 BOOL FASTCALL IntSetLayeredWindowAttributes(PWND pWnd, COLORREF crKey, BYTE bAlpha, DWORD dwFlags);
 BOOL FASTCALL IntLayeredIsInputTransparent(PWND pWnd);
+BOOL FASTCALL IntLayeredIsPointTransparent(PWND pWnd, LONG x, LONG y);
+VOID FASTCALL IntLayeredFreeProp(PWND pWnd);
 
 /************** INPUT CONTEXT **************/
 

@@ -4054,6 +4054,12 @@ co_WinPosSearchChildren(
         return NULL;
     }
 
+    /* see-through pixels of an UpdateLayeredWindow window */
+    if (IntLayeredIsPointTransparent(ScopeWin, Point->x, Point->y))
+    {
+        return NULL;
+    }
+
     if (!Ignore && (ScopeWin->style & WS_DISABLED))
     {   /* disabled child */
         if ((ScopeWin->style & (WS_POPUP|WS_CHILD)) == WS_CHILD) return NULL;

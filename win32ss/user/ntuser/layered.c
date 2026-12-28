@@ -19,7 +19,20 @@ typedef struct _LRD_PROP
    BYTE     UpdateLayered;
    BYTE     InputTransparent;
    DWORD    Flags;
+   PBYTE    HitMask;    /* UpdateLayeredWindow content: one bit per pixel, set where input passes through */
+   LONG     MaskWidth;
+   LONG     MaskHeight;
 } LRD_PROP, *PLRD_PROP;
+
+static VOID
+IntLayeredFreeHitMask(PLRD_PROP pLrdProp)
+{
+   if (pLrdProp->HitMask)
+      ExFreePoolWithTag(pLrdProp->HitMask, USERTAG_REDIRECT);
+   pLrdProp->HitMask = NULL;
+   pLrdProp->MaskWidth = 0;
+   pLrdProp->MaskHeight = 0;
+}
 
 static PLRD_PROP
 IntGetLayeredProp(PWND pWnd, BOOL Create)
@@ -51,6 +64,161 @@ IntLayeredIsInputTransparent(PWND pWnd)
    return pLrdProp && pLrdProp->InputTransparent;
 }
 
+/* Hit testing of a window drawn by UpdateLayeredWindow follows its shape: where its pixels are fully
+ * transparent (alpha 0) or match its color key, mouse input goes to the window underneath. */
+BOOL FASTCALL
+IntLayeredIsPointTransparent(PWND pWnd, LONG x, LONG y)
+{
+   PLRD_PROP pLrdProp;
+   LONG Width, Height, dx, dy;
+
+   if (!(pWnd->ExStyle & WS_EX_LAYERED))
+      return FALSE;
+   pLrdProp = UserGetProp(pWnd, AtomLayer, TRUE);
+   if (!pLrdProp || !pLrdProp->UpdateLayered || !pLrdProp->HitMask)
+      return FALSE;
+
+   Width = pWnd->rcWindow.right - pWnd->rcWindow.left;
+   Height = pWnd->rcWindow.bottom - pWnd->rcWindow.top;
+   dx = x - pWnd->rcWindow.left;
+   dy = y - pWnd->rcWindow.top;
+   if (Width <= 0 || Height <= 0 || dx < 0 || dy < 0 || dx >= Width || dy >= Height)
+      return FALSE;
+
+   /* The mask has the size of the content, which differs from the window under DPI virtualization. */
+   if (Width != pLrdProp->MaskWidth)
+      dx = (LONG)((LONGLONG)dx * pLrdProp->MaskWidth / Width);
+   if (Height != pLrdProp->MaskHeight)
+      dy = (LONG)((LONGLONG)dy * pLrdProp->MaskHeight / Height);
+   if (dx >= pLrdProp->MaskWidth || dy >= pLrdProp->MaskHeight)
+      return FALSE;
+
+   return (pLrdProp->HitMask[dy * ((pLrdProp->MaskWidth + 7) / 8) + dx / 8] >> (dx & 7)) & 1;
+}
+
+/* Builds or refreshes the hit mask from the UpdateLayeredWindow source. Full is the content size, Dirty
+ * the part being updated; both are relative to the window. Without a readable source the mask is
+ * dropped and the whole window takes input, as before. */
+static VOID
+IntLayeredUpdateHitMask(PWND pWnd, const UPDATELAYEREDWINDOWINFO *info, const RECT *Full, const RECT *Dirty)
+{
+   PLRD_PROP pLrdProp = IntGetLayeredProp(pWnd, FALSE);
+   BOOL PixelAlpha, ColorKey;
+   PDC pdc;
+   SURFOBJ *pso;
+   LONG Width, Height, Stride, x0, y0, x1, y1, SrcX, SrcY;
+   ULONG Key;
+
+   if (!pLrdProp)
+      return;
+   PixelAlpha = pLrdProp->PixelAlpha;
+   ColorKey = (pLrdProp->Flags & ULW_COLORKEY) != 0;
+   Width = Full->right - Full->left;
+   Height = Full->bottom - Full->top;
+   if ((!PixelAlpha && !ColorKey) || Width <= 0 || Height <= 0 || Width > 16384 || Height > 16384)
+   {
+      IntLayeredFreeHitMask(pLrdProp);
+      return;
+   }
+
+   pdc = DC_LockDc(info->hdcSrc);
+   if (!pdc)
+   {
+      IntLayeredFreeHitMask(pLrdProp);
+      return;
+   }
+   pso = pdc->dclevel.pSurface ? &pdc->dclevel.pSurface->SurfObj : NULL;
+   if (!pso || !pso->pvScan0 ||
+       !(pso->iBitmapFormat == BMF_32BPP || (!PixelAlpha && pso->iBitmapFormat == BMF_24BPP)))
+   {
+      DC_UnlockDc(pdc);
+      IntLayeredFreeHitMask(pLrdProp);
+      return;
+   }
+
+   Stride = (Width + 7) / 8;
+   if (!pLrdProp->HitMask || pLrdProp->MaskWidth != Width || pLrdProp->MaskHeight != Height)
+   {
+      IntLayeredFreeHitMask(pLrdProp);
+      pLrdProp->HitMask = ExAllocatePoolZero(PagedPool, Stride * Height, USERTAG_REDIRECT);
+      if (!pLrdProp->HitMask)
+      {
+         DC_UnlockDc(pdc);
+         return;
+      }
+      pLrdProp->MaskWidth = Width;
+      pLrdProp->MaskHeight = Height;
+      x0 = 0;
+      y0 = 0;
+      x1 = Width;
+      y1 = Height;
+   }
+   else
+   {
+      x0 = max(Dirty->left, 0);
+      y0 = max(Dirty->top, 0);
+      x1 = min(Dirty->right, Width);
+      y1 = min(Dirty->bottom, Height);
+   }
+
+   SrcX = info->pptSrc ? info->pptSrc->x : 0;
+   SrcY = info->pptSrc ? info->pptSrc->y : 0;
+   Key = (GetRValue(info->crKey) << 16) | (GetGValue(info->crKey) << 8) | GetBValue(info->crKey);
+
+   _SEH2_TRY
+   {
+      LONG x, y;
+
+      for (y = y0; y < y1; y++)
+      {
+         PBYTE MaskRow = pLrdProp->HitMask + y * Stride;
+         LONG sy = SrcY + y;
+         PBYTE SrcRow = (sy >= 0 && sy < pso->sizlBitmap.cy) ? (PBYTE)pso->pvScan0 + sy * pso->lDelta : NULL;
+
+         for (x = x0; x < x1; x++)
+         {
+            LONG sx = SrcX + x;
+            BOOL Transparent = FALSE;
+
+            if (SrcRow && sx >= 0 && sx < pso->sizlBitmap.cx)
+            {
+               ULONG Pixel;
+
+               if (pso->iBitmapFormat == BMF_32BPP)
+                  Pixel = ((PULONG)SrcRow)[sx];
+               else
+                  Pixel = SrcRow[sx * 3] | (SrcRow[sx * 3 + 1] << 8) | (SrcRow[sx * 3 + 2] << 16);
+               Transparent = (PixelAlpha && (Pixel >> 24) == 0) || (ColorKey && (Pixel & 0xFFFFFF) == Key);
+            }
+            if (Transparent)
+               MaskRow[x / 8] |= (BYTE)(1 << (x & 7));
+            else
+               MaskRow[x / 8] &= (BYTE)~(1 << (x & 7));
+         }
+      }
+   }
+   _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+   {
+      IntLayeredFreeHitMask(pLrdProp);
+   }
+   _SEH2_END;
+
+   DC_UnlockDc(pdc);
+}
+
+/* A destroyed window's properties are unlinked without their data: release the layered state here. */
+VOID FASTCALL
+IntLayeredFreeProp(PWND pWnd)
+{
+   PLRD_PROP pLrdProp = UserGetProp(pWnd, AtomLayer, TRUE);
+
+   if (!pLrdProp)
+      return;
+   UserRemoveProp(pWnd, AtomLayer, TRUE);
+   IntLayeredFreeHitMask(pLrdProp);
+   ExFreePoolWithTag(pLrdProp, USERTAG_REDIRECT);
+}
+
 BOOL FASTCALL
 GetLayeredStatus(PWND pWnd)
 {
@@ -74,6 +242,7 @@ SetLayeredStatus(PWND pWnd, BYTE set)
          pLrdProp->PixelAlpha = FALSE;
          pLrdProp->UpdateLayered = FALSE;
          pLrdProp->Flags = 0;
+         IntLayeredFreeHitMask(pLrdProp);
       }
       return TRUE;
    }
@@ -161,6 +330,7 @@ IntSetLayeredWindowAttributes(PWND pWnd,
       pLrdProp->PixelAlpha = FALSE;
       pLrdProp->UpdateLayered = FALSE;
       pLrdProp->is_Layered = 1;
+      IntLayeredFreeHitMask(pLrdProp);
       pLrdProp->InputTransparent = (dwFlags & LWA_ALPHA) && bAlpha == 0;
   
       if (!was_Layered || oldUpdateLayered)
@@ -256,7 +426,7 @@ IntUpdateLayeredWindowI( PWND pWnd,
    if (info->hdcSrc)
    {
       HDC hdc, hdcBuffer, hdcBlend;
-      RECT Rect;
+      RECT Rect, Full;
       BLENDFUNCTION blend = { AC_SRC_OVER, 0, 255, 0 };
       COLORREF color_key = (info->dwFlags & ULW_COLORKEY) ? info->crKey : CLR_INVALID;
       HBITMAP hOldBitmap, hbmSrc;
@@ -279,6 +449,7 @@ IntUpdateLayeredWindowI( PWND pWnd,
       }
 
       TRACE("H %d W %d\n",Rect.bottom - Rect.top,Rect.right - Rect.left);
+      Full = Rect;
 
       /* hdcDst names the screen the caller works for; it is not where the
        * bits go. They always go to the window itself, as on Windows: with
@@ -388,6 +559,8 @@ IntUpdateLayeredWindowI( PWND pWnd,
          EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
          ret = FALSE;
       }
+      if (ret)
+         IntLayeredUpdateHitMask(pWnd, info, &Full, &Rect);
    }
    else
    {
