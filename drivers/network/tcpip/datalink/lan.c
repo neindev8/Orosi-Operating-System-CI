@@ -537,18 +537,21 @@ VOID NTAPI ProtocolReceive(
             }
 
             FrameSize = NET_BUFFER_DATA_LENGTH(NetBuffer);
-            if (FrameSize <= Adapter->HeaderSize) {
+            if (FrameSize <= Adapter->HeaderSize || FrameSize < Adapter->PeekSize) {
                 TI_DbgPrint(DEBUG_DATALINK, ("Runt frame received.\n"));
                 continue;
             }
 
-            HeaderBuffer = NdisGetDataBuffer(NetBuffer, Adapter->HeaderSize, &HeaderStorage, 1, 0);
+            /* Enough to type the frame, which on a medium with no header
+             * is not the header size: that is zero, and asking for zero
+             * bytes yields nothing to look at. */
+            HeaderBuffer = NdisGetDataBuffer(NetBuffer, Adapter->PeekSize, &HeaderStorage, 1, 0);
             if (!HeaderBuffer)
                 continue;
 
             NdisStatus = LanGetFrameType(Adapter->Media,
                                          HeaderBuffer,
-                                         Adapter->HeaderSize,
+                                         Adapter->PeekSize,
                                          NdisFrameType,
                                          &PacketType);
             if (NdisStatus != NDIS_STATUS_SUCCESS) {
@@ -1083,6 +1086,7 @@ VOID LANTransmit(
     PETH_HEADER EHeader;
     PCHAR Data, OldData;
     UINT Size, OldSize;
+    ULONG FrameType;
     PLAN_ADAPTER Adapter = (PLAN_ADAPTER)Context;
     PNET_BUFFER_LIST Nbl;
     PMDL Mdl;
@@ -1175,10 +1179,43 @@ VOID LANTransmit(
             }
             break;
 
+        case NdisMediumIP:
+            /* Nothing to write in front of the datagram. */
+            if (Type == LAN_PROTO_ARP) {
+                /* A medium with no addresses has nothing to resolve, so
+                 * this should never have been asked for. Dropping it is
+                 * better than handing a miniport a frame it cannot mean. */
+                TI_DbgPrint(MIN_TRACE, ("ARP on a medium with no addresses.\n"));
+                NdisFreeNetBufferList(Nbl);
+                NdisFreeMdl(Mdl);
+                ExFreePoolWithTag(Data, PACKET_BUFFER_TAG);
+                LanSendDone(Adapter);
+                return;
+            }
+            break;
+
         default:
             /* FIXME: Support other medias */
             break;
     }
+
+    /* Tell the miniport what this frame is. On a medium that writes no
+     * header this is the only thing that says so. */
+    switch (Type) {
+        case LAN_PROTO_IPv4:
+            FrameType = ETYPE_IPv4;
+            break;
+        case LAN_PROTO_IPv6:
+            FrameType = ETYPE_IPv6;
+            break;
+        case LAN_PROTO_ARP:
+            FrameType = ETYPE_ARP;
+            break;
+        default:
+            FrameType = 0;
+            break;
+    }
+    NET_BUFFER_LIST_INFO(Nbl, NetBufferListFrameType) = (PVOID)(ULONG_PTR)FrameType;
 
 	TI_DbgPrint( MID_TRACE, ("LinkAddress: %x\n", LinkAddress));
 	if( LinkAddress ) {
@@ -1621,9 +1658,23 @@ NDIS_STATUS LANRegisterAdapter(
 
     TI_DbgPrint(DEBUG_DATALINK, ("Called.\n"));
 
-    if (BindParameters->MediaType != NdisMedium802_3 ||
-        BindParameters->MacAddressLength != IEEE_802_ADDR_LENGTH)
-        return NDIS_STATUS_UNSUPPORTED_MEDIA;
+    switch (BindParameters->MediaType)
+    {
+        case NdisMedium802_3:
+            if (BindParameters->MacAddressLength != IEEE_802_ADDR_LENGTH)
+                return NDIS_STATUS_UNSUPPORTED_MEDIA;
+            break;
+
+        case NdisMediumIP:
+            /* No link layer here, so no link layer address. A miniport
+             * reporting one is not describing this medium. */
+            if (BindParameters->MacAddressLength != 0)
+                return NDIS_STATUS_UNSUPPORTED_MEDIA;
+            break;
+
+        default:
+            return NDIS_STATUS_UNSUPPORTED_MEDIA;
+    }
 
     IF = ExAllocatePoolWithTag(NonPagedPool, sizeof(LAN_ADAPTER), LAN_ADAPTER_TAG);
     if (!IF) {
@@ -1660,8 +1711,12 @@ NDIS_STATUS LANRegisterAdapter(
         return NDIS_STATUS_RESOURCES;
     }
 
-    /* Initialize array with media IDs we support */
+    /* Initialize array with media IDs we support. NDIS matches the
+     * miniport's medium against this and fails the open itself when
+     * nothing matches, so a medium missing here never reaches the
+     * checks below. */
     MediaArray[MEDIA_ETH] = NdisMedium802_3;
+    MediaArray[MEDIA_IP] = NdisMediumIP;
 
     RtlZeroMemory(&OpenParameters, sizeof(OpenParameters));
     OpenParameters.Header.Type = NDIS_OBJECT_TYPE_OPEN_PARAMETERS;
@@ -1703,10 +1758,31 @@ NDIS_STATUS LANRegisterAdapter(
         IF->BCastOffset     = BCAST_ETH_OFFSET;
         IF->HeaderSize      = sizeof(ETH_HEADER);
         IF->MinFrameSize    = 60;
+        IF->PeekSize        = sizeof(ETH_HEADER);
         IF->PacketFilter    =
             NDIS_PACKET_TYPE_BROADCAST |
             NDIS_PACKET_TYPE_DIRECTED  |
             NDIS_PACKET_TYPE_MULTICAST;
+        break;
+
+    case NdisMediumIP:
+        /* No link layer at all: no address to hold, no header to add or
+         * strip, and no frame short enough to need padding out. */
+        IF->HWAddressLength = 0;
+        IF->HeaderSize      = 0;
+        IF->MinFrameSize    = 0;
+        /* The version nibble is all a frame with no header carries that
+         * says what the frame is. */
+        IF->PeekSize        = sizeof(UCHAR);
+        /* A test that can never match. Nothing on this medium is
+         * addressed to a group, and there is no header byte to test.
+         * (Nothing reads these three today; they are set so that a
+         * reader who starts to does not inherit the Ethernet answer.) */
+        IF->BCastMask       = 0;
+        IF->BCastCheck      = 1;
+        IF->BCastOffset     = 0;
+        /* Only what is addressed to us, because there is nothing else. */
+        IF->PacketFilter    = NDIS_PACKET_TYPE_DIRECTED;
         break;
 
     default:
@@ -1716,8 +1792,9 @@ NDIS_STATUS LANRegisterAdapter(
         return NDIS_STATUS_NOT_SUPPORTED;
     }
 
-    /* Get current hardware address */
-    RtlCopyMemory(IF->HWAddress, BindParameters->CurrentMacAddress, IF->HWAddressLength);
+    /* Get current hardware address, where the medium has one */
+    if (IF->HWAddressLength != 0)
+        RtlCopyMemory(IF->HWAddress, BindParameters->CurrentMacAddress, IF->HWAddressLength);
 
     /* Bind adapter to IP layer */
     if( !BindAdapter(IF, BindParameters) ) {

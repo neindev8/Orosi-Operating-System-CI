@@ -11,8 +11,9 @@
 
 /* Media we support */
 #define MEDIA_ETH 0
+#define MEDIA_IP  1
 
-#define MAX_MEDIA 1
+#define MAX_MEDIA 2
 
 /* Max packets queued for a single adapter */
 #define IP_MAX_RECV_BACKLOG 0x20
@@ -41,6 +42,7 @@ typedef struct LAN_ADAPTER {
     UCHAR BCastMask;                        /* Mask for checking broadcast */
     UCHAR BCastCheck;                       /* Value to check against */
     UCHAR BCastOffset;                      /* Offset in frame to check against */
+    UINT PeekSize;                          /* Leading bytes needed to type a frame */
     UCHAR HeaderSize;                       /* Size of link-level header */
     UINT MTU;                               /* Maximum Transfer Unit */
     UINT MinFrameSize;                      /* Minimum frame size in bytes */
