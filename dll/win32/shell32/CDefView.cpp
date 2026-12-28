@@ -8095,7 +8095,7 @@ INT CDefView::GetThumbnailSize()
     {
         case FVM_ICON:
             size = m_IconSize > 0 ? m_IconSize : GetSystemMetrics(SM_CXICON);
-            if (size < 48)
+            if (size < (IsDesktop() ? 32 : 48))
                 return 0;
             break;
         case FVM_THUMBNAIL:
