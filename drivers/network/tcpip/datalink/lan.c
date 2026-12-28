@@ -113,44 +113,6 @@ NDIS_STATUS NDISCall(
     return NdisStatus;
 }
 
-NDIS_STATUS
-GetPacketTypeFromHeaderBuffer(PLAN_ADAPTER Adapter,
-                              PVOID HeaderBuffer,
-                              ULONG HeaderBufferSize,
-                              PULONG PacketType)
-{
-    PETH_HEADER EthHeader = HeaderBuffer;
-
-    if (HeaderBufferSize < Adapter->HeaderSize)
-    {
-        TI_DbgPrint(DEBUG_DATALINK, ("Runt frame (size %d).\n", HeaderBufferSize));
-        return NDIS_STATUS_NOT_ACCEPTED;
-    }
-
-    switch (Adapter->Media)
-    {
-        case NdisMedium802_3:
-            /* Ethernet and IEEE 802.3 frames can be distinguished by
-               looking at the IEEE 802.3 length field. This field is
-               less than or equal to 1500 for a valid IEEE 802.3 frame
-               and larger than 1500 is it's a valid EtherType value.
-               See RFC 1122, section 2.3.3 for more information */
-
-            *PacketType = EthHeader->EType;
-            break;
-
-        default:
-            TI_DbgPrint(MIN_TRACE, ("Unsupported media.\n"));
-
-            /* FIXME: Support other medias */
-            return NDIS_STATUS_NOT_ACCEPTED;
-    }
-
-    TI_DbgPrint(DEBUG_DATALINK, ("EtherType (0x%X).\n", *PacketType));
-
-    return NDIS_STATUS_SUCCESS;
-}
-
 VOID FreeAdapter(
     PLAN_ADAPTER Adapter)
 /*
@@ -559,9 +521,12 @@ VOID NTAPI ProtocolReceive(
     ETH_HEADER HeaderStorage;
     PVOID HeaderBuffer;
     ULONG FrameSize;
+    ULONG NdisFrameType;
 
     for (Nbl = NetBufferLists; Nbl; Nbl = NET_BUFFER_LIST_NEXT_NBL(Nbl))
     {
+        NdisFrameType = (ULONG)(ULONG_PTR)NET_BUFFER_LIST_INFO(Nbl, NetBufferListFrameType);
+
         for (NetBuffer = NET_BUFFER_LIST_FIRST_NB(Nbl);
              NetBuffer;
              NetBuffer = NET_BUFFER_NEXT_NB(NetBuffer))
@@ -581,12 +546,15 @@ VOID NTAPI ProtocolReceive(
             if (!HeaderBuffer)
                 continue;
 
-            NdisStatus = GetPacketTypeFromHeaderBuffer(Adapter,
-                                                       HeaderBuffer,
-                                                       Adapter->HeaderSize,
-                                                       &PacketType);
-            if (NdisStatus != NDIS_STATUS_SUCCESS)
+            NdisStatus = LanGetFrameType(Adapter->Media,
+                                         HeaderBuffer,
+                                         Adapter->HeaderSize,
+                                         NdisFrameType,
+                                         &PacketType);
+            if (NdisStatus != NDIS_STATUS_SUCCESS) {
+                TI_DbgPrint(DEBUG_DATALINK, ("Frame of no known type.\n"));
                 continue;
+            }
 
             PacketSize = FrameSize - Adapter->HeaderSize;
 
@@ -1506,12 +1474,13 @@ BOOLEAN BindAdapter(
                           sizeof(ULONG));
     if (NdisStatus != NDIS_STATUS_SUCCESS) {
         TI_DbgPrint(DEBUG_DATALINK, ("Could not set lookahead buffer size (0x%X).\n", NdisStatus));
-        return FALSE;
+        if (LanIsOidFailureFatal(Adapter->Media, OID_GEN_CURRENT_LOOKAHEAD))
+            return FALSE;
     }
 
     /* Addresses can be assigned and packets sent before the first media
      * connect indication, so the interface needs its MTU from the start. */
-    Adapter->MTU = BindParameters->MtuSize;
+    Adapter->MTU = LanGetIpMtu(Adapter->Media, BindParameters->MtuSize);
     if (Adapter->MTU == 0) {
         TI_DbgPrint(MIN_TRACE, ("Could not obtain a valid MTU (%u).\n", Adapter->MTU));
         return FALSE;

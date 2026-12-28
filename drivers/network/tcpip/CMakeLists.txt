@@ -21,6 +21,7 @@ spec2def(tcpip.sys tcpip.spec)
 list(APPEND SOURCE
     chew/workqueue.c
     datalink/lan.c
+    datalink/lanmedia.c
     tcpip/ainfo.c
     tcpip/buffer.c
     tcpip/cinfo.c

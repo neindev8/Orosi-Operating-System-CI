@@ -7,30 +7,12 @@
 
 #pragma once
 
+#include "lanmedia.h"
+
 /* Media we support */
 #define MEDIA_ETH 0
 
 #define MAX_MEDIA 1
-
-#define IEEE_802_ADDR_LENGTH 6
-
-/* Ethernet header layout */
-typedef struct ETH_HEADER {
-    UCHAR DstAddr[IEEE_802_ADDR_LENGTH]; /* Destination MAC address */
-    UCHAR SrcAddr[IEEE_802_ADDR_LENGTH]; /* Source MAC address */
-    USHORT EType;                        /* Ethernet protocol type */
-} ETH_HEADER, *PETH_HEADER;
-
-#define MAX_MEDIA_ETH sizeof(ETH_HEADER)
-
-/* Broadcast masks */
-#define BCAST_ETH_MASK 0x01
-
-/* Broadcast values to check against */
-#define BCAST_ETH_CHECK 0x01
-
-/* Offset of broadcast address */
-#define BCAST_ETH_OFFSET 0x00
 
 /* Max packets queued for a single adapter */
 #define IP_MAX_RECV_BACKLOG 0x20
@@ -83,12 +65,6 @@ typedef struct LAN_ADAPTER {
 
 /* Size of out lookahead buffer */
 #define LOOKAHEAD_SIZE  128
-
-/* Ethernet types. We swap constants so we can compare values at runtime
-   without swapping them there */
-#define ETYPE_IPv4 WH2N(0x0800)
-#define ETYPE_IPv6 WH2N(0x86DD)
-#define ETYPE_ARP  WH2N(0x0806)
 
 /* Protocols */
 #define LAN_PROTO_IPv4 0x0000 /* Internet Protocol version 4 */
