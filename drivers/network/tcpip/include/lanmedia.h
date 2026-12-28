@@ -40,6 +40,11 @@ typedef struct ETH_HEADER {
 #define ETYPE_IPv6 LAN_H2N16(0x86DD)
 #define ETYPE_ARP  LAN_H2N16(0x0806)
 
+/* No IP datagram can be larger than its header can describe, whatever MTU a
+   miniport reports. The MTU an interface actually uses is normally set well
+   below this from user mode; this is only the ceiling. */
+#define LAN_MAX_IP_MTU 65535
+
 /* Derive the frame type of a received frame. A medium that carries the type
    in a frame header is read from FrameData; on a medium that carries no
    header, NdisFrameType is what the miniport reported alongside the frame,
