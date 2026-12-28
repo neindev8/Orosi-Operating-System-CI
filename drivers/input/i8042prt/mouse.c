@@ -286,6 +286,9 @@ i8042MouDpcRoutine(
 	DeviceExtension = DeferredContext;
 	PortDeviceExtension = DeviceExtension->Common.PortDeviceExtension;
 
+	/* Before the timeout cases below, which can return early */
+	i8042PacketDpc(PortDeviceExtension);
+
 	switch (DeviceExtension->MouseTimeoutState)
 	{
 		case TimeoutStart:
@@ -319,8 +322,6 @@ i8042MouDpcRoutine(
 		default:
 			;/* nothing, don't want a warning */
 	}
-
-	i8042PacketDpc(PortDeviceExtension);
 
 	/* Should be unlikely */
 	if (!DeviceExtension->MouseComplete)
