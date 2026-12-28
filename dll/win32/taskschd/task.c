@@ -7613,11 +7613,35 @@ static inline BOOL is_variant_null(const VARIANT *var)
           (V_VT(var) == VT_BSTR && (V_BSTR(var) == NULL || !*V_BSTR(var)));
 }
 
+static BOOL wait_schedsvc_running(SC_HANDLE service)
+{
+    SERVICE_STATUS_PROCESS status;
+    ULONGLONG start_time = GetTickCount64();
+    DWORD dummy;
+
+    for (;;)
+    {
+        if (!QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, (BYTE *)&status, sizeof(status), &dummy))
+        {
+            WARN("failed to query scheduler status (%lu)\n", GetLastError());
+            return FALSE;
+        }
+
+        if (status.dwCurrentState == SERVICE_RUNNING) return TRUE;
+        if (status.dwCurrentState != SERVICE_START_PENDING || GetTickCount64() - start_time > 30000)
+        {
+            WARN("scheduler failed to start %lu\n", status.dwCurrentState);
+            return FALSE;
+        }
+        Sleep(1000);
+    }
+}
+
 static HRESULT start_schedsvc(void)
 {
     SC_HANDLE scm, service;
     SERVICE_STATUS_PROCESS status;
-    ULONGLONG start_time;
+    DWORD dummy;
     HRESULT hr = SCHED_E_SERVICE_NOT_RUNNING;
 
     TRACE("Trying to start Schedule service\n");
@@ -7625,43 +7649,36 @@ static HRESULT start_schedsvc(void)
     scm = OpenSCManagerW(NULL, NULL, 0);
     if (!scm) return SCHED_E_SERVICE_NOT_INSTALLED;
 
-    service = OpenServiceW(scm, L"Schedule", SERVICE_START | SERVICE_QUERY_STATUS);
+    /* Any user may connect to a running scheduler; only starting it needs
+     * SERVICE_START, which a standard user does not get. */
+    service = OpenServiceW(scm, L"Schedule", SERVICE_QUERY_STATUS);
     if (service)
     {
-        if (StartServiceW(service, 0, NULL) || GetLastError() == ERROR_SERVICE_ALREADY_RUNNING)
-        {
-            start_time = GetTickCount64();
-            do
-            {
-                DWORD dummy;
-
-                if (!QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, (BYTE *)&status, sizeof(status), &dummy))
-                {
-                    WARN("failed to query scheduler status (%lu)\n", GetLastError());
-                    break;
-                }
-
-                if (status.dwCurrentState == SERVICE_RUNNING)
-                {
-                    hr = S_OK;
-                    break;
-                }
-
-                if (GetTickCount64() - start_time > 30000) break;
-                Sleep(1000);
-
-            } while (status.dwCurrentState == SERVICE_START_PENDING);
-
-            if (status.dwCurrentState != SERVICE_RUNNING)
-                WARN("scheduler failed to start %lu\n", status.dwCurrentState);
-        }
-        else
-            WARN("failed to start scheduler service (%lu)\n", GetLastError());
-
+        if (QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, (BYTE *)&status, sizeof(status), &dummy) &&
+            status.dwCurrentState == SERVICE_RUNNING)
+            hr = S_OK;
         CloseServiceHandle(service);
     }
     else
         WARN("failed to open scheduler service (%lu)\n", GetLastError());
+
+    if (hr != S_OK)
+    {
+        service = OpenServiceW(scm, L"Schedule", SERVICE_START | SERVICE_QUERY_STATUS);
+        if (service)
+        {
+            if (StartServiceW(service, 0, NULL) || GetLastError() == ERROR_SERVICE_ALREADY_RUNNING)
+            {
+                if (wait_schedsvc_running(service)) hr = S_OK;
+            }
+            else
+                WARN("failed to start scheduler service (%lu)\n", GetLastError());
+
+            CloseServiceHandle(service);
+        }
+        else
+            WARN("failed to open scheduler service to start it (%lu)\n", GetLastError());
+    }
 
     CloseServiceHandle(scm);
     return hr;
