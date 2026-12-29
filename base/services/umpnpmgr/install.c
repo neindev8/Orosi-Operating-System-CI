@@ -131,6 +131,43 @@ typedef enum _DEVICE_INSTALL_STATE
 } DEVICE_INSTALL_STATE;
 
 
+/* The kernel driver database can configure a device whose service no install ever created */
+static BOOL
+DeviceServiceExists(HKEY DeviceKey)
+{
+    WCHAR Service[MAX_PATH];
+    WCHAR Path[MAX_PATH + 40];
+    DWORD Size = sizeof(Service) - sizeof(WCHAR);
+    DWORD Type;
+    HKEY ServiceKey;
+
+    if (RegQueryValueExW(DeviceKey, L"Service", NULL, &Type, (PBYTE)Service, &Size) != ERROR_SUCCESS ||
+        Type != REG_SZ || Size < sizeof(WCHAR))
+    {
+        return TRUE;
+    }
+    Service[Size / sizeof(WCHAR)] = UNICODE_NULL;
+    if (!Service[0])
+        return TRUE;
+
+    wcscpy(Path, L"SYSTEM\\CurrentControlSet\\Services\\");
+    wcscat(Path, Service);
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, Path, 0, KEY_QUERY_VALUE, &ServiceKey) != ERROR_SUCCESS)
+        return FALSE;
+
+    RegCloseKey(ServiceKey);
+    return TRUE;
+}
+
+static BOOL
+DeviceInstallHasFailed(HKEY DeviceKey)
+{
+    DWORD Value, Size = sizeof(Value);
+
+    return RegQueryValueExW(DeviceKey, L"ConfigFlags", NULL, NULL, (PBYTE)&Value, &Size) == ERROR_SUCCESS &&
+           (Value & CONFIGFLAG_FAILEDINSTALL);
+}
+
 /*
  * Return the installation state of a device instance. A newly enumerated PDO
  * may already have a persistent driver installation but still be waiting for
@@ -181,6 +218,12 @@ GetDeviceInstallState(PCWSTR DeviceInstance)
                          NULL) == ERROR_SUCCESS)
     {
         State = DeviceStartRequired;
+
+        if (!DeviceServiceExists(DeviceKey) && !DeviceInstallHasFailed(DeviceKey))
+        {
+            State = DeviceInstallRequired;
+            goto done;
+        }
 
         if (StatusResult == CR_SUCCESS &&
             ((DeviceStatus & DN_STARTED) ||
