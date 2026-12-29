@@ -132,11 +132,66 @@ static void TestCreate(void)
     RemoveDirectoryA(Dir);
 }
 
+/* The output without its carriage returns */
+static void StripCr(char *Text)
+{
+    char *To = Text;
+
+    for (; *Text; Text++)
+        if (*Text != '\r')
+            *To++ = *Text;
+    *To = 0;
+}
+
+/* /format:csv as on Windows 11 26100: an empty line, "Node," and the property names, then one line per instance that starts with the computer name; no
+   line end after the last one */
+static void TestCsv(void)
+{
+    char *Text, Node[MAX_COMPUTERNAME_LENGTH + 2], Expected[64];
+    DWORD ExitCode, Size = MAX_COMPUTERNAME_LENGTH + 1;
+    size_t Length;
+
+    if (!GetComputerNameA(Node, &Size))
+    {
+        skip("GetComputerNameA failed with %lu\n", GetLastError());
+        return;
+    }
+    if (RunWmic("os get caption,version /format:csv", &Text, &ExitCode))
+    {
+        StripCr(Text);
+        ok(ExitCode == 0, "csv: wmic exit code %lu\n", ExitCode);
+        ok(!strncmp(Text, "\nNode,Caption,Version\n", 22), "csv: header is '%.40s'\n", Text);
+        sprintf(Expected, "\nNode,Caption,Version\n%s,", Node);
+        ok(!strncmp(Text, Expected, strlen(Expected)), "csv: the line does not start with %s\n", Node);
+        Length = strlen(Text);
+        ok(Length > 0 && Text[Length - 1] != '\n', "csv: a line end after the last line\n");
+        ok(strstr(Text, "Invalid") == NULL, "csv: '%s'\n", Text);
+        free(Text);
+    }
+    /* the quoted form, which the command line parser unquotes */
+    if (RunWmic("os get caption /format:\"csv\"", &Text, &ExitCode))
+    {
+        StripCr(Text);
+        ok(!strncmp(Text, "\nNode,Caption\n", 14), "csv quoted: header is '%.40s'\n", Text);
+        free(Text);
+    }
+    if (RunWmic("process where \"name='no-such-process.exe'\" get name /format:csv", &Text, &ExitCode))
+    {
+        StripCr(Text);
+        ok(ExitCode == 0, "csv none: wmic exit code %lu\n", ExitCode);
+        ok(strstr(Text, "No Instance(s) Available.") != NULL, "csv none: no 'No Instance(s) Available.'\n");
+        Length = strlen(Text);
+        ok(Length >= 6 && !strcmp(Text + Length - 6, "\nNode,"), "csv none: does not end with an empty header\n");
+        free(Text);
+    }
+}
+
 START_TEST(wmic)
 {
     /* Reason (documented: Win32_Process.Terminate(uint32 Reason)) becomes the exit code */
     TestTerminate("", 0);
     TestTerminate("7", 7);
     TestNoInstance();
+    TestCsv();
     TestCreate();
 }
