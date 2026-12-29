@@ -514,6 +514,9 @@ DnsCancelQuery(PDNS_QUERY_CANCEL pCancelHandle)
     }
 }
 
+static DNS_STATUS QueryLocalName(LPCWSTR Name, WORD Type, PDNS_RECORD *Result);
+static DNS_STATUS QueryHostsFile(LPCWSTR Name, WORD Type, PDNS_RECORD *Result);
+
 DNS_STATUS WINAPI
 DnsQueryEx(PDNS_QUERY_REQUEST pQueryRequest,
            PDNS_QUERY_RESULT pQueryResults,
@@ -524,16 +527,29 @@ DnsQueryEx(PDNS_QUERY_REQUEST pQueryRequest,
 
     if (pQueryRequest == NULL || pQueryResults == NULL)
         return ERROR_INVALID_PARAMETER;
-    if (pQueryRequest->Version != DNS_QUERY_REQUEST_VERSION1 || pQueryResults->Version != DNS_QUERY_RESULTS_VERSION1)
+    /* Windows 11 takes request versions 1 and 2 and results version 1 only */
+    if (pQueryRequest->Version < DNS_QUERY_REQUEST_VERSION1 || pQueryRequest->Version > 2 ||
+        pQueryResults->Version != DNS_QUERY_RESULTS_VERSION1)
         return ERROR_INVALID_PARAMETER;
     if (pQueryRequest->QueryName == NULL)
-        return ERROR_INVALID_PARAMETER;
-    if (pQueryRequest->InterfaceIndex != 0)
         return ERROR_INVALID_PARAMETER;
     if ((pQueryRequest->pDnsServerList != NULL) &&
         ((pQueryRequest->pDnsServerList->AddrCount == 0) ||
          (pQueryRequest->pDnsServerList->AddrCount > DNS_MAX_SERVERS)))
         return ERROR_INVALID_PARAMETER;
+    if (pQueryRequest->pDnsServerList != NULL)
+    {
+        ULONG i;
+
+        /* Windows 11 refuses a server address that names a port: the port is always 53 */
+        for (i = 0; i < pQueryRequest->pDnsServerList->AddrCount; i++)
+        {
+            const SOCKADDR_INET *Address = (const SOCKADDR_INET *)pQueryRequest->pDnsServerList->AddrArray[i].MaxSa;
+
+            if (Address->Ipv4.sin_port != 0)
+                return ERROR_INVALID_PARAMETER;
+        }
+    }
 
     if (pQueryRequest->pQueryCompletionCallback == NULL)
     {
@@ -560,6 +576,25 @@ DnsQueryEx(PDNS_QUERY_REQUEST pQueryRequest,
         pQueryResults->pQueryRecords = Records;
         pQueryResults->Reserved = NULL;
         return Status;
+    }
+
+    /* A name the hosts file or the cache answers completes at once, without a completion routine call */
+    if (pQueryRequest->pDnsServerList == NULL)
+    {
+        PDNS_RECORD Local = NULL;
+        DNS_STATUS LocalStatus = QueryLocalName(pQueryRequest->QueryName, pQueryRequest->QueryType, &Local);
+
+        if (LocalStatus == ERROR_FILE_NOT_FOUND && !(pQueryRequest->QueryOptions & DNS_QUERY_WIRE_ONLY))
+            LocalStatus = QueryHostsFile(pQueryRequest->QueryName, pQueryRequest->QueryType, &Local);
+        if (LocalStatus == ERROR_SUCCESS)
+        {
+            pQueryResults->Version = DNS_QUERY_RESULTS_VERSION1;
+            pQueryResults->QueryStatus = ERROR_SUCCESS;
+            pQueryResults->QueryOptions = pQueryRequest->QueryOptions;
+            pQueryResults->pQueryRecords = Local;
+            pQueryResults->Reserved = NULL;
+            return ERROR_SUCCESS;
+        }
     }
 
     Op = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Op));
