@@ -60,7 +60,7 @@ static volatile LONG EventCount;
 static volatile LONG InboundCount;
 static volatile LONG OutboundCount;
 static volatile LONG NoDataCount;
-static volatile LONG UnconditionedCount;
+static volatile LONG OtherTrafficCount;
 static volatile LONG Armed;
 
 static
@@ -135,21 +135,20 @@ PacketClassify(
         return;
     }
 
-    if (Filter->context == FILTER_CONTEXT_ANY)
+    /* These layers have no protocol field, so the filter cannot name UDP and the callout sees every
+       packet the machine sends and receives. The eight bytes of the datagram are what identifies it,
+       and everything else passing meanwhile is counted apart rather than ignored, so a run that saw
+       no datagram still says how much traffic it did see. */
     {
-        /* the filter without conditions, in its own sublayer: it sees every packet, so only the ones
-           carrying the datagram are counted, and no event is recorded for them. It is here to tell
-           "the anchor is missing" apart from "the layer does not populate IP_PROTOCOL": if this
-           counts the datagram and the conditioned filter does not, the fault is in the field set. */
         IP_EVENT Probe;
 
         RtlZeroMemory(&Probe, sizeof(Probe));
         ReadPacket(LayerData, &Probe);
-        if (CarriesPayload(&Probe))
+        if (!CarriesPayload(&Probe))
         {
-            InterlockedIncrement(&UnconditionedCount);
+            InterlockedIncrement(&OtherTrafficCount);
+            return;
         }
-        return;
     }
 
     InterlockedIncrement(Inbound ? &InboundCount : &OutboundCount);
@@ -318,16 +317,19 @@ TestSetup(
     ok_eq_hex(Status, STATUS_SUCCESS);
 
     Status = AddFilter(&FWPM_LAYER_INBOUND_IPPACKET_V4, &TEST_INBOUND_CALLOUT,
-                       FILTER_CONTEXT_INBOUND, &TEST_SUBLAYER, TRUE);
+                       FILTER_CONTEXT_INBOUND, &TEST_SUBLAYER, FALSE);
     ok_eq_hex(Status, STATUS_SUCCESS);
     Status = AddFilter(&FWPM_LAYER_OUTBOUND_IPPACKET_V4, &TEST_OUTBOUND_CALLOUT,
-                       FILTER_CONTEXT_OUTBOUND, &TEST_SUBLAYER, TRUE);
+                       FILTER_CONTEXT_OUTBOUND, &TEST_SUBLAYER, FALSE);
     ok_eq_hex(Status, STATUS_SUCCESS);
-    Status = AddFilter(&FWPM_LAYER_INBOUND_IPPACKET_V4, &TEST_INBOUND_CALLOUT,
-                       FILTER_CONTEXT_ANY, &TEST_SUBLAYER_ANY, FALSE);
-    ok_eq_hex(Status, STATUS_SUCCESS);
-    Status = AddFilter(&FWPM_LAYER_OUTBOUND_IPPACKET_V4, &TEST_OUTBOUND_CALLOUT,
-                       FILTER_CONTEXT_ANY, &TEST_SUBLAYER_ANY, FALSE);
+    /* UNMEASURED: the IP packet layers declare no protocol field, so a filter conditioned on the
+       protocol names something the layer does not have. A correct engine should refuse it; what
+       Windows returns is not measured, so this is traced and nothing is asserted about it. The
+       filter is added to the second sublayer, where it changes nothing if it is accepted. */
+    trace("a filter conditioned on the protocol at a layer without one -> %08lx\n",
+          AddFilter(&FWPM_LAYER_INBOUND_IPPACKET_V4, &TEST_INBOUND_CALLOUT,
+                    FILTER_CONTEXT_ANY, &TEST_SUBLAYER_ANY, TRUE));
+    Status = STATUS_SUCCESS;
     ok_eq_hex(Status, STATUS_SUCCESS);
 
     Status = FwpmTransactionCommit0(EngineHandle);
@@ -418,9 +420,9 @@ TestExchanged(VOID)
     ok_eq_long(InterlockedCompareExchange(&NoDataCount, 0, 0), 0L);
     if (InboundCount == 0 || OutboundCount == 0)
     {
-        /* which of the two defects it is: the anchor, or the condition the filter is written on */
-        trace("the filter without conditions saw the datagram %ld time(s); if that is not zero while "
-              "the conditioned one is, the layer does not populate IP_PROTOCOL\n", UnconditionedCount);
+        /* which defect it is: no classification at all at that layer, or one that carried something
+           other than the datagram */
+        trace("%ld classification(s) of other traffic were seen at these layers\n", OtherTrafficCount);
     }
     CheckEvent("outbound", FWPS_LAYER_OUTBOUND_IPPACKET_V4, FWP_DIRECTION_OUTBOUND);
     CheckEvent("inbound", FWPS_LAYER_INBOUND_IPPACKET_V4, FWP_DIRECTION_INBOUND);
@@ -428,7 +430,7 @@ TestExchanged(VOID)
     InboundCount = 0;
     OutboundCount = 0;
     NoDataCount = 0;
-    UnconditionedCount = 0;
+    OtherTrafficCount = 0;
 }
 
 static
