@@ -190,7 +190,7 @@
 @ stdcall FwpsCalloutRegister2(ptr ptr ptr) netio.FwpsCalloutRegister2
 @ stub FwpsCalloutRegisterWithoutDevice0
 @ stub FwpsCancelEndpointDeleteNotification0
-@ stub FwpsClassifyOptionSet0
+@ stdcall FwpsClassifyOptionSet0(ptr long ptr) netio.FwpsClassifyOptionSet0
 @ stdcall FwpsCloneStreamData0(ptr ptr ptr long ptr) netio.FwpsCloneStreamData0
 @ stdcall FwpsCompleteClassify0(int64 long ptr) netio.FwpsCompleteClassify0
 @ stdcall FwpsCompleteOperation0(ptr ptr) netio.FwpsCompleteOperation0
@@ -204,7 +204,7 @@
 @ stdcall FwpsFlowRemoveContext0(int64 long long) netio.FwpsFlowRemoveContext0
 @ stub FwpsForceReclassifyLayer0
 @ stub FwpsFreeMemory0
-@ stub FwpsGetPacketListSecurityInformation0
+@ stdcall FwpsGetPacketListSecurityInformation0(ptr long ptr) netio.FwpsGetPacketListSecurityInformation0
 @ stub FwpsIPSecGetPacketListSecurityInformation
 @ stub FwpsInjectForwardAsync0
 @ stub FwpsInjectMacReceiveAsync0

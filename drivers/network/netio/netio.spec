@@ -103,6 +103,8 @@
 @ stdcall WfpShimEndpointClosed(int64)
 @ stdcall WfpShimStreamActive()
 @ stdcall WfpShimEstablishFlow(ptr)
+@ stdcall FwpsClassifyOptionSet0(ptr long ptr)
+@ stdcall FwpsGetPacketListSecurityInformation0(ptr long ptr)
 @ stdcall WfpShimPacketActive()
 @ stdcall WfpShimClassifyPacket(ptr)
 @ stdcall WfpShimClassifyStream(int64 long ptr long)

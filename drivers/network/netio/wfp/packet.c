@@ -372,6 +372,90 @@ FwpsInjectionHandleDestroy0(
     return STATUS_SUCCESS;
 }
 
+/* What a callout may tell the engine about the traffic it has just classified. Measured on Windows
+   11 26100: all four options are accepted at every layer that was tried, the two ALE layers and the
+   outbound transport layer included, so the option is not checked against the layer being
+   classified. What each one then changes is not measured. A loose source mapping asks for what this
+   engine already does, since datagram state here is found for a datagram from any source. The other
+   three would need state to expire on a timer, which this engine does not have: they are recorded
+   with the endpoint's flows for the work that will, and none of them is reported as having taken
+   effect. A caller asking for something this stack would have to lie about - an option it does not
+   know, or no value at all - is refused rather than accepted. */
+NTSTATUS
+NTAPI
+FwpsClassifyOptionSet0(
+    _In_ const FWPS_INCOMING_METADATA_VALUES0 *inMetadataValues,
+    _In_ const FWP_CLASSIFY_OPTION_TYPE option,
+    _In_ const FWP_VALUE0 *newValue)
+{
+    ULONG64 EndpointId;
+
+    if (inMetadataValues == NULL || newValue == NULL)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (newValue->type != FWP_UINT32)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    switch (option)
+    {
+        case FWP_CLASSIFY_OPTION_MULTICAST_STATE:
+        case FWP_CLASSIFY_OPTION_LOOSE_SOURCE_MAPPING:
+        case FWP_CLASSIFY_OPTION_UNICAST_LIFETIME:
+        case FWP_CLASSIFY_OPTION_MCAST_BCAST_LIFETIME:
+            break;
+        default:
+            return STATUS_NOT_SUPPORTED;
+    }
+
+    EndpointId = (inMetadataValues->currentMetadataValues & FWPS_METADATA_FIELD_TRANSPORT_ENDPOINT_HANDLE)
+                 ? inMetadataValues->transportEndpointHandle : 0;
+    WfpRecordClassifyOption(EndpointId, option, newValue->uint32);
+    return STATUS_SUCCESS;
+}
+
+/* What the stack knows about a packet list beyond the packet itself. Measured on Windows 11 26100
+   for traffic with no IPsec: the query is accepted with no flags, with the inbound bit and with the
+   outbound bit, and reports eight zero bytes; the two IPsec bits together are refused with
+   STATUS_FWP_INVALID_FLAGS, being mutually exclusive; and bits the query does not define are
+   ignored rather than refused. This stack has no IPsec at all, so zero is not a placeholder but the
+   answer: nothing in it was secured. The one field it can fill is whether the list was injected,
+   which the engine knows from the tag it put on the packet. */
+NTSTATUS
+NTAPI
+FwpsGetPacketListSecurityInformation0(
+    _In_ NET_BUFFER_LIST *packetList,
+    _In_ UINT32 queryFlags,
+    _Inout_ FWPS_PACKET_LIST_INFORMATION0 *packetInformation)
+{
+    PWFP_PACKET Packet;
+    KIRQL OldIrql;
+
+    if (packetList == NULL || packetInformation == NULL)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if ((queryFlags & FWPS_PACKET_LIST_INFORMATION_QUERY_IPSEC_INBOUND) != 0 &&
+        (queryFlags & FWPS_PACKET_LIST_INFORMATION_QUERY_IPSEC_OUTBOUND) != 0)
+    {
+        /* one packet list arrives or departs; it cannot do both */
+        return STATUS_FWP_INVALID_FLAGS;
+    }
+
+    RtlZeroMemory(packetInformation, sizeof(*packetInformation));
+
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    Packet = WfpFindPacketLocked(packetList);
+    if (Packet != NULL && Packet->Tag.Handle != NULL)
+    {
+        packetInformation->fwpInformation.isReinjected = 1;
+    }
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+    return STATUS_SUCCESS;
+}
+
 FWPS_PACKET_INJECTION_STATE
 NTAPI
 FwpsQueryPacketInjectionState0(

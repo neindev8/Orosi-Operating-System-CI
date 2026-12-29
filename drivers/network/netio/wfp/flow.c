@@ -1825,6 +1825,62 @@ WfpFindStreamEndpoint(
 /* Mark the TCP flow a handle names as aborted, and return its endpoint: from then on the stream
    data of the flow is dropped, the data being classified included, while the stack tears the
    connection down. FALSE when the handle names no TCP flow. */
+/* A callout has set a classify option on the traffic of this endpoint. The engine keeps it with the
+   endpoint's flows, which is where the information belongs and where the parts of the engine that
+   will act on it look.
+   What is acted upon today: nothing of the three that would need state to expire on a timer - a
+   unicast lifetime, a multicast/broadcast lifetime, and the multicast state - because this engine
+   keeps datagram state for as long as the endpoint lives rather than on a timer, and inventing a
+   shorter life for it here would change when callouts are called without anything asking for it.
+   A loose source mapping needs nothing: datagram state here is already found for a datagram from
+   any source, which is what the option asks for. The values are recorded rather than discarded so
+   that the timer work, when it happens, has them and so that a reader can see what a callout asked
+   for; none of them is reported back as having taken effect. */
+VOID
+WfpRecordClassifyOption(
+    _In_ ULONG64 EndpointId,
+    _In_ ULONG Option,
+    _In_ ULONG Value)
+{
+    PLIST_ENTRY Entry;
+    PWFP_FLOW Flow;
+    KIRQL OldIrql;
+
+    if (EndpointId == 0)
+    {
+        return;
+    }
+
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    for (Entry = WfpFlows.Flink; Entry != &WfpFlows; Entry = Entry->Flink)
+    {
+        Flow = CONTAINING_RECORD(Entry, WFP_FLOW, Link);
+        if (Flow->EndpointId != EndpointId)
+        {
+            continue;
+        }
+        switch (Option)
+        {
+            case FWP_CLASSIFY_OPTION_MULTICAST_STATE:
+                Flow->MulticastState = Value;
+                Flow->MulticastStateSet = TRUE;
+                break;
+            case FWP_CLASSIFY_OPTION_LOOSE_SOURCE_MAPPING:
+                Flow->LooseSourceMapping = (BOOLEAN)(Value != 0);
+                break;
+            case FWP_CLASSIFY_OPTION_UNICAST_LIFETIME:
+                Flow->UnicastLifetime = Value;
+                break;
+            case FWP_CLASSIFY_OPTION_MCAST_BCAST_LIFETIME:
+                Flow->McastBcastLifetime = Value;
+                break;
+            default:
+                break;
+        }
+    }
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+}
+
 BOOLEAN
 WfpAbortStreamFlow(
     _In_ UINT64 FlowId,

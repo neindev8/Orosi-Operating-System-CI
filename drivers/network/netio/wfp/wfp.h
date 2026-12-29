@@ -137,6 +137,13 @@ typedef struct _WFP_FLOW
     BOOLEAN Outbound;
     BOOLEAN Loopback;
     BOOLEAN Aborted;
+    /* what a callout has told the engine about this flow with FwpsClassifyOptionSet0. Recorded
+       under WfpLock; see the note there on which of them the stack acts upon. */
+    BOOLEAN MulticastStateSet;
+    BOOLEAN LooseSourceMapping;
+    ULONG MulticastState;
+    ULONG UnicastLifetime;
+    ULONG McastBcastLifetime;
     LIST_ENTRY Contexts;
 } WFP_FLOW, *PWFP_FLOW;
 
@@ -502,6 +509,12 @@ BOOLEAN
 WfpAbortStreamFlow(
     _In_ UINT64 FlowId,
     _Out_ PULONG64 EndpointId);
+
+VOID
+WfpRecordClassifyOption(
+    _In_ ULONG64 EndpointId,
+    _In_ ULONG Option,
+    _In_ ULONG Value);
 
 PWFP_PACKET
 WfpCreatePacket(
