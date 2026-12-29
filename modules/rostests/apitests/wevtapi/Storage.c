@@ -353,6 +353,21 @@ static void test_wrap_and_clear(REGHANDLE reg)
  * the given log as ReadEventLog returns them, the end-of-file record, zeros to a 64 KB boundary.
  * BackupEventLog cannot make one: like Windows, it writes EVTX whatever the file name.
  */
+/* A fresh machine may have an empty log: write a few records first so the classic file has some */
+static void seed_classic_log(const WCHAR *source)
+{
+    const WCHAR *text[1] = { L"wevtapi classic fixture record" };
+    HANDLE source_handle = RegisterEventSourceW(NULL, source);
+    WORD i;
+
+    ok(source_handle != NULL, "RegisterEventSource(%ls) failed: %lu\n", source, GetLastError());
+    if (!source_handle) return;
+    for (i = 0; i < 3; i++)
+        ok(ReportEventW(source_handle, EVENTLOG_INFORMATION_TYPE, 0, 1000 + i, NULL, 1, 0, text, NULL),
+           "ReportEvent %u failed: %lu\n", i, GetLastError());
+    DeregisterEventSource(source_handle);
+}
+
 static BOOL craft_classic_evt(const WCHAR *source, const WCHAR *path, DWORD *count)
 {
     static BYTE buf[0x10000];
@@ -362,6 +377,7 @@ static BOOL craft_classic_evt(const WCHAR *source, const WCHAR *path, DWORD *cou
     BOOL ret = TRUE;
 
     *count = 0;
+    seed_classic_log(source);
     log = OpenEventLogW(NULL, source);
     if (!log) return FALSE;
     file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
