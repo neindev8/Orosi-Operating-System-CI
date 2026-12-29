@@ -22,6 +22,7 @@
 
 #include "jscript.h"
 #include "engine.h"
+#include "objsafe.h"
 
 #include "wine/debug.h"
 
@@ -501,6 +502,9 @@ static HRESULT JSGlobal_GetObject(script_ctx_t *ctx, jsval_t vthis, WORD flags, 
 
     TRACE("\n");
 
+    if(ctx->safeopt & (INTERFACE_USES_SECURITY_MANAGER|INTERFACESAFE_FOR_UNTRUSTED_DATA))
+        return JS_E_CANNOT_CREATE_OBJ;
+
     if(argc >= 1 && !is_undefined(argv[0]) && !is_null(argv[0])) {
         hres = to_flat_string(ctx, argv[0], &path_str, &path);
         if(FAILED(hres))
@@ -527,11 +531,16 @@ static HRESULT JSGlobal_GetObject(script_ctx_t *ctx, jsval_t vthis, WORD flags, 
         hres = CLSIDFromProgID(class, &clsid);
         if(SUCCEEDED(hres))
             hres = CoCreateInstance(&clsid, NULL, CLSCTX_ALL, &IID_IUnknown, (void**)&unk);
-        if(SUCCEEDED(hres))
-            hres = IUnknown_QueryInterface(unk, &IID_IPersistFile, (void**)&pf);
         if(SUCCEEDED(hres)) {
-            hres = IPersistFile_Load(pf, path, STGM_READ);
-            IPersistFile_Release(pf);
+            hres = IUnknown_QueryInterface(unk, &IID_IPersistFile, (void**)&pf);
+            if(SUCCEEDED(hres)) {
+                hres = IPersistFile_Load(pf, path, STGM_READ);
+                IPersistFile_Release(pf);
+            }
+            if(FAILED(hres)) {
+                IUnknown_Release(unk);
+                unk = NULL;
+            }
         }
     }else if(path) {
         IBindCtx *bctx;
