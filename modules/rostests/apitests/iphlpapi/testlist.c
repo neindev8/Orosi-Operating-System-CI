@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_GetAdaptersInfo_Gateway(void);
 extern void func_GetExtendedTcpTable(void);
 extern void func_GetExtendedUdpTable(void);
 extern void func_GetIfEntry(void);
@@ -25,6 +26,7 @@ extern void func_UnicastIpAddressTimeChange(void);
 
 const struct test winetest_testlist[] =
 {
+    { "GetAdaptersInfo_Gateway",    func_GetAdaptersInfo_Gateway },
     { "GetExtendedTcpTable",        func_GetExtendedTcpTable },
     { "GetExtendedUdpTable",        func_GetExtendedUdpTable },
     { "GetIfEntry",                 func_GetIfEntry },

@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    GetAdaptersInfo_Gateway.c
     GetExtendedTcpTable.c
     GetExtendedUdpTable.c
     GetIfEntry.c
