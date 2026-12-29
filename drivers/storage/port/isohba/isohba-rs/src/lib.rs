@@ -160,11 +160,15 @@ fn do_read(lba: u64, count: u64, disc: &Disc) -> Response {
     if lba + count > disc.blocks as u64 {
         return done(chk(5, 0x21, 0), 0);
     }
-    Response { status: Status::Good, len: (count as usize) * BLOCK, read: Some((lba as u32, count as u32)) }
+    // The transfer length must fit the 32-bit length of the miniport and of usize on i386.
+    if count * BLOCK as u64 > u32::MAX as u64 {
+        return done(INVALID_FIELD, 0);
+    }
+    Response { status: Status::Good, len: (count as u32 as usize) * BLOCK, read: Some((lba as u32, count as u32)) }
 }
 
 fn inquiry(cdb: &[u8], disc: &Disc, out: &mut [u8]) -> Response {
-    let alloc = b(cdb, 4) as usize;
+    let alloc = be16(cdb, 3);
     if b(cdb, 1) & 1 == 0 {
         return reply(out, &INQUIRY_STD, alloc);
     }
