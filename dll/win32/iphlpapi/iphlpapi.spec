@@ -276,6 +276,7 @@
 @ stdcall SetIpForwardEntry2( ptr )
 @ stdcall SetIpForwardEntry( ptr )
 @ stub SetIpForwardEntryToStack
+@ stdcall SetInterfaceDnsSettings( int128 ptr )
 @ stdcall SetIpInterfaceEntry( ptr )
 @ stub SetIpMultihopRouteEntryToStack
 @ stdcall SetIpNetEntry2( ptr )

@@ -6268,3 +6268,47 @@ DWORD WINAPI SetCurrentThreadCompartmentId( NET_IF_COMPARTMENT_ID id )
     FIXME( "(%x): stub\n", id );
     return ERROR_SUCCESS;
 }
+
+#ifdef __REACTOS__
+static DWORD set_dns_interface_value( HKEY key, const WCHAR *name, const WCHAR *value )
+{
+    if (!value || !*value)
+    {
+        DWORD err = RegDeleteValueW( key, name );
+        return err == ERROR_FILE_NOT_FOUND ? ERROR_SUCCESS : err;
+    }
+    return RegSetValueExW( key, name, 0, REG_SZ, (const BYTE *)value, (lstrlenW( value ) + 1) * sizeof(WCHAR) );
+}
+
+/***********************************************************************
+ *    SetInterfaceDnsSettings (IPHLPAPI.@)
+ *
+ * The name servers, search list and domain of one interface, as the resolver reads them.
+ */
+DWORD WINAPI SetInterfaceDnsSettings( GUID guid, const DNS_INTERFACE_SETTINGS *settings )
+{
+    static const WCHAR interfaces[] = L"SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\";
+    const ULONG64 supported = DNS_SETTING_NAMESERVER | DNS_SETTING_SEARCHLIST | DNS_SETTING_DOMAIN;
+    WCHAR path[ARRAY_SIZE(interfaces) + 40];
+    UNICODE_STRING name;
+    HKEY key;
+    DWORD err;
+
+    if (!settings || settings->Version != DNS_INTERFACE_SETTINGS_VERSION1) return ERROR_INVALID_PARAMETER;
+    if (settings->Flags & ~supported) return ERROR_NOT_SUPPORTED;
+
+    wcscpy( path, interfaces );
+    if (RtlStringFromGUID( &guid, &name )) return ERROR_NOT_ENOUGH_MEMORY;
+    wcscat( path, name.Buffer );
+    RtlFreeUnicodeString( &name );
+    err = RegOpenKeyExW( HKEY_LOCAL_MACHINE, path, 0, KEY_SET_VALUE, &key );
+    if (err == ERROR_FILE_NOT_FOUND) err = ERROR_NOT_FOUND;
+    if (err) return err;
+
+    if (settings->Flags & DNS_SETTING_NAMESERVER) err = set_dns_interface_value( key, L"NameServer", settings->NameServer );
+    if (!err && (settings->Flags & DNS_SETTING_SEARCHLIST)) err = set_dns_interface_value( key, L"SearchList", settings->SearchList );
+    if (!err && (settings->Flags & DNS_SETTING_DOMAIN)) err = set_dns_interface_value( key, L"Domain", settings->Domain );
+    RegCloseKey( key );
+    return err;
+}
+#endif
