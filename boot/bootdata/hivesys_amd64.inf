@@ -26,3 +26,14 @@ HKLM,"SYSTEM\CurrentControlSet\Services\storvsc","Group",0x00000000,"SCSI Minipo
 HKLM,"SYSTEM\CurrentControlSet\Services\storvsc","ImagePath",0x00020000,"system32\drivers\storvsc.sys"
 HKLM,"SYSTEM\CurrentControlSet\Services\storvsc","Start",0x00010001,0x00000000
 HKLM,"SYSTEM\CurrentControlSet\Services\storvsc","Type",0x00010001,0x00000001
+; isohba: the virtual DVD-ROM adapter of attached disc images, one root devnode from the first boot
+HKLM,"SYSTEM\CurrentControlSet\Services\isohba","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\isohba","Group",0x00000000,"SCSI Miniport"
+HKLM,"SYSTEM\CurrentControlSet\Services\isohba","ImagePath",0x00020000,"system32\drivers\isohba.sys"
+HKLM,"SYSTEM\CurrentControlSet\Services\isohba","Start",0x00010001,0x00000003
+HKLM,"SYSTEM\CurrentControlSet\Services\isohba","Type",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Enum\Root\ISOHBA\0000","HardwareID",0x00010000,"ROOT\ISOHBA"
+HKLM,"SYSTEM\CurrentControlSet\Enum\Root\ISOHBA\0000","Service",0x00000000,"isohba"
+HKLM,"SYSTEM\CurrentControlSet\Enum\Root\ISOHBA\0000","ClassGUID",0x00000000,"{4D36E97B-E325-11CE-BFC1-08002BE10318}"
+HKLM,"SYSTEM\CurrentControlSet\Enum\Root\ISOHBA\0000","DeviceDesc",0x00000000,"Virtual DVD-ROM Adapter"
+
