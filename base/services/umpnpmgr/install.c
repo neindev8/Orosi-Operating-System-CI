@@ -138,7 +138,7 @@ DeviceServiceExists(HKEY DeviceKey)
     WCHAR Service[MAX_PATH];
     WCHAR Path[MAX_PATH + 40];
     DWORD Size = sizeof(Service) - sizeof(WCHAR);
-    DWORD Type;
+    DWORD Type, Error;
     HKEY ServiceKey;
 
     if (RegQueryValueExW(DeviceKey, L"Service", NULL, &Type, (PBYTE)Service, &Size) != ERROR_SUCCESS ||
@@ -152,8 +152,9 @@ DeviceServiceExists(HKEY DeviceKey)
 
     wcscpy(Path, L"SYSTEM\\CurrentControlSet\\Services\\");
     wcscat(Path, Service);
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, Path, 0, KEY_QUERY_VALUE, &ServiceKey) != ERROR_SUCCESS)
-        return FALSE;
+    Error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, Path, 0, KEY_QUERY_VALUE, &ServiceKey);
+    if (Error != ERROR_SUCCESS)
+        return Error != ERROR_FILE_NOT_FOUND;
 
     RegCloseKey(ServiceKey);
     return TRUE;
