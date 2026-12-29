@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <bcdstore.h>
+extern "C" BOOL WINAPI UpdatePerUserSystemParameters(DWORD,BOOL);
 namespace orosi {
 namespace {
 constexpr wchar_t State[]=L"SOFTWARE\\Microsoft\\Shared Tools\\MSConfig";
@@ -61,6 +62,18 @@ void setStartupItems(bool enable){
 DWORD stateValue(const wchar_t* name,DWORD fallback){DWORD v=fallback,s=sizeof(v);RegGetValueW(HKEY_LOCAL_MACHINE,State,name,RRF_RT_REG_DWORD,nullptr,&v,&s);return v;}
 void setStateValue(const wchar_t* name,DWORD v){Key k;if(RegCreateKeyExW(HKEY_LOCAL_MACHINE,State,0,nullptr,0,KEY_SET_VALUE,nullptr,&k.h,nullptr)==ERROR_SUCCESS)RegSetValueExW(k.h,name,0,REG_DWORD,reinterpret_cast<const BYTE*>(&v),sizeof(v));}
 
+// Desktop version watermark (Windows shows it only when the wallpaper is applied): HKCU PaintDesktopVersion; unset follows OrosiPrerelease of the build.
+bool watermarkOn(){DWORD v=0,s=sizeof(v);
+    if(RegGetValueW(HKEY_CURRENT_USER,L"Control Panel\\Desktop",L"PaintDesktopVersion",RRF_RT_REG_DWORD,nullptr,&v,&s)==ERROR_SUCCESS)return v!=0;
+    s=sizeof(v);v=0;RegGetValueW(HKEY_LOCAL_MACHINE,L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",L"OrosiPrerelease",RRF_RT_REG_DWORD,nullptr,&v,&s);return v!=0;
+}
+void setWatermark(bool on){DWORD v=on;Key k;
+    wincheck(RegCreateKeyExW(HKEY_CURRENT_USER,L"Control Panel\\Desktop",0,nullptr,0,KEY_SET_VALUE,nullptr,&k.h,nullptr)==ERROR_SUCCESS,L"Open the desktop settings");
+    wincheck(RegSetValueExW(k.h,L"PaintDesktopVersion",0,REG_DWORD,reinterpret_cast<const BYTE*>(&v),sizeof(v))==ERROR_SUCCESS,L"Save the version watermark setting");
+    UpdatePerUserSystemParameters(1,TRUE);
+    SystemParametersInfoW(SPI_SETDESKWALLPAPER,0,nullptr,SPIF_SENDCHANGE);
+}
+
 struct Sheet{bool restart=false;};
 Sheet* sheetOf(HWND h){return reinterpret_cast<Sheet*>(GetWindowLongPtrW(h,DWLP_USER));}
 void bindSheet(HWND h,LPARAM l){SetWindowLongPtrW(h,DWLP_USER,reinterpret_cast<PROPSHEETPAGEW*>(l)->lParam);}
@@ -78,7 +91,7 @@ void launchSystemTool(HWND h,const wchar_t* program,const wchar_t* args){DWORD e
 INT_PTR CALLBACK generalPage(HWND h,UINT m,WPARAM w,LPARAM l){
     if(m==WM_INITDIALOG){bindSheet(h,l);DWORD mode=stateValue(L"StartupMode",0);
         CheckRadioButton(h,2001,2003,2001+std::min<DWORD>(mode,2));CheckDlgButton(h,2004,stateValue(L"LoadServices",1));CheckDlgButton(h,2005,stateValue(L"LoadStartup",1));
-        CheckDlgButton(h,2006,BST_CHECKED);EnableWindow(GetDlgItem(h,2006),FALSE);
+        CheckDlgButton(h,2006,BST_CHECKED);EnableWindow(GetDlgItem(h,2006),FALSE);CheckDlgButton(h,2007,watermarkOn());
         for(int id:{2004,2005})EnableWindow(GetDlgItem(h,id),mode==2);return TRUE;}
     if(m==WM_COMMAND&&HIWORD(w)==BN_CLICKED){bool selective=IsDlgButtonChecked(h,2003)==BST_CHECKED;for(int id:{2004,2005})EnableWindow(GetDlgItem(h,id),selective);changed(h);return TRUE;}
     if(m==WM_NOTIFY&&applying(l)){
@@ -86,6 +99,7 @@ INT_PTR CALLBACK generalPage(HWND h,UINT m,WPARAM w,LPARAM l){
             bool services=mode==0||(mode==2&&IsDlgButtonChecked(h,2004)),startup=mode==0||(mode==2&&IsDlgButtonChecked(h,2005));
             if(mode!=stateValue(L"StartupMode",0)||DWORD(services)!=stateValue(L"LoadServices",1)||DWORD(startup)!=stateValue(L"LoadStartup",1)){
                 applyStartupSelection(mode,services,startup);sheetOf(h)->restart=true;}
+            if((IsDlgButtonChecked(h,2007)==BST_CHECKED)!=watermarkOn())setWatermark(IsDlgButtonChecked(h,2007)==BST_CHECKED);
             SetWindowLongPtrW(h,DWLP_MSGRESULT,PSNRET_NOERROR);}
         catch(const Failure& f){report(h,f);SetWindowLongPtrW(h,DWLP_MSGRESULT,PSNRET_INVALID_NOCHANGEPAGE);}return TRUE;}
     return FALSE;

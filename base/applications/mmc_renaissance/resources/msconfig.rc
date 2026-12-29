@@ -8,7 +8,7 @@ STYLE DS_SHELLFONT|WS_CHILD|WS_CAPTION
 CAPTION "General"
 FONT 8,"MS Shell Dlg"
 BEGIN
- GROUPBOX "Startup selection",-1,9,11,351,144
+ GROUPBOX "Startup selection",-1,9,11,351,118
  AUTORADIOBUTTON "&Normal startup",2001,17,23,300,10,WS_GROUP|WS_TABSTOP
  LTEXT "Load all device drivers and services",-1,29,34,280,9,NOT WS_GROUP
  AUTORADIOBUTTON "&Diagnostic startup",2002,17,49,300,10
@@ -17,6 +17,8 @@ BEGIN
  AUTOCHECKBOX "Load s&ystem services",2004,37,89,280,10,WS_GROUP|WS_TABSTOP
  AUTOCHECKBOX "Load st&artup items",2005,37,102,280,10
  AUTOCHECKBOX "&Use original boot configuration",2006,37,117,280,10
+ GROUPBOX "Desktop",-1,9,133,351,26
+ AUTOCHECKBOX "Show the &version watermark on the desktop",2007,17,144,330,10,WS_GROUP|WS_TABSTOP
 END
 21 DIALOGEX 0,0,369,162
 STYLE DS_SHELLFONT|WS_CHILD|WS_CAPTION
