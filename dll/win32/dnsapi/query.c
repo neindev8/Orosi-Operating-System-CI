@@ -524,7 +524,7 @@ DnsQueryEx(PDNS_QUERY_REQUEST pQueryRequest,
 
     if (pQueryRequest == NULL || pQueryResults == NULL)
         return ERROR_INVALID_PARAMETER;
-    if (pQueryRequest->Version != DNS_QUERY_REQUEST_VERSION1)
+    if (pQueryRequest->Version != DNS_QUERY_REQUEST_VERSION1 || pQueryResults->Version != DNS_QUERY_RESULTS_VERSION1)
         return ERROR_INVALID_PARAMETER;
     if (pQueryRequest->QueryName == NULL)
         return ERROR_INVALID_PARAMETER;
@@ -958,8 +958,8 @@ QueryHostsFile(LPCWSTR Name, WORD Type, PDNS_RECORD *Result)
         if (!Is4 && !Is6)
             continue;
 
-        /* every following word is a name of that address (the first one and its aliases) */
-        while ((Token = NextHostsToken(&Cursor)) != NULL)
+        /* only the first name of the line resolves; Windows ignores the aliases after it */
+        if ((Token = NextHostsToken(&Cursor)) != NULL)
         {
             if (strlen(Token) >= ARRAYSIZE(Word) || !MultiByteToWideChar(CP_ACP, 0, Token, -1, Word, ARRAYSIZE(Word)))
                 continue;
@@ -967,10 +967,9 @@ QueryHostsFile(LPCWSTR Name, WORD Type, PDNS_RECORD *Result)
                 continue;
             NameFound = TRUE;
             if (Type == DNS_TYPE_A && Is4)
-                AppendAddressRecord(Name, Type, &Address4, &Tail, 86400, DnsSectionAnswer);
+                AppendAddressRecord(Word, Type, &Address4, &Tail, 86400, DnsSectionAnswer);
             else if (Type == DNS_TYPE_AAAA && Is6)
-                AppendAddressRecord(Name, Type, &Address6, &Tail, 86400, DnsSectionAnswer);
-            break;
+                AppendAddressRecord(Word, Type, &Address6, &Tail, 86400, DnsSectionAnswer);
         }
     }
     RtlFreeHeap(RtlGetProcessHeap(), 0, Data);
