@@ -378,6 +378,53 @@ done:
         WINE_FIXME( "Could not convert variant, vt %u.\n", vt );
 }
 
+#ifdef __REACTOS__
+static HRESULT get_sorted_names( IWbemClassObject *obj, BSTR **ret, LONG *ret_count );
+static void free_names( BSTR *names, LONG count );
+
+/* /format:csv as on Windows 11 26100: an empty line, then "Node," and the property names in
+   alphabetical order, then for each instance the computer name and its values, a line each,
+   with no line end after the last one. With no instance the header holds "Node," alone. */
+static void output_csv( IEnumWbemClassObject *result )
+{
+    WCHAR node[MAX_COMPUTERNAME_LENGTH + 1];
+    DWORD size = ARRAY_SIZE(node);
+    IWbemClassObject *obj;
+    BSTR *names = NULL;
+    LONG count = 0, i;
+    ULONG got;
+    BOOL first = TRUE;
+    CIMTYPE type;
+    VARIANT v;
+
+    if (!GetComputerNameW( node, &size )) node[0] = 0;
+    for (;;)
+    {
+        IEnumWbemClassObject_Next( result, WBEM_INFINITE, 1, &obj, &got );
+        if (!got) break;
+        if (first)
+        {
+            get_sorted_names( obj, &names, &count );
+            output_string( L"\nNode" );
+            for (i = 0; i < count; i++) output_string( L",%s", names[i] );
+            first = FALSE;
+        }
+        output_string( L"\n%s", node );
+        for (i = 0; i < count; i++)
+        {
+            VariantInit( &v );
+            if (IWbemClassObject_Get( obj, names[i], 0, &v, &type, NULL ) == S_OK)
+                convert_to_bstr( &v, type );
+            output_string( L",%s", V_VT( &v ) == VT_BSTR ? V_BSTR( &v ) : L"" );
+            VariantClear( &v );
+        }
+        IWbemClassObject_Release( obj );
+    }
+    if (first) output_string( L"No Instance(s) Available.\n\nNode," );
+    free_names( names, count );
+}
+#endif
+
 static int query_prop( const WCHAR *class, int argc, WCHAR *argv[] )
 {
     HRESULT hr;
@@ -393,7 +440,7 @@ static int query_prop( const WCHAR *class, int argc, WCHAR *argv[] )
     VARIANT v;
     int i;
 #ifdef __REACTOS__
-    BOOL list = FALSE;
+    BOOL list = FALSE, csv = FALSE;
     CIMTYPE type;
 #endif
 
@@ -435,6 +482,8 @@ static int query_prop( const WCHAR *class, int argc, WCHAR *argv[] )
             }
             if (!wcsicmp( argv[i], L"/value" ) || !wcsicmp( argv[i], L"/format:list" ))
                 list = TRUE;
+            else if (!wcsicmp( argv[i], L"/format:csv" ))
+                csv = TRUE;
             else if (wcsicmp( argv[i], L"/all" ) && wcsicmp( argv[i], L"/format:table" ))
             {
                 IWbemClassObject_Release( obj );
@@ -481,6 +530,12 @@ static int query_prop( const WCHAR *class, int argc, WCHAR *argv[] )
     if (hr != S_OK) goto done;
 
 #ifdef __REACTOS__
+    if (csv)
+    {
+        output_csv( result );
+        ret = 0;
+        goto done;
+    }
     if (list)
     {
         for (;;)
