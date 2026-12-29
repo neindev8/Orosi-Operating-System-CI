@@ -11,6 +11,7 @@
 #include <sddl.h>
 #include <winuser.h>
 #include <winreg.h>
+#include <winsvc.h>
 #include <setupapi.h>
 #include <cfgmgr32.h>
 #include <newdev.h>
@@ -1143,6 +1144,20 @@ static VOID CheckNullChild(DEVINST Bus)
         RemoveInstance(Instance);
 }
 
+static VOID RemoveOemService(VOID)
+{
+    SC_HANDLE Manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+    SC_HANDLE Service = Manager ? OpenServiceW(Manager, L"KmtestFilterReqOem", DELETE) : NULL;
+
+    if (Service)
+    {
+        DeleteService(Service);
+        CloseServiceHandle(Service);
+    }
+    if (Manager)
+        CloseServiceHandle(Manager);
+}
+
 /* A child matched by the driver database of a staged package whose service no install created is still installed */
 static VOID CheckOemChild(DEVINST Bus)
 {
@@ -1184,7 +1199,7 @@ static VOID CheckOemChild(DEVINST Bus)
             RemoveInstance(Instance);
         }
     }
-    RegDeleteKeyW(HKEY_LOCAL_MACHINE, OemServiceKey);
+    RemoveOemService();
 }
 
 static BOOL WaitValue(PCWSTR Name, DWORD Timeout)
