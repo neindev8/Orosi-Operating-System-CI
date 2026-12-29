@@ -406,11 +406,12 @@ StagePackageFile(
     PWSTR Last;
     DWORD Error;
 
-    if (!IsSafeRelativePath(Relative) ||
-        !CombinePath(Source, SourceRoot, Relative) ||
+    if (!IsSafeRelativePath(Relative))
+        return ERROR_SUCCESS;
+    if (!CombinePath(Source, SourceRoot, Relative) ||
         !CombinePath(Target, StoreRoot, Relative))
     {
-        return ERROR_SUCCESS;
+        return ERROR_FILENAME_EXCED_RANGE;
     }
 
     Compressed[0] = UNICODE_NULL;
@@ -449,8 +450,9 @@ StagePackageFile(
         Stage.Target = Target;
         if (!SetupIterateCabinetW(Cabinet, 0, StageCabinetCallback, &Stage))
         {
-            TRACE("Extracting %s from %s failed with error %lu\n", debugstr_w(Relative), debugstr_w(Cabinet), GetLastError());
-            return GetLastError() ? GetLastError() : ERROR_FILE_NOT_FOUND;
+            Error = GetLastError();
+            TRACE("Extracting %s from %s failed with error %lu\n", debugstr_w(Relative), debugstr_w(Cabinet), Error);
+            return Error ? Error : ERROR_FILE_NOT_FOUND;
         }
         if (GetFileAttributesW(Target) == INVALID_FILE_ATTRIBUTES)
             return ERROR_FILE_NOT_FOUND;
@@ -466,8 +468,9 @@ StagePackageFile(
     }
     else if (!CopyFileW(Source, Target, FALSE))
     {
-        TRACE("Staging %s failed with error %lu\n", debugstr_w(Source), GetLastError());
-        return GetLastError();
+        Error = GetLastError();
+        TRACE("Staging %s failed with error %lu\n", debugstr_w(Source), Error);
+        return Error;
     }
     return ERROR_SUCCESS;
 }
