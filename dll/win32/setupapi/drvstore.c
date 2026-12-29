@@ -301,6 +301,8 @@ typedef struct _STAGE_PACKAGE_CONTEXT
     HCATINFO Catalog;
     DWORD SigState;
     WCHAR MismatchFile[MAX_PATH];
+    /* First file the package names but cannot supply: the whole package is refused. */
+    DWORD Error;
 } STAGE_PACKAGE_CONTEXT, *PSTAGE_PACKAGE_CONTEXT;
 
 static BOOL
@@ -392,7 +394,7 @@ StageCabinetCallback(
     }
 }
 
-static VOID
+static DWORD
 StagePackageFile(
     IN PCWSTR SourceRoot,
     IN PCWSTR StoreRoot,
@@ -408,7 +410,7 @@ StagePackageFile(
         !CombinePath(Source, SourceRoot, Relative) ||
         !CombinePath(Target, StoreRoot, Relative))
     {
-        return;
+        return ERROR_SUCCESS;
     }
 
     Compressed[0] = UNICODE_NULL;
@@ -419,7 +421,7 @@ StagePackageFile(
         {
             Compressed[0] = UNICODE_NULL;
             if (!Cabinet || GetFileAttributesW(Cabinet) == INVALID_FILE_ATTRIBUTES)
-                return;
+                return ERROR_FILE_NOT_FOUND;
         }
         else
         {
@@ -436,7 +438,7 @@ StagePackageFile(
     {
         *Last = UNICODE_NULL;
         if (!CreateDirectoryPath(Target))
-            return;
+            return GetLastError();
         *Last = L'\\';
     }
 
@@ -446,18 +448,28 @@ StagePackageFile(
         Stage.FileName = Stage.FileName ? Stage.FileName + 1 : Relative;
         Stage.Target = Target;
         if (!SetupIterateCabinetW(Cabinet, 0, StageCabinetCallback, &Stage))
+        {
             TRACE("Extracting %s from %s failed with error %lu\n", debugstr_w(Relative), debugstr_w(Cabinet), GetLastError());
+            return GetLastError() ? GetLastError() : ERROR_FILE_NOT_FOUND;
+        }
+        if (GetFileAttributesW(Target) == INVALID_FILE_ATTRIBUTES)
+            return ERROR_FILE_NOT_FOUND;
     }
     else if (Compressed[0])
     {
         Error = SetupDecompressOrCopyFileW(Compressed, Target, NULL);
         if (Error != ERROR_SUCCESS)
+        {
             TRACE("Expanding %s failed with error %lu\n", debugstr_w(Compressed), Error);
+            return Error;
+        }
     }
     else if (!CopyFileW(Source, Target, FALSE))
     {
         TRACE("Staging %s failed with error %lu\n", debugstr_w(Source), GetLastError());
+        return GetLastError();
     }
+    return ERROR_SUCCESS;
 }
 
 static VOID
@@ -476,6 +488,7 @@ StageCopyFile(
     PCWSTR CabinetPath = NULL;
     SIZE_T Length;
     UINT DiskId;
+    DWORD Error;
 
     if (!MarkNameSeen(&Package->Files, FileName))
         return;
@@ -516,7 +529,9 @@ StageCopyFile(
         return;
     }
 
-    StagePackageFile(Package->SourceRoot, Package->StoreRoot, Relative, CabinetPath);
+    Error = StagePackageFile(Package->SourceRoot, Package->StoreRoot, Relative, CabinetPath);
+    if (Error != ERROR_SUCCESS && Package->Error == ERROR_SUCCESS)
+        Package->Error = Error;
 }
 
 static const struct
@@ -965,6 +980,10 @@ IsSystemInfDirectory(
             (Directory[Length] == L'\\' && Directory[Length + 1] == UNICODE_NULL));
 }
 
+static BOOL
+DeleteDirectoryTree(
+    IN PCWSTR Directory);
+
 BOOL
 SETUPAPI_StageDriverPackage(
     IN PCWSTR SourceInfFileName)
@@ -974,6 +993,7 @@ SETUPAPI_StageDriverPackage(
     PWSTR BaseName;
     HINF hInf;
     DWORD Length;
+    BOOL StoreExisted;
 
     Length = GetFullPathNameW(SourceInfFileName, ARRAY_SIZE(Source), Source, &BaseName);
     if (Length == 0 || Length >= ARRAY_SIZE(Source) || !BaseName)
@@ -998,6 +1018,7 @@ SETUPAPI_StageDriverPackage(
     if (GetFileAttributesW(Target) != INVALID_FILE_ATTRIBUTES && FilesAreIdentical(Source, Target))
         return TRUE;
 
+    StoreExisted = GetFileAttributesW(Store) != INVALID_FILE_ATTRIBUTES;
     if (!CreateDirectoryPath(Store))
         return FALSE;
 
@@ -1014,6 +1035,15 @@ SETUPAPI_StageDriverPackage(
         FreeNameList(&Package.Files);
 
         SetupCloseInfFile(hInf);
+
+        /* Windows imports the whole package first and refuses it when a file is missing */
+        if (Package.Error != ERROR_SUCCESS)
+        {
+            if (!StoreExisted)
+                DeleteDirectoryTree(Store);
+            SetLastError(Package.Error);
+            return FALSE;
+        }
     }
 
     if (!CopyFileW(Source, Target, FALSE))
