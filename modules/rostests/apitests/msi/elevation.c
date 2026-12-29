@@ -67,7 +67,7 @@ static BOOL property_is_set(MSIHANDLE package, PCWSTR name)
     return MsiGetPropertyW(package, name, value, &size) == ERROR_SUCCESS && value[0] == L'1';
 }
 
-/* An administrator whose token is filtered is a true administrator that does not run elevated */
+/* Windows 11 sets MsiTrueAdminUser only for an elevated token, measured with a filtered administrator */
 static void token_state(BOOL *elevated, BOOL *true_admin)
 {
     SID_IDENTIFIER_AUTHORITY nt = { SECURITY_NT_AUTHORITY };
@@ -91,7 +91,7 @@ static void token_state(BOOL *elevated, BOOL *true_admin)
         FreeSid(admins);
     }
     *elevated = type != TokenElevationTypeLimited && member;
-    *true_admin = *elevated || type == TokenElevationTypeLimited;
+    *true_admin = *elevated;
 }
 
 START_TEST(elevation)
