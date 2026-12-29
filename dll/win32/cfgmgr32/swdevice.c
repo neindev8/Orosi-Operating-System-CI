@@ -94,6 +94,7 @@ SwDeviceCreate(
     PSW_DEVICE_HANDLE Device;
     DEVINST Parent = 0, DevInst = 0;
     ULONG Index;
+    HRESULT CallbackResult;
     WCHAR InstanceId[MAX_DEVICE_ID_LEN];
     CONFIGRET cr;
     HRESULT hr;
@@ -233,25 +234,29 @@ SwDeviceCreate(
 
     /*
      * With a driver required, the node must be started before the caller can
-     * use the device. A failure to find a driver is the caller's to handle,
-     * so it is reported through the callback rather than hidden here.
+     * use the device. A driver that does not start is the caller's to handle
+     * and is reported through the callback, which is where this API reports
+     * what happens once the node exists. The return value says only that
+     * creation was begun, so it stays S_OK: a caller that was handed a
+     * handle has something it must close, and a failed return would tell it
+     * otherwise.
      */
-    hr = S_OK;
+    CallbackResult = S_OK;
     if (pCreateInfo->CapabilityFlags & SWDeviceCapabilitiesDriverRequired)
     {
         cr = CM_Setup_DevNode(DevInst, CM_SETUP_DEVNODE_READY);
         if (cr != CR_SUCCESS)
         {
             WARN("no driver started for %s: 0x%lx\n", debugstr_w(InstanceId), cr);
-            hr = SwpConfigRetToHResult(cr);
+            CallbackResult = SwpConfigRetToHResult(cr);
         }
     }
 
     *phSwDevice = (HSWDEVICE)Device;
 
-    pCallback((HSWDEVICE)Device, hr, pContext, Device->InstanceId);
+    pCallback((HSWDEVICE)Device, CallbackResult, pContext, Device->InstanceId);
 
-    return hr;
+    return S_OK;
 }
 
 /*
