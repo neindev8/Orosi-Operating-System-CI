@@ -210,9 +210,10 @@ DnsIntCacheGetEntryByName(
          * The entry matches the name without regard to case, but it carries the
          * spelling of whoever cached it first. Answer with the spelling that was
          * asked for, like a fresh lookup does. Equal without case means equal
-         * length, so the name is overwritten in place.
+         * length, so the name is overwritten in place. A hosts-file entry keeps
+         * the spelling of its line, as Windows answers.
          */
-        if (*Record)
+        if (*Record && !CacheEntry->bHostsFileEntry)
         {
             PDNS_RECORDW Answer;
 
