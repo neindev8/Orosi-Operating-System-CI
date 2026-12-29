@@ -34,6 +34,13 @@ class ProductText(unittest.TestCase):
             with open(os.path.join(ROOT, rel), encoding="utf-8", errors="replace") as f:
                 self.assertNotIn(literal, f.read(), rel)
 
+    def test_wordpad_host_version_is_the_nt_version(self):
+        with open(os.path.join(ROOT, "base/applications/wordpad/host/include/reactos/version.rc"),
+                  encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        self.assertIn("FILEVERSION 5,2,3790,3959", text)
+        self.assertIn("PRODUCTVERSION 5,2,3790,3959", text)
+
 
 if __name__ == "__main__":
     unittest.main()
