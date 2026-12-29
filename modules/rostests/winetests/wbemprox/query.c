@@ -889,6 +889,108 @@ static void test_Win32_Process( IWbemServices *services, BOOL use_full_path )
     SysFreeString( class );
 }
 
+static void test_Win32_Process_Terminate( IWbemServices *services )
+{
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    IWbemClassObject *process, *sig_in, *params, *out;
+    WCHAR cmdline[] = L"ping.exe -n 120 127.0.0.1";
+    WCHAR path[64];
+    BSTR class, method;
+    VARIANT v, retval;
+    CIMTYPE type;
+    DWORD code;
+    HRESULT hr;
+
+    class = SysAllocString( L"Win32_Process" );
+    hr = IWbemServices_GetObject( services, class, 0, NULL, &process, NULL );
+    SysFreeString( class );
+    if (hr != S_OK)
+    {
+        win_skip( "Win32_Process not available\n" );
+        return;
+    }
+
+    /* Terminate(uint32 Reason) */
+    sig_in = NULL;
+    hr = IWbemClassObject_GetMethod( process, L"Terminate", 0, &sig_in, NULL );
+    ok( hr == S_OK, "failed to get Terminate method %#lx\n", hr );
+    IWbemClassObject_Release( process );
+    if (hr != S_OK) return;
+    ok( sig_in != NULL, "no in signature\n" );
+    if (!sig_in) return;
+    type = 0xdeadbeef;
+    VariantInit( &v );
+    hr = IWbemClassObject_Get( sig_in, L"Reason", 0, &v, &type, NULL );
+    ok( hr == S_OK, "Reason: got %#lx\n", hr );
+    ok( type == CIM_UINT32, "Reason: type %#lx\n", type );
+    VariantClear( &v );
+
+    if (!CreateProcessW( NULL, cmdline, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi ))
+    {
+        skip( "cannot start ping.exe, error %lu\n", GetLastError() );
+        IWbemClassObject_Release( sig_in );
+        return;
+    }
+    CloseHandle( pi.hThread );
+
+    /* the process is the instance; Reason becomes its exit code */
+    hr = IWbemClassObject_SpawnInstance( sig_in, 0, &params );
+    ok( hr == S_OK, "SpawnInstance failed %#lx\n", hr );
+    V_VT( &v ) = VT_I4;
+    V_I4( &v ) = 7;
+    hr = IWbemClassObject_Put( params, L"Reason", 0, &v, 0 );
+    ok( hr == S_OK, "Put Reason failed %#lx\n", hr );
+
+    wsprintfW( path, L"Win32_Process.Handle=\"%lu\"", pi.dwProcessId );
+    class = SysAllocString( path );
+    method = SysAllocString( L"Terminate" );
+    out = NULL;
+    hr = IWbemServices_ExecMethod( services, class, method, 0, NULL, params, &out, NULL );
+    ok( hr == S_OK, "failed to execute method %#lx\n", hr );
+    if (out)
+    {
+        VariantInit( &retval );
+        type = 0xdeadbeef;
+        hr = IWbemClassObject_Get( out, L"ReturnValue", 0, &retval, &type, NULL );
+        ok( hr == S_OK, "failed to get return value %#lx\n", hr );
+        ok( V_VT( &retval ) == VT_I4, "unexpected variant type 0x%x\n", V_VT( &retval ) );
+        ok( !V_I4( &retval ), "unexpected return value %ld\n", V_I4( &retval ) );
+        ok( type == CIM_UINT32, "unexpected type %#lx\n", type );
+        IWbemClassObject_Release( out );
+    }
+    ok( WaitForSingleObject( pi.hProcess, 10000 ) == WAIT_OBJECT_0, "process still running\n" );
+    code = 0xdeadbeef;
+    GetExitCodeProcess( pi.hProcess, &code );
+    ok( code == 7, "exit code %lu\n", code );
+    if (code == STILL_ACTIVE) TerminateProcess( pi.hProcess, 1 );
+    CloseHandle( pi.hProcess );
+
+    /* without in parameters */
+    if (CreateProcessW( NULL, cmdline, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi ))
+    {
+        CloseHandle( pi.hThread );
+        SysFreeString( class );
+        wsprintfW( path, L"Win32_Process.Handle=\"%lu\"", pi.dwProcessId );
+        class = SysAllocString( path );
+        out = NULL;
+        hr = IWbemServices_ExecMethod( services, class, method, 0, NULL, NULL, &out, NULL );
+        ok( hr == S_OK, "no params: failed to execute method %#lx\n", hr );
+        if (out) IWbemClassObject_Release( out );
+        ok( WaitForSingleObject( pi.hProcess, 10000 ) == WAIT_OBJECT_0, "no params: process still running\n" );
+        code = 0xdeadbeef;
+        GetExitCodeProcess( pi.hProcess, &code );
+        ok( code == 0, "no params: exit code %lu\n", code );
+        if (code == STILL_ACTIVE) TerminateProcess( pi.hProcess, 1 );
+        CloseHandle( pi.hProcess );
+    }
+
+    SysFreeString( method );
+    SysFreeString( class );
+    IWbemClassObject_Release( params );
+    IWbemClassObject_Release( sig_in );
+}
+
 static void test_Win32_ComputerSystem( IWbemServices *services )
 {
     BSTR wql = SysAllocString( L"wql" ), query = SysAllocString( L"SELECT * FROM Win32_ComputerSystem" );
@@ -2679,6 +2781,7 @@ START_TEST(query)
     test_Win32_Printer( services );
     test_Win32_Process( services, FALSE );
     test_Win32_Process( services, TRUE );
+    test_Win32_Process_Terminate( services );
     test_Win32_Processor( services );
     test_Win32_QuickFixEngineering( services );
     test_Win32_Service( services );

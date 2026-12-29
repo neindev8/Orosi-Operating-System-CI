@@ -16,6 +16,7 @@ extern void func_sc(void);
 extern void func_script(void);
 extern void func_shutdown(void);
 extern void func_tasklist(void);
+extern void func_wmic(void);
 
 const struct test winetest_testlist[] =
 {
@@ -34,5 +35,6 @@ const struct test winetest_testlist[] =
     { "script", func_script },
     { "shutdown", func_shutdown },
     { "tasklist", func_tasklist },
+    { "wmic", func_wmic },
     { 0, 0 }
 };

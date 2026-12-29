@@ -11,7 +11,8 @@ list(APPEND SOURCE
     script.c
     shutdown.c
     tasklist.c
-    testlist.c)
+    testlist.c
+    wmic.c)
 
 add_executable(cmd_apitest ${SOURCE})
 target_link_libraries(cmd_apitest wine ${PSEH_LIB})
