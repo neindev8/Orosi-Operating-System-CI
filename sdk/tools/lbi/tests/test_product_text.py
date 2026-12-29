@@ -41,6 +41,20 @@ class ProductText(unittest.TestCase):
         self.assertIn("FILEVERSION 5,2,3790,3959", text)
         self.assertIn("PRODUCTVERSION 5,2,3790,3959", text)
 
+    def test_guest_and_linux_identity(self):
+        def read(rel):
+            with open(os.path.join(ROOT, rel), encoding="utf-8", errors="replace") as f:
+                return f.read()
+        self.assertNotIn('L"LiberNT"', read("drivers/base/vmic/vmic.c"))
+        self.assertNotIn('"LiberNT", "Desktop"', read("subsystems/linux/lxwayland/lxwayland.c"))
+        header = read("subsystems/linux/lxcore/lxcore.h")
+        self.assertNotIn("-libernt", header)
+        self.assertNotIn("@libernt", header)
+        self.assertIn("OROSI_VERSION_STR", header)
+        # a long build stage must fail the build, not overflow the uname buffer
+        self.assertIn("C_ASSERT(sizeof(LX_KERNEL_UTS_VERSION)", header)
+        self.assertIn("C_ASSERT(sizeof(LX_KERNEL_RELEASE)", header)
+
 
 if __name__ == "__main__":
     unittest.main()
