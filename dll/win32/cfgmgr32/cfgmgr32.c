@@ -1358,6 +1358,63 @@ static LSTATUS get_device_property( HKEY root, const struct device *dev, struct 
     return err;
 }
 
+/* Properties this module answers from the device tree rather than from the
+ * stored value, so a write to one would never be read back. The list mirrors
+ * the keys query_device_property() handles before it reaches the stored
+ * properties. */
+static BOOL is_synthesized_property( const DEVPROPKEY *key )
+{
+    static const DEVPROPKEY *const synthesized[] =
+    {
+        &DEVPKEY_Device_InstanceId,
+#ifdef __REACTOS__
+        &DEVPKEY_Device_Class, &DEVPKEY_Device_Parent, &DEVPKEY_Device_Children,
+        &DEVPKEY_Device_BusRelations, &DEVPKEY_Device_Siblings,
+        &DEVPKEY_Device_DevNodeStatus, &DEVPKEY_Device_ProblemCode,
+#endif
+    };
+    UINT i;
+
+    for (i = 0; i < ARRAY_SIZE(synthesized); i++)
+    {
+        if (!memcmp( synthesized[i], key, sizeof(*key) )) return TRUE;
+    }
+
+    return FALSE;
+}
+
+static LSTATUS set_device_property( HKEY root, const struct device *dev, const DEVPROPKEY *key,
+                                    DEVPROPTYPE type, const BYTE *buffer, ULONG size )
+{
+    WCHAR path[MAX_PATH];
+    HKEY device_key, hkey;
+    LSTATUS err;
+
+    /* The stored form is the one query_property() reads: a key per property
+     * under Properties, holding the value in its default entry with the
+     * property type as the registry type. */
+    if ((err = open_device_key( root, dev, KEY_CREATE_SUB_KEY, FALSE, &device_key ))) return err;
+
+    if (type == DEVPROP_TYPE_EMPTY || !buffer)
+    {
+        /* Deleting the key is how a property stops existing; leaving an empty
+         * value behind would read back as a property that is still set. */
+        err = RegDeleteTreeW( device_key, propkey_string( key, L"Properties\\", path, ARRAY_SIZE(path) ) );
+        if (err == ERROR_FILE_NOT_FOUND) err = ERROR_SUCCESS;
+        RegCloseKey( device_key );
+        return err;
+    }
+
+    err = open_key( device_key, propkey_string( key, L"Properties\\", path, ARRAY_SIZE(path) ),
+                    KEY_SET_VALUE, FALSE, &hkey );
+    RegCloseKey( device_key );
+    if (err) return err;
+
+    err = RegSetValueExW( hkey, NULL, 0, type, buffer, size );
+    RegCloseKey( hkey );
+    return err;
+}
+
 #ifdef __REACTOS__
 static LSTATUS query_device_container_id( const WCHAR *instance_id, struct property *prop )
 {
@@ -2925,6 +2982,46 @@ CONFIGRET WINAPI CM_Get_DevNode_Property_Keys_Ex( DEVINST node, DEVPROPKEY *keys
     if (err && err != ERROR_MORE_DATA) *count = 0;
     if (err == ERROR_FILE_NOT_FOUND) return CR_NO_SUCH_DEVICE_INTERFACE;
     return map_error( err );
+}
+
+/***********************************************************************
+ *           CM_Set_DevNode_Property_ExW (cfgmgr32.@)
+ */
+CONFIGRET WINAPI CM_Set_DevNode_Property_ExW( DEVINST node, const DEVPROPKEY *key, DEVPROPTYPE type,
+                                              const BYTE *buffer, ULONG size, ULONG flags, HMACHINE machine )
+{
+    struct device dev;
+    LSTATUS err;
+
+    TRACE( "node %#lx, key %s, type %#lx, buffer %p, size %lu, flags %#lx, machine %p\n", node,
+           debugstr_DEVPROPKEY(key), type, buffer, size, flags, machine );
+
+#ifdef __REACTOS__
+    if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
+#else
+    if (machine) FIXME( "machine %p not implemented!\n", machine );
+#endif
+    if (flags) return CR_INVALID_FLAG;
+    if (!key) return CR_INVALID_POINTER;
+    if (buffer && !size) return CR_INVALID_DATA;
+    if (is_synthesized_property( key )) return CR_INVALID_DATA;
+
+    if (devnode_get_device( node, &dev )) return CR_INVALID_DEVNODE;
+
+    err = set_device_property( HKEY_LOCAL_MACHINE, &dev, key, type, buffer, size );
+    return map_error( err );
+}
+
+/***********************************************************************
+ *           CM_Set_DevNode_PropertyW (cfgmgr32.@)
+ */
+CONFIGRET WINAPI CM_Set_DevNode_PropertyW( DEVINST node, const DEVPROPKEY *key, DEVPROPTYPE type,
+                                           const BYTE *buffer, ULONG size, ULONG flags )
+{
+    TRACE( "node %#lx, key %s, type %#lx, buffer %p, size %lu, flags %#lx\n", node,
+           debugstr_DEVPROPKEY(key), type, buffer, size, flags );
+
+    return CM_Set_DevNode_Property_ExW( node, key, type, buffer, size, flags, NULL );
 }
 
 /***********************************************************************
