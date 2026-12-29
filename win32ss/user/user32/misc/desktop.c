@@ -900,9 +900,28 @@ RealSystemParametersInfoW(UINT uiAction,
       {
           UNICODE_STRING ustrWallpaper;
           HBITMAP Bitmap;
+          WCHAR awcRegistry[MAX_PATH + 1] = { 0 };
+          BOOL bReload = !pvParam;
+
+          if (bReload)
+          {
+              /* A NULL path reloads the wallpaper named in the registry */
+              HKEY hKey;
+              DWORD cbData = MAX_PATH * sizeof(WCHAR), dwType = 0;
+
+              if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Control Panel\\Desktop", 0, KEY_QUERY_VALUE, &hKey) == ERROR_SUCCESS)
+              {
+                  if (RegQueryValueExW(hKey, L"Wallpaper", NULL, &dwType, (PBYTE)awcRegistry, &cbData) != ERROR_SUCCESS ||
+                      dwType != REG_SZ)
+                      awcRegistry[0] = UNICODE_NULL;
+                  awcRegistry[MAX_PATH] = UNICODE_NULL;
+                  RegCloseKey(hKey);
+              }
+              pvParam = awcRegistry;
+          }
 
           RtlInitUnicodeString(&ustrWallpaper, pvParam);
-          Bitmap = pvParam ? UserLoadWallpaperBitmap(pvParam, fWinIni) : NULL;
+          Bitmap = (!bReload || awcRegistry[0]) ? UserLoadWallpaperBitmap(pvParam, fWinIni) : NULL;
           if (Bitmap)
           {
               if (NtUserSystemParametersInfo(SPI_ROS_SETDESKWALLPAPERBITMAP, HandleToUlong(Bitmap), &ustrWallpaper, fWinIni))
