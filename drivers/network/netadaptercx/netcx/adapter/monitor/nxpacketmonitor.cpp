@@ -38,6 +38,9 @@ NxPacketMonitor::UnregisterAdapter(
     {
         PktMonClientComponentUnregister(&m_clientComponentContext);
         RtlZeroMemory(&m_clientComponentContext, sizeof(m_clientComponentContext));
+        /* The edge went with the component: drop its stale handle too, so the
+         * datapath gate rests on one cleared field rather than two. */
+        RtlZeroMemory(&m_clientLowerEdgeContext, sizeof(m_clientLowerEdgeContext));
         m_isRegistered = false;
     }
 }
