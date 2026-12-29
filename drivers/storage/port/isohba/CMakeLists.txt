@@ -10,7 +10,7 @@ add_rust_staticlib(isohba_rs
     FORBID_PANIC)
 
 add_library(isohba MODULE isohba.c isohba.rc)
-target_link_libraries(isohba isohba_rs)
+target_link_libraries(isohba isohba_rs wdmsec)
 set_module_type(isohba kernelmodedriver)
 add_importlibs(isohba storport ntoskrnl hal)
 add_cd_file(TARGET isohba DESTINATION reactos/system32/drivers NO_CAB FOR all)

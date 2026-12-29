@@ -212,6 +212,41 @@ static void test_attach(const WCHAR *iso)
     }
 }
 
+static void test_adapter_access(void)
+{
+    HANDLE tok = NULL, rtok = NULL, imp = NULL, dev;
+    BYTE sid[SECURITY_MAX_SID_SIZE];
+    DWORD size = sizeof(sid), err;
+    SID_AND_ATTRIBUTES disable;
+
+    /* the adapter control device is for administrators; a token without them must be refused */
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &tok) ||
+        !CreateWellKnownSid(WinBuiltinAdministratorsSid, NULL, sid, &size))
+    {
+        skip("token setup failed: %lu\n", GetLastError());
+        return;
+    }
+    disable.Sid = sid;
+    disable.Attributes = 0;
+    if (!CreateRestrictedToken(tok, DISABLE_MAX_PRIVILEGE, 1, &disable, 0, NULL, 0, NULL, &rtok) ||
+        !DuplicateTokenEx(rtok, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenImpersonation, &imp))
+    {
+        skip("restricted token failed: %lu\n", GetLastError());
+        goto done;
+    }
+    ok(SetThreadToken(NULL, imp), "SetThreadToken: %lu\n", GetLastError());
+    dev = CreateFileW(L"\\\\.\\ISOHBA", GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    err = GetLastError();
+    SetThreadToken(NULL, NULL);
+    if (dev != INVALID_HANDLE_VALUE)
+        CloseHandle(dev);
+    ok(dev == INVALID_HANDLE_VALUE && err == ERROR_ACCESS_DENIED, "restricted open of the adapter: %p %lu\n", dev, err);
+done:
+    if (imp) CloseHandle(imp);
+    if (rtok) CloseHandle(rtok);
+    CloseHandle(tok);
+}
+
 START_TEST(virtdisk)
 {
     HMODULE mod = LoadLibraryW(L"virtdisk.dll");
@@ -245,6 +280,7 @@ START_TEST(virtdisk)
 
     test_open(iso, img, bad);
     test_attach(iso);
+    test_adapter_access();
 
     DeleteFileW(iso);
     DeleteFileW(img);
