@@ -683,8 +683,10 @@ FwpsInjectTransportSendAsync1(
    wrong thing the week someone adds compartments, so each is refused rather than dropped:
    - flags: no flag is defined for these functions.
    - compartment: everything here is the default compartment, which unspecified also names.
-   - sub-interface: this stack has none, and every classification reports 0, so a caller echoing
-     what it saw passes 0.
+   - sub-interface: accepted whatever it is, and not used to choose anything. This stack does
+     report a non-zero one - an inbound datagram classifies with sub-interface 1 - and a callout
+     injects with the values it was just handed, so refusing a non-zero one would refuse the
+     stack's own number back. The interface index is what names the interface here.
    What Windows returns for each of these three is not measured; the loopback refusal next to them
    now is. */
 static
@@ -702,10 +704,7 @@ WfpCheckInjectionTarget(
     {
         return STATUS_NOT_SUPPORTED;
     }
-    if (SubInterfaceIndex != 0)
-    {
-        return STATUS_NOT_SUPPORTED;
-    }
+    UNREFERENCED_PARAMETER(SubInterfaceIndex);
     return STATUS_SUCCESS;
 }
 
