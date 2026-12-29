@@ -25,7 +25,28 @@ typedef struct _SW_DEVICE_HANDLE
     DEVINST DevInst;
     SW_DEVICE_LIFETIME Lifetime;
     WCHAR InstanceId[MAX_DEVICE_ID_LEN];
+    /* The creation callback runs on another thread, so closing the handle
+     * has to wait for it: the callback is given this handle, and freeing it
+     * underneath a call that is still running would be worse than waiting. */
+    HANDLE CallbackDone;
+    SW_DEVICE_CREATE_CALLBACK Callback;
+    PVOID CallbackContext;
+    HRESULT CreateResult;
 } SW_DEVICE_HANDLE, *PSW_DEVICE_HANDLE;
+
+static
+DWORD
+WINAPI
+SwpCreationCallbackThread(
+    _In_ PVOID Parameter)
+{
+    PSW_DEVICE_HANDLE Device = (PSW_DEVICE_HANDLE)Parameter;
+
+    Device->Callback((HSWDEVICE)Device, Device->CreateResult,
+                     Device->CallbackContext, Device->InstanceId);
+    SetEvent(Device->CallbackDone);
+    return 0;
+}
 
 /* Length in bytes of a REG_MULTI_SZ, including both terminators. */
 static
@@ -94,7 +115,6 @@ SwDeviceCreate(
     PSW_DEVICE_HANDLE Device;
     DEVINST Parent = 0, DevInst = 0;
     ULONG Index;
-    HRESULT CallbackResult;
     WCHAR InstanceId[MAX_DEVICE_ID_LEN];
     CONFIGRET cr;
     HRESULT hr;
@@ -153,10 +173,18 @@ SwDeviceCreate(
     if (Device == NULL)
         return E_OUTOFMEMORY;
 
+    Device->CallbackDone = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (Device->CallbackDone == NULL)
+    {
+        HeapFree(GetProcessHeap(), 0, Device);
+        return HRESULT_FROM_WIN32(GetLastError());
+    }
+
     cr = CM_Create_DevNodeW(&DevInst, InstanceId, Parent,
                             CM_CREATE_DEVNODE_PHANTOM);
     if (cr != CR_SUCCESS)
     {
+        CloseHandle(Device->CallbackDone);
         HeapFree(GetProcessHeap(), 0, Device);
         return SwpConfigRetToHResult(cr);
     }
@@ -171,6 +199,7 @@ SwDeviceCreate(
     {
         hr = SwpConfigRetToHResult(cr);
         CM_Uninstall_DevNode(DevInst, 0);
+        CloseHandle(Device->CallbackDone);
         HeapFree(GetProcessHeap(), 0, Device);
         return hr;
     }
@@ -223,6 +252,7 @@ SwDeviceCreate(
             WARN("property %lu of %lu was refused: 0x%lx\n", Index, cPropertyCount, cr);
             hr = SwpConfigRetToHResult(cr);
             CM_Uninstall_DevNode(DevInst, 0);
+            CloseHandle(Device->CallbackDone);
             HeapFree(GetProcessHeap(), 0, Device);
             return hr;
         }
@@ -241,20 +271,45 @@ SwDeviceCreate(
      * handle has something it must close, and a failed return would tell it
      * otherwise.
      */
-    CallbackResult = S_OK;
     if (pCreateInfo->CapabilityFlags & SWDeviceCapabilitiesDriverRequired)
     {
         cr = CM_Setup_DevNode(DevInst, CM_SETUP_DEVNODE_READY);
         if (cr != CR_SUCCESS)
         {
+            /*
+             * The node exists either way, and Windows reports success here
+             * even when nothing bound to it, so the caller is told the same.
+             * A caller that needs to know whether a driver took the device
+             * asks the device, not this call.
+             */
             WARN("no driver started for %s: 0x%lx\n", debugstr_w(InstanceId), cr);
-            CallbackResult = SwpConfigRetToHResult(cr);
         }
     }
 
+    Device->Callback = pCallback;
+    Device->CallbackContext = pContext;
+    Device->CreateResult = S_OK;
+
     *phSwDevice = (HSWDEVICE)Device;
 
-    pCallback((HSWDEVICE)Device, CallbackResult, pContext, Device->InstanceId);
+    /*
+     * The callback runs after this call returns and on another thread, as it
+     * does on Windows. A caller is free to hold a lock across the call and
+     * take it again in the callback, which a callback made from inside the
+     * call would deadlock.
+     */
+    if (!QueueUserWorkItem(SwpCreationCallbackThread, Device, WT_EXECUTEDEFAULT))
+    {
+        /* Nothing will report the device if the callback cannot be queued,
+         * and a device nobody is told about is not a device. */
+        WARN("the creation callback could not be queued for %s\n",
+             debugstr_w(InstanceId));
+        *phSwDevice = NULL;
+        CM_Uninstall_DevNode(DevInst, 0);
+        CloseHandle(Device->CallbackDone);
+        HeapFree(GetProcessHeap(), 0, Device);
+        return HRESULT_FROM_WIN32(GetLastError());
+    }
 
     return S_OK;
 }
@@ -273,6 +328,15 @@ SwDeviceClose(
 
     if (Device == NULL)
         return;
+
+    /* The callback was handed this handle; it must finish with it before the
+     * handle goes away. */
+    if (Device->CallbackDone != NULL)
+    {
+        WaitForSingleObject(Device->CallbackDone, INFINITE);
+        CloseHandle(Device->CallbackDone);
+        Device->CallbackDone = NULL;
+    }
 
     /*
      * The default lifetime ties the device to this handle, so closing it
