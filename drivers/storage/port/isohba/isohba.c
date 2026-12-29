@@ -425,7 +425,7 @@ static BOOLEAN NTAPI IsoHbaResetBus(PVOID Ext, ULONG PathId)
 }
 
 /* The mounted image outlives a stop (a sleep must not unmount it): the stop parks it here and the restart,
-   or a re-added adapter, takes it back. */
+   or a re-added adapter, takes it back.\n   The slot is single: the driver creates one adapter. */
 static struct { HANDLE File; ISO_DISC Disc; BOOLEAN Attached; } g_Kept;
 
 static VOID
@@ -450,8 +450,6 @@ IsoHbaRestart(PISOHBA_EXTENSION Ext)
 
     InitializeObjectAttributes(&Attr, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
     Ext->Stop = FALSE;
-    /* no request can be queued while the worker is gone, and a stale wake would only run an empty pass */
-    KeClearEvent(&Ext->Wake);
     Status = PsCreateSystemThread(&Ext->Thread, THREAD_ALL_ACCESS, &Attr, NULL, NULL, IsoHbaWorker, Ext);
     if (!NT_SUCCESS(Status))
     {
@@ -459,6 +457,8 @@ IsoHbaRestart(PISOHBA_EXTENSION Ext)
         return Status;
     }
     IsoHbaTakeKept(Ext);
+    /* requests queued while the worker was gone must not wait for the next one */
+    KeSetEvent(&Ext->Wake, IO_NO_INCREMENT, FALSE);
     KeWaitForSingleObject(&g_Lock, Executive, KernelMode, FALSE, NULL);
     g_Ext = Ext;
     KeReleaseMutex(&g_Lock, FALSE);
