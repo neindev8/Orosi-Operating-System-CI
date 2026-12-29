@@ -777,6 +777,7 @@ list(APPEND KMTEST_SOURCE
     wfp/wfp_walk/wfp_walk_user.c
     wfp/wfp_sdprobe/wfp_sdprobe_user.c
     wfp/wfp_ip/wfp_ip_user.c
+    wfp/wfp_probe/wfp_probe_user.c
     wfp/wfp_tcp/wfp_tcp_user.c
     wfp/wfp_udp/wfp_udp_user.c
     wfp/wfp_user/wfp_user_user.c

@@ -2,6 +2,7 @@
 add_subdirectory(wfp_udp)
 add_subdirectory(wfp_tcp)
 add_subdirectory(wfp_ip)
+add_subdirectory(wfp_probe)
 add_subdirectory(wfp_user)
 add_subdirectory(wfp_listen)
 add_subdirectory(wfp_pend)
