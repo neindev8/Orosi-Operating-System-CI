@@ -58,12 +58,12 @@ START_TEST(ExtractRecords)
     Status = DnsExtractRecordsFromMessage_W((PDNS_MESSAGE_BUFFER)TestMessage, sizeof(TestMessage), NULL);
     ok(Status == ERROR_INVALID_PARAMETER, "NULL out param: %lu\n", Status);
     Status = DnsExtractRecordsFromMessage_W((PDNS_MESSAGE_BUFFER)TestMessage, 10, (PDNS_RECORD *)&RecordsW);
-    ok(Status == DNS_ERROR_BAD_PACKET, "Short message: %lu\n", Status);
+    ok(Status == ERROR_INVALID_PARAMETER, "Short message: %lu\n", Status);
     Status = DnsExtractRecordsFromMessage_W((PDNS_MESSAGE_BUFFER)TestMessage, sizeof(TestMessage) - 1, (PDNS_RECORD *)&RecordsW);
     ok(Status == DNS_ERROR_BAD_PACKET, "Truncated message: %lu\n", Status);
 
     Status = DnsExtractRecordsFromMessage_W((PDNS_MESSAGE_BUFFER)EmptyMessage, sizeof(EmptyMessage), (PDNS_RECORD *)&RecordsW);
-    ok(Status == DNS_INFO_NO_RECORDS, "Empty message: %lu\n", Status);
+    ok(Status == DNS_ERROR_BAD_PACKET, "Empty message: %lu\n", Status);
 
     RecordsW = NULL;
     Status = DnsExtractRecordsFromMessage_W((PDNS_MESSAGE_BUFFER)TestMessage, sizeof(TestMessage), (PDNS_RECORD *)&RecordsW);

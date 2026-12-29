@@ -172,6 +172,7 @@ ServerListTest(PDNS_QUERY_REQUEST Request)
     Request->QueryType = DNS_TYPE_A;
     Request->pDnsServerList = &Servers;
     ZeroMemory(&Results, sizeof(Results));
+    Results.Version = DNS_QUERY_RESULTS_VERSION1;
     Status = DnsQueryEx(Request, &Results, NULL);
     Request->pDnsServerList = NULL;
     Request->QueryName = L"localhost";
@@ -192,6 +193,7 @@ ServerListTest(PDNS_QUERY_REQUEST Request)
     Request->QueryType = DNS_TYPE_HTTPS;
     Request->pDnsServerList = &Servers;
     ZeroMemory(&Results, sizeof(Results));
+    Results.Version = DNS_QUERY_RESULTS_VERSION1;
     Status = DnsQueryEx(Request, &Results, NULL);
     Request->pDnsServerList = NULL;
     Request->QueryName = L"localhost";
@@ -230,6 +232,7 @@ START_TEST(DnsQueryEx)
     Request.QueryName = L"localhost";
     Request.QueryType = DNS_TYPE_A;
     ZeroMemory(&Results, sizeof(Results));
+    Results.Version = DNS_QUERY_RESULTS_VERSION1;
     Status = DnsQueryEx(&Request, &Results, NULL);
     ok(Status == ERROR_SUCCESS, "DnsQueryEx sync failed: %lu\n", Status);
     ok(Results.Version == DNS_QUERY_RESULTS_VERSION1, "Result version %lu\n", Results.Version);
@@ -267,6 +270,7 @@ START_TEST(DnsQueryEx)
     Request.pQueryContext = QUERY_CONTEXT_TAG;
     ZeroMemory(&Cancel, sizeof(Cancel));
     ZeroMemory(&Results, sizeof(Results));
+    Results.Version = DNS_QUERY_RESULTS_VERSION1;
     Status = DnsQueryEx(&Request, &Results, &Cancel);
     ok(Status == DNS_REQUEST_PENDING, "Async submit returned %lu, expected DNS_REQUEST_PENDING\n", Status);
     Wait = WaitForSingleObject(g_Done, 10000);
@@ -287,6 +291,7 @@ START_TEST(DnsQueryEx)
     Request.QueryType = DNS_TYPE_A;
     ZeroMemory(&Cancel, sizeof(Cancel));
     ZeroMemory(&Results, sizeof(Results));
+    Results.Version = DNS_QUERY_RESULTS_VERSION1;
     Status = DnsQueryEx(&Request, &Results, &Cancel);
     ok(Status == DNS_REQUEST_PENDING, "Second async submit returned %lu\n", Status);
     DnsCancelQuery(&Cancel);
