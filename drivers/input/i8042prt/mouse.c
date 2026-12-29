@@ -543,20 +543,8 @@ cleanup:
 		}
 		case IOCTL_INTERNAL_I8042_MOUSE_START_INFORMATION:
 		{
-			PINTERNAL_I8042_START_INFORMATION Info;
-
-			TRACE_(I8042PRT, "IRP_MJ_INTERNAL_DEVICE_CONTROL / IOCTL_INTERNAL_I8042_MOUSE_START_INFORMATION\n");
-			Info = Stack->Parameters.DeviceIoControl.Type3InputBuffer;
-			if (!Info || Stack->Parameters.DeviceIoControl.InputBufferLength < sizeof(*Info))
-			{
-				Status = STATUS_INVALID_PARAMETER;
-				break;
-			}
-
-			RtlZeroMemory(Info, sizeof(*Info));
-			Info->Size = sizeof(*Info);
-			Info->InterruptObject = DeviceExtension->Common.PortDeviceExtension->MouseInterrupt.Object;
-			Status = STATUS_SUCCESS;
+			DPRINT1("IOCTL_INTERNAL_I8042_MOUSE_START_INFORMATION not implemented\n");
+			Status = STATUS_NOT_IMPLEMENTED;
 			break;
 		}
 		case IOCTL_MOUSE_QUERY_ATTRIBUTES:
