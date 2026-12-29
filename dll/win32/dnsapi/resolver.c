@@ -1504,7 +1504,8 @@ DnsIntResolve(LPCWSTR Name, WORD Type, DWORD Options, PDNS_RECORDW *Result)
         Config->CandidateCount = 0;
 
     Status = ResolverQueryCandidates(Config, Name, Type, Options, Result);
-
+    if (Status != ERROR_SUCCESS)
+        First = Status;
 
     if (!wcschr(Name, L'.') && (!Config->CandidateCount || Status != ERROR_SUCCESS))
     {
