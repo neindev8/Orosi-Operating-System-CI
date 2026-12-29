@@ -107,10 +107,36 @@ static void TestNoInstance(void)
     free(Text);
 }
 
+/* Two values separated by a comma, as on Windows 11 26100: CommandLine and CurrentDirectory */
+static void TestCreate(void)
+{
+    char Args[256], *Text, Dir[] = "C:\\wmtcreate", File[] = "C:\\wmtcreate\\out.txt";
+    DWORD ExitCode, i;
+
+    CreateDirectoryA(Dir, NULL);
+    DeleteFileA(File);
+    sprintf(Args, "process call create \"cmd.exe /c echo x> out.txt\",\"%s\"", Dir);
+    if (!RunWmic(Args, &Text, &ExitCode))
+        return;
+    ok(ExitCode == 0, "create: wmic exit code %lu\n", ExitCode);
+    ok(strstr(Text, "ReturnValue = 0;") != NULL, "create: no ReturnValue = 0\n");
+    ok(strstr(Text, "ProcessId = ") != NULL, "create: no ProcessId\n");
+    /* as on Windows 11 26100: the out parameters in alphabetical order */
+    ok(strstr(Text, "ProcessId = ") == NULL || strstr(Text, "ReturnValue = ") == NULL ||
+       strstr(Text, "ProcessId = ") < strstr(Text, "ReturnValue = "), "create: out parameters not in order\n");
+    free(Text);
+    for (i = 0; i < 100 && GetFileAttributesA(File) == INVALID_FILE_ATTRIBUTES; i++)
+        Sleep(100);
+    ok(GetFileAttributesA(File) != INVALID_FILE_ATTRIBUTES, "create: the command did not run in %s\n", Dir);
+    DeleteFileA(File);
+    RemoveDirectoryA(Dir);
+}
+
 START_TEST(wmic)
 {
     /* Reason (documented: Win32_Process.Terminate(uint32 Reason)) becomes the exit code */
     TestTerminate("", 0);
     TestTerminate("7", 7);
     TestNoInstance();
+    TestCreate();
 }
