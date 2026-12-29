@@ -409,18 +409,22 @@ IsStamp(
     return Text && !*Text;
 }
 
+/* version.archtype.lab.yymmdd-hhmm; the version has 2 numeric fields on Windows, 4 on Orosi */
 static BOOL
 IsBuildLabEx(
-    _In_ const WCHAR *Text)
+    _In_ const WCHAR *Text,
+    _Out_ SIZE_T *VersionFields)
 {
     static const WCHAR *const Arches[] = { L"amd64", L"x86", L"arm64", L"riscv64", L"ppc" };
     SIZE_T i, Length;
 
-    if (!(Text = SkipDigits(Text, 1, 10)) || *Text++ != L'.' ||
-        !(Text = SkipDigits(Text, 1, 10)) || *Text++ != L'.')
+    *VersionFields = 0;
+    do
     {
-        return FALSE;
-    }
+        if (!(Text = SkipDigits(Text, 1, 10)) || *Text++ != L'.')
+            return FALSE;
+        ++*VersionFields;
+    } while (iswdigit(*Text));
     for (i = 0; i < ARRAYSIZE(Arches); i++)
     {
         Length = wcslen(Arches[i]);
@@ -453,7 +457,8 @@ IsBuildLab(
 static void
 TestBuildLab(void)
 {
-    WCHAR BuildLab[128], BuildLabEx[128];
+    WCHAR BuildLab[128], BuildLabEx[128], BuildLabLbi[128];
+    SIZE_T VersionFields;
     DWORD Size;
 
     Size = sizeof(BuildLabEx);
@@ -468,18 +473,42 @@ TestBuildLab(void)
         skip("unallocated build, BuildLabEx has no shape to check\n");
         return;
     }
-    ok(IsBuildLabEx(BuildLabEx), "BuildLabEx %ls is not build.revision.archtype.branch.yymmdd-hhmm\n", BuildLabEx);
+    ok(IsBuildLabEx(BuildLabEx, &VersionFields) && (VersionFields == 2 || VersionFields == 4),
+       "BuildLabEx %ls is not version.archtype.lab.yymmdd-hhmm\n", BuildLabEx);
 
     Size = sizeof(BuildLab);
     if (!RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"BuildLab",
                       RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, NULL, BuildLab, &Size))
     {
-        ok(IsBuildLab(BuildLab), "BuildLab %ls is not build.branch.yymmdd-hhmm\n", BuildLab);
+        ok(IsBuildLab(BuildLab), "BuildLab %ls is not build.lab.yymmdd-hhmm\n", BuildLab);
     }
     else
     {
         ok(0, "BuildLabEx %ls is set but BuildLab is missing\n", BuildLabEx);
     }
+
+    /* Orosi keeps its ledger label next to the NT-shaped strings; Windows has no such value */
+    if (VersionFields != 4)
+    {
+        skip("BuildLabEx %ls is not the Orosi shape, no BuildLabLbi to check\n", BuildLabEx);
+        return;
+    }
+    Size = sizeof(BuildLabLbi);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"BuildLabLbi",
+                     RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, NULL, BuildLabLbi, &Size))
+    {
+        ok(0, "BuildLabEx %ls is set but BuildLabLbi is missing or not REG_SZ\n", BuildLabEx);
+        return;
+    }
+    if (wcsstr(BuildLabEx, L".unallocated."))
+    {
+        /* An unallocated build must never look like an allocated one */
+        ok(!wcscmp(BuildLabLbi, L"unallocated"), "unallocated build has BuildLabLbi %ls\n", BuildLabLbi);
+        skip("unallocated build, BuildLabLbi has no shape to check\n");
+        return;
+    }
+    ok(wcscmp(BuildLabLbi, L"unallocated") && wcschr(BuildLabLbi, L'.'),
+       "BuildLabLbi %ls is not a ledger label\n", BuildLabLbi);
 }
 
 START_TEST(AnalyticsInfo)
