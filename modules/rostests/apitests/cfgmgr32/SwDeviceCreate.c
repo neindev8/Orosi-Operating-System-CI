@@ -104,6 +104,8 @@ static HRESULT CallbackResult = E_UNEXPECTED;
 static WCHAR CallbackInstanceId[MAX_DEVICE_ID_LEN];
 static PVOID CallbackContext;
 static LONG CallbackCount;
+static DWORD CallbackThreadId;
+static LONG CallbackHadRunOnReturn;
 
 static
 VOID
@@ -117,6 +119,7 @@ CreationCallback(
     UNREFERENCED_PARAMETER(hSwDevice);
 
     InterlockedIncrement(&CallbackCount);
+    CallbackThreadId = GetCurrentThreadId();
     CallbackResult = CreateResult;
     CallbackContext = pContext;
     CallbackInstanceId[0] = UNICODE_NULL;
@@ -207,6 +210,10 @@ TestCreateAndClose(VOID)
     hr = SafeCreate(TEST_ENUMERATOR, L"HTREE\\ROOT\\0", &CreateInfo,
                     ARRAYSIZE(Properties), Properties, CreationCallback,
                     &Marker, &hSwDevice);
+    /* Read before waiting: on Windows the call returns before the callback
+     * runs, so a callback already finished here would be this tree calling it
+     * from inside the call. */
+    CallbackHadRunOnReturn = CallbackCount;
     ok(hr == S_OK, "SwDeviceCreate returned 0x%08lx\n", hr);
     ok(hSwDevice != NULL, "SwDeviceCreate gave no handle\n");
     if (hr != S_OK || hSwDevice == NULL)
@@ -223,6 +230,16 @@ TestCreateAndClose(VOID)
     if (Waited == WAIT_OBJECT_0)
     {
         ok(CallbackCount == 1, "the callback ran %ld times\n", CallbackCount);
+        /*
+         * The callback belongs to the system, not to the caller's stack: a
+         * caller may hold a lock across the creation call and take it again
+         * in the callback, which only a callback made from inside the call
+         * can deadlock.
+         */
+        ok(CallbackThreadId != GetCurrentThreadId(),
+           "the callback ran on the calling thread (%lu)\n", CallbackThreadId);
+        trace("the callback had %s by the time the call returned\n",
+              CallbackHadRunOnReturn ? "already run" : "not yet run");
         ok(CallbackResult == S_OK, "the callback reported 0x%08lx\n",
            CallbackResult);
         ok(CallbackContext == &Marker, "the callback got context %p, expected %p\n",
@@ -312,6 +329,24 @@ TestDriverRequiredWithNoDriver(VOID)
      * something. A failed call that still hands back a handle leaves a device
      * node behind that nothing will ever remove.
      */
+    /*
+     * Windows reports success to the callback here too: the node exists, and
+     * whether a driver took it is something the caller asks the device. This
+     * asserts the value rather than only printing it, so a change of mind
+     * about it cannot pass unnoticed.
+     */
+    if (WaitForSingleObject(CallbackDone, 10000) == WAIT_OBJECT_0)
+    {
+        ok(CallbackCount == 1, "the callback ran %ld times\n", CallbackCount);
+        ok(CallbackResult == S_OK,
+           "the callback reported 0x%08lx for a device whose driver did not "
+           "start, expected S_OK as Windows reports\n", CallbackResult);
+    }
+    else
+    {
+        ok(0, "the creation callback did not run\n");
+    }
+
     if (SUCCEEDED(hr))
         ok(hSwDevice != NULL, "the call succeeded but gave no handle\n");
     else
