@@ -567,7 +567,7 @@ DriverEntry(PVOID DriverObject, PVOID RegistryPath)
     InitData.DeviceExtensionSize = sizeof(ISOHBA_EXTENSION);
     InitData.SrbExtensionSize = sizeof(ISOHBA_SRB_EXTENSION);
     InitData.NumberOfAccessRanges = 0;
-    InitData.MapBuffers = STOR_MAP_ALL_BUFFERS;
+    InitData.MapBuffers = STOR_MAP_ALL_BUFFERS_INCLUDING_READ_WRITE;
     InitData.NeedPhysicalAddresses = FALSE;
     InitData.TaggedQueuing = TRUE;
     InitData.AutoRequestSense = TRUE;
