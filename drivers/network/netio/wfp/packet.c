@@ -678,6 +678,37 @@ FwpsInjectTransportSendAsync1(
                                   completionContext);
 }
 
+/* The parameters every injection takes and nothing in this stack can honour differently. A value
+   that is read and then ignored is the kind of thing that passes review for a year and does the
+   wrong thing the week someone adds compartments, so each is refused rather than dropped:
+   - flags: no flag is defined for these functions.
+   - compartment: everything here is the default compartment, which unspecified also names.
+   - sub-interface: this stack has none, and every classification reports 0, so a caller echoing
+     what it saw passes 0.
+   PROVISIONAL, like the rest of the packet injection contract: what Windows returns for each of
+   these has not been measured yet. See shared/libernt/net/tcpip-m1/ippacket-loopback-injection.md */
+static
+NTSTATUS
+WfpCheckInjectionTarget(
+    _In_ UINT32 Flags,
+    _In_ COMPARTMENT_ID CompartmentId,
+    _In_ IF_INDEX SubInterfaceIndex)
+{
+    if (Flags != 0)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (CompartmentId != UNSPECIFIED_COMPARTMENT_ID && CompartmentId != DEFAULT_COMPARTMENT_ID)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+    if (SubInterfaceIndex != 0)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 NTAPI
 FwpsInjectTransportReceiveAsync0(
@@ -693,16 +724,20 @@ FwpsInjectTransportReceiveAsync0(
     _In_ FWPS_INJECT_COMPLETE0 completionFn,
     _In_opt_ HANDLE completionContext)
 {
-    UNREFERENCED_PARAMETER(compartmentId);
-    UNREFERENCED_PARAMETER(subInterfaceIndex);
+    NTSTATUS Status;
 
-    if (reserved != NULL || flags != 0)
+    if (reserved != NULL)
     {
         return STATUS_INVALID_PARAMETER;
     }
     if (addressFamily != AF_INET)
     {
         return STATUS_NOT_SUPPORTED;
+    }
+    Status = WfpCheckInjectionTarget(flags, compartmentId, subInterfaceIndex);
+    if (!NT_SUCCESS(Status))
+    {
+        return Status;
     }
 
     return WfpInject(injectionHandle,
@@ -751,17 +786,25 @@ FwpsInjectNetworkReceiveAsync0(
     _In_ FWPS_INJECT_COMPLETE0 completionFn,
     _In_opt_ HANDLE completionContext)
 {
-    UNREFERENCED_PARAMETER(injectionHandle);
-    UNREFERENCED_PARAMETER(injectionContext);
-    UNREFERENCED_PARAMETER(flags);
-    UNREFERENCED_PARAMETER(compartmentId);
-    UNREFERENCED_PARAMETER(interfaceIndex);
-    UNREFERENCED_PARAMETER(subInterfaceIndex);
-    UNREFERENCED_PARAMETER(netBufferList);
-    UNREFERENCED_PARAMETER(completionFn);
-    UNREFERENCED_PARAMETER(completionContext);
+    NTSTATUS Status = WfpCheckInjectionTarget(flags, compartmentId, subInterfaceIndex);
 
-    return STATUS_NOT_SUPPORTED;
+    if (!NT_SUCCESS(Status))
+    {
+        return Status;
+    }
+
+    /* the data of a network layer injection starts at the IP header, which is what the receive
+       path of the stack expects, so the whole packet goes through the same entry as the transport
+       layer injections and is reassembled, checked and demultiplexed like any other arrival */
+    return WfpInject(injectionHandle,
+                     injectionContext,
+                     FALSE,
+                     0,
+                     0,
+                     interfaceIndex,
+                     netBufferList,
+                     completionFn,
+                     completionContext);
 }
 
 static

@@ -123,6 +123,16 @@ NTSTATUS
     _In_ PVOID Context);
 typedef WFP_SHIM_INJECT_RECEIVE *PWFP_SHIM_INJECT_RECEIVE;
 
+/* PROVISIONAL, and the one part of this contract that is not settled: a receive injection whose
+   packet carries a loopback address is refused unless the interface it names IS the loopback
+   interface, where it is allowed. Nothing records why the refusal exists, the loop is prevented by
+   the injection tag rather than by it, and what Windows does here has not been measured. The rule
+   stands on a reading of the code, which may turn out wrong in either direction: Windows may refuse
+   loopback receive injection outright, or accept such a packet on any interface. What was verified
+   in the tree and what is only read into it are separated in
+   shared/libernt/net/tcpip-m1/ippacket-loopback-injection.md, and the check itself belongs to the
+   transport lane, which will settle it against measured numbers, test first. */
+
 typedef struct _WFP_SHIM_DISPATCH
 {
     PWFP_SHIM_INJECT_SEND InjectSend;
@@ -133,6 +143,12 @@ VOID
 NTAPI
 WfpShimRegister(
     _In_opt_ const WFP_SHIM_DISPATCH *Dispatch);
+
+/* Whether any callout is filtering whole IP packets. The stack asks before it puts a packet into
+   one run of bytes for the classify, because that copy is only worth making for a listener. */
+BOOLEAN
+NTAPI
+WfpShimPacketActive(VOID);
 
 /* The stack is about to receive or send this IP packet: FALSE when a callout blocks it. */
 BOOLEAN

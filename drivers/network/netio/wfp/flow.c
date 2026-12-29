@@ -1994,6 +1994,15 @@ WfpPacketLayerData(
    compartment its filters select, whether or not a socket of the machine carries it. */
 BOOLEAN
 NTAPI
+WfpShimPacketActive(VOID)
+{
+    /* so the stack does not copy a packet into one run of bytes for a classify nobody asked for */
+    return WfpLayerFilters[FWPS_LAYER_INBOUND_IPPACKET_V4] != 0 ||
+           WfpLayerFilters[FWPS_LAYER_OUTBOUND_IPPACKET_V4] != 0;
+}
+
+BOOLEAN
+NTAPI
 WfpShimClassifyPacket(
     _In_ const WFP_SHIM_PACKET *Packet)
 {

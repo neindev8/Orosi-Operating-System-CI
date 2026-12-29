@@ -103,6 +103,7 @@
 @ stdcall WfpShimEndpointClosed(int64)
 @ stdcall WfpShimStreamActive()
 @ stdcall WfpShimEstablishFlow(ptr)
+@ stdcall WfpShimPacketActive()
 @ stdcall WfpShimClassifyPacket(ptr)
 @ stdcall WfpShimClassifyStream(int64 long ptr long)
 @ stdcall WfpShimAuthorizeBind(ptr)
