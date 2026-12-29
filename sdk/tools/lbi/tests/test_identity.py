@@ -40,6 +40,20 @@ class IdentityDefinition(unittest.TestCase):
         self.assertIn("orosi_build_timestamp(", text)
 
 
+
+
+class CrashScreenIdentity(unittest.TestCase):
+    def test_build_column_carries_the_stage(self):
+        text = read("ntoskrnl/ke/crashpres.c")
+        self.assertIn("OROSI_VERSION_WSTR OROSI_STAGE_SUFFIX_WSTR", text)
+        # a build label wider than its column falls back to the bare version
+        self.assertRegex(text, r"CrBuildLabel\(")
+
+    def test_no_bare_version_is_drawn(self):
+        text = read("ntoskrnl/ke/crashpres.c")
+        uses = [l for l in text.splitlines() if "OROSI_VERSION_WSTR" in l and "OROSI_STAGE_SUFFIX_WSTR" not in l]
+        self.assertEqual(len(uses), 1, uses)  # only the fallback keeps the bare version
+
 @unittest.skipUnless(shutil.which("cmake"), "cmake not available")
 class BuildTimestamp(unittest.TestCase):
     def run_rule(self, epoch, source_dir):
