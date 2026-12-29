@@ -24,6 +24,12 @@
 DEFINE_GUID(TEST_SUBLAYER, 0x7c5a6f31, 0x2b4d, 0x4e8a, 0x91, 0x33, 0x5d, 0x0e, 0x61, 0xa2, 0xc4, 0x21);
 DEFINE_GUID(TEST_INBOUND_CALLOUT, 0x7c5a6f31, 0x2b4d, 0x4e8a, 0x91, 0x33, 0x5d, 0x0e, 0x61, 0xa2, 0xc4, 0x22);
 DEFINE_GUID(TEST_OUTBOUND_CALLOUT, 0x7c5a6f31, 0x2b4d, 0x4e8a, 0x91, 0x33, 0x5d, 0x0e, 0x61, 0xa2, 0xc4, 0x23);
+/* a second sublayer, so the filter without conditions is weighed on its own and both filters run */
+DEFINE_GUID(TEST_SUBLAYER_ANY, 0x7c5a6f31, 0x2b4d, 0x4e8a, 0x91, 0x33, 0x5d, 0x0e, 0x61, 0xa2, 0xc4, 0x24);
+
+#define FILTER_CONTEXT_INBOUND  1
+#define FILTER_CONTEXT_OUTBOUND 2
+#define FILTER_CONTEXT_ANY      3
 
 typedef struct _IP_EVENT
 {
@@ -51,6 +57,10 @@ static HANDLE EngineHandle;
 static UINT32 InboundCalloutId, OutboundCalloutId;
 static IP_EVENT Events[MAX_EVENTS];
 static volatile LONG EventCount;
+static volatile LONG InboundCount;
+static volatile LONG OutboundCount;
+static volatile LONG NoDataCount;
+static volatile LONG UnconditionedCount;
 static volatile LONG Armed;
 
 static
@@ -90,6 +100,8 @@ ReadPacket(
     Event->Bytes = Length;
 }
 
+static BOOLEAN CarriesPayload(_In_ const IP_EVENT *Event);
+
 static
 VOID
 NTAPI
@@ -107,15 +119,40 @@ PacketClassify(
     LONG Index;
 
     UNREFERENCED_PARAMETER(ClassifyContext);
-    UNREFERENCED_PARAMETER(Filter);
     UNREFERENCED_PARAMETER(FlowContext);
 
     ClassifyOut->actionType = FWP_ACTION_CONTINUE;
-    if (!Armed || LayerData == NULL)
+    if (!Armed)
     {
         return;
     }
 
+    if (LayerData == NULL)
+    {
+        /* reaching the layer and handing over no data is a different defect from never reaching it,
+           and it would otherwise look like a missing anchor */
+        InterlockedIncrement(&NoDataCount);
+        return;
+    }
+
+    if (Filter->context == FILTER_CONTEXT_ANY)
+    {
+        /* the filter without conditions, in its own sublayer: it sees every packet, so only the ones
+           carrying the datagram are counted, and no event is recorded for them. It is here to tell
+           "the anchor is missing" apart from "the layer does not populate IP_PROTOCOL": if this
+           counts the datagram and the conditioned filter does not, the fault is in the field set. */
+        IP_EVENT Probe;
+
+        RtlZeroMemory(&Probe, sizeof(Probe));
+        ReadPacket(LayerData, &Probe);
+        if (CarriesPayload(&Probe))
+        {
+            InterlockedIncrement(&UnconditionedCount);
+        }
+        return;
+    }
+
+    InterlockedIncrement(Inbound ? &InboundCount : &OutboundCount);
     Index = InterlockedIncrement(&EventCount) - 1;
     if (Index >= MAX_EVENTS)
     {
@@ -212,7 +249,9 @@ NTSTATUS
 AddFilter(
     _In_ const GUID *LayerKey,
     _In_ const GUID *CalloutKey,
-    _In_ UINT64 Context)
+    _In_ UINT64 Context,
+    _In_ const GUID *SubLayerKey,
+    _In_ BOOLEAN ConditionOnProtocol)
 {
     FWPM_FILTER_CONDITION0 Condition;
     FWPM_FILTER0 Filter;
@@ -224,15 +263,18 @@ AddFilter(
     Filter.displayData.description = L"LiberNT WFP packet test filter";
     Filter.action.type = FWP_ACTION_CALLOUT_INSPECTION;
     Filter.action.calloutKey = *CalloutKey;
-    Filter.subLayerKey = TEST_SUBLAYER;
+    Filter.subLayerKey = *SubLayerKey;
     Filter.weight.type = FWP_EMPTY;
     Filter.rawContext = Context;
-    Condition.fieldKey = FWPM_CONDITION_IP_PROTOCOL;
-    Condition.matchType = FWP_MATCH_EQUAL;
-    Condition.conditionValue.type = FWP_UINT8;
-    Condition.conditionValue.uint8 = IPPROTO_UDP;
-    Filter.numFilterConditions = 1;
-    Filter.filterCondition = &Condition;
+    if (ConditionOnProtocol)
+    {
+        Condition.fieldKey = FWPM_CONDITION_IP_PROTOCOL;
+        Condition.matchType = FWP_MATCH_EQUAL;
+        Condition.conditionValue.type = FWP_UINT8;
+        Condition.conditionValue.uint8 = IPPROTO_UDP;
+        Filter.numFilterConditions = 1;
+        Filter.filterCondition = &Condition;
+    }
 
     return FwpmFilterAdd0(EngineHandle, &Filter, NULL, NULL);
 }
@@ -266,15 +308,26 @@ TestSetup(
     SubLayer.weight = 0x100;
     Status = FwpmSubLayerAdd0(EngineHandle, &SubLayer, NULL);
     ok_eq_hex(Status, STATUS_SUCCESS);
+    SubLayer.subLayerKey = TEST_SUBLAYER_ANY;
+    Status = FwpmSubLayerAdd0(EngineHandle, &SubLayer, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
 
     Status = AddCallout(DeviceObject, &TEST_INBOUND_CALLOUT, &FWPM_LAYER_INBOUND_IPPACKET_V4, &InboundCalloutId);
     ok_eq_hex(Status, STATUS_SUCCESS);
     Status = AddCallout(DeviceObject, &TEST_OUTBOUND_CALLOUT, &FWPM_LAYER_OUTBOUND_IPPACKET_V4, &OutboundCalloutId);
     ok_eq_hex(Status, STATUS_SUCCESS);
 
-    Status = AddFilter(&FWPM_LAYER_INBOUND_IPPACKET_V4, &TEST_INBOUND_CALLOUT, 1);
+    Status = AddFilter(&FWPM_LAYER_INBOUND_IPPACKET_V4, &TEST_INBOUND_CALLOUT,
+                       FILTER_CONTEXT_INBOUND, &TEST_SUBLAYER, TRUE);
     ok_eq_hex(Status, STATUS_SUCCESS);
-    Status = AddFilter(&FWPM_LAYER_OUTBOUND_IPPACKET_V4, &TEST_OUTBOUND_CALLOUT, 2);
+    Status = AddFilter(&FWPM_LAYER_OUTBOUND_IPPACKET_V4, &TEST_OUTBOUND_CALLOUT,
+                       FILTER_CONTEXT_OUTBOUND, &TEST_SUBLAYER, TRUE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = AddFilter(&FWPM_LAYER_INBOUND_IPPACKET_V4, &TEST_INBOUND_CALLOUT,
+                       FILTER_CONTEXT_ANY, &TEST_SUBLAYER_ANY, FALSE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = AddFilter(&FWPM_LAYER_OUTBOUND_IPPACKET_V4, &TEST_OUTBOUND_CALLOUT,
+                       FILTER_CONTEXT_ANY, &TEST_SUBLAYER_ANY, FALSE);
     ok_eq_hex(Status, STATUS_SUCCESS);
 
     Status = FwpmTransactionCommit0(EngineHandle);
@@ -330,6 +383,8 @@ CheckEvent(
 
     ok_eq_uint(Event->Direction, Direction);
     ok(Event->ValuesValid, "%s: the fields are not all of the type the layer declares\n", Phase);
+    /* both are the loopback address, so this pair cannot tell local from remote: an implementation
+       that swapped them at the inbound layer would pass. Pinning that needs a non-loopback leg. */
     ok_eq_hex(Event->LocalAddress, 0x7f000001);
     ok_eq_hex(Event->RemoteAddress, 0x7f000001);
     ok(Event->Flags & FWP_CONDITION_FLAG_IS_LOOPBACK, "%s: flags %08lx, loopback not set\n", Phase, Event->Flags);
@@ -346,11 +401,34 @@ static
 VOID
 TestExchanged(VOID)
 {
+    LARGE_INTEGER Delay;
+
+    /* disarm, then let anything already inside a classify leave it before the array is read: the
+       callout writes an event under Armed and the test reads the same memory */
     InterlockedExchange(&Armed, 0);
-    ok(EventCount >= 2, "%ld classifications of whole IP packets\n", EventCount);
+    Delay.QuadPart = -500000; /* 50 ms */
+    KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+
+    /* exactly one classification per direction. A loopback datagram exists twice on its way through
+       (udp.c builds a second IP packet for the loop), so a stack that classified both would be wrong
+       in a way that ">= 2" would call a pass. */
+    ok_eq_long(InterlockedCompareExchange(&OutboundCount, 0, 0), 1L);
+    ok_eq_long(InterlockedCompareExchange(&InboundCount, 0, 0), 1L);
+    ok_eq_long(InterlockedCompareExchange(&EventCount, 0, 0), 2L);
+    ok_eq_long(InterlockedCompareExchange(&NoDataCount, 0, 0), 0L);
+    if (InboundCount == 0 || OutboundCount == 0)
+    {
+        /* which of the two defects it is: the anchor, or the condition the filter is written on */
+        trace("the filter without conditions saw the datagram %ld time(s); if that is not zero while "
+              "the conditioned one is, the layer does not populate IP_PROTOCOL\n", UnconditionedCount);
+    }
     CheckEvent("outbound", FWPS_LAYER_OUTBOUND_IPPACKET_V4, FWP_DIRECTION_OUTBOUND);
     CheckEvent("inbound", FWPS_LAYER_INBOUND_IPPACKET_V4, FWP_DIRECTION_INBOUND);
     EventCount = 0;
+    InboundCount = 0;
+    OutboundCount = 0;
+    NoDataCount = 0;
+    UnconditionedCount = 0;
 }
 
 static
