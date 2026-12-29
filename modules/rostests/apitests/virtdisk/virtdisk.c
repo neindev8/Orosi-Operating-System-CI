@@ -169,6 +169,22 @@ static void test_open(const WCHAR *iso, const WCHAR *img, const WCHAR *bad)
     ok(ret == ERROR_PATH_NOT_FOUND || ret == ERROR_FILE_NOT_FOUND, "missing file: %lu\n", ret);
 }
 
+static void test_eject(const WCHAR *phys)
+{
+    HANDLE dev = CreateFileW(phys, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    DWORD bytes;
+
+    ok(dev != INVALID_HANDLE_VALUE, "open %ls: %lu\n", phys, GetLastError());
+    if (dev == INVALID_HANDLE_VALUE)
+        return;
+    ok(DeviceIoControl(dev, IOCTL_STORAGE_CHECK_VERIFY, NULL, 0, NULL, 0, &bytes, NULL), "check verify: %lu\n", GetLastError());
+    /* Windows keeps the device after an eject; the media is gone */
+    ok(DeviceIoControl(dev, IOCTL_STORAGE_EJECT_MEDIA, NULL, 0, NULL, 0, &bytes, NULL), "eject: %lu\n", GetLastError());
+    ok(!DeviceIoControl(dev, IOCTL_STORAGE_CHECK_VERIFY, NULL, 0, NULL, 0, &bytes, NULL) &&
+       GetLastError() == ERROR_NOT_READY, "check verify after eject: %lu\n", GetLastError());
+    CloseHandle(dev);
+}
+
 static void test_attach(const WCHAR *iso)
 {
     HANDLE h;
@@ -198,6 +214,7 @@ static void test_attach(const WCHAR *iso)
     ok(ret == ERROR_SUCCESS, "physical path: %lu\n", ret);
     ok(!wcsncmp(phys, L"\\\\.\\CDROM", 9), "path %ls\n", phys);
     CloseHandle(h);
+    test_eject(phys);
 
     ret = open_disk(iso, VIRTUAL_STORAGE_TYPE_DEVICE_ISO, VIRTUAL_DISK_ACCESS_DETACH, &h);
     ok(ret == ERROR_SUCCESS, "reopen to detach: %lu\n", ret);

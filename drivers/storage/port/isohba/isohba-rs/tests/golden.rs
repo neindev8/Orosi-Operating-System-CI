@@ -111,3 +111,14 @@ fn write_family_and_no_media() {
     let (r, out) = run(&[0x12, 0, 0, 0, 0x60, 0], &gone);
     assert_eq!((r.status, out.len()), (Status::Good, 36));
 }
+
+#[test]
+fn start_stop_unit_eject() {
+    let (r, _) = run(&[0x1B, 0, 0, 0, 0x02, 0], &disc());
+    assert_eq!((r.status, r.eject), (Status::Good, true));
+    let (r, _) = run(&[0x1B, 0, 0, 0, 0x01, 0], &disc());
+    assert_eq!((r.status, r.eject), (Status::Good, false));
+    let gone = Disc { present: false, ..disc() };
+    let (r, _) = run(&[0x1B, 0, 0, 0, 0x02, 0], &gone);
+    assert_eq!((r.status, r.eject), (Status::Good, true));
+}
