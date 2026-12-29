@@ -8,6 +8,10 @@
 #include <windows.h>
 #include <winerror.h>
 #include <virtdisk.h>
+#include <winioctl.h>
+#include <ntddscsi.h>
+#include <ntddstor.h>
+#include <reactos/isohba.h>
 
 #define ISO_SECTOR      2048
 #define ISO_VD_FIRST    16
@@ -27,18 +31,102 @@ typedef struct _VDISK
 static SRWLOCK g_Lock = SRWLOCK_INIT;
 static VDISK *g_List;
 
-/* The kernel side arrives with the virtual DVD-ROM driver; until then nothing can be attached. */
+/* One request to the control device of the virtual DVD-ROM adapter. */
+static DWORD AdapterCall(ISOHBA_REQUEST *Req)
+{
+    DWORD bytes;
+    HANDLE dev = CreateFileW(ISOHBA_WIN32_NAME, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                             NULL, OPEN_EXISTING, 0, NULL);
+
+    if (dev == INVALID_HANDLE_VALUE)
+        return ERROR_VIRTDISK_PROVIDER_NOT_FOUND;
+    if (!DeviceIoControl(dev, IOCTL_ISOHBA_REQUEST, Req, sizeof(*Req), Req, sizeof(*Req), &bytes, NULL))
+    {
+        DWORD err = GetLastError();
+        CloseHandle(dev);
+        return err;
+    }
+    CloseHandle(dev);
+    return ERROR_SUCCESS;
+}
+
+/* The CD-ROM that the adapter created: our target and LUN, vendor Msft, a file-backed virtual bus. */
+static LONG FindUnit(void)
+{
+    LONG unit;
+
+    for (unit = 0; unit < 64; unit++)
+    {
+        WCHAR name[32];
+        SCSI_ADDRESS addr;
+        STORAGE_PROPERTY_QUERY query;
+        BYTE prop[512];
+        DWORD bytes;
+        HANDLE h;
+        BOOL ok;
+        STORAGE_DEVICE_DESCRIPTOR *desc = (STORAGE_DEVICE_DESCRIPTOR *)prop;
+
+        wsprintfW(name, L"\\\\.\\CDROM%ld", unit);
+        h = CreateFileW(name, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+        if (h == INVALID_HANDLE_VALUE)
+            continue;
+        ZeroMemory(&query, sizeof(query));
+        query.PropertyId = StorageDeviceProperty;
+        query.QueryType = PropertyStandardQuery;
+        ok = DeviceIoControl(h, IOCTL_SCSI_GET_ADDRESS, NULL, 0, &addr, sizeof(addr), &bytes, NULL) &&
+             addr.TargetId == ISOHBA_TARGET && addr.Lun == ISOHBA_LUN &&
+             DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, &query, sizeof(query), prop, sizeof(prop), &bytes, NULL) &&
+             desc->BusType == BusTypeFileBackedVirtual;
+        CloseHandle(h);
+        if (ok)
+            return unit;
+    }
+    return -1;
+}
+
 static DWORD BackendAttach(VDISK *Disk, ULONG Flags)
 {
-    UNREFERENCED_PARAMETER(Disk);
+    ISOHBA_REQUEST req;
+    WCHAR full[MAX_PATH + 8];
+    DWORD err, n, i;
+
     UNREFERENCED_PARAMETER(Flags);
-    return ERROR_VIRTDISK_PROVIDER_NOT_FOUND;
+    n = GetFinalPathNameByHandleW(Disk->File, full, ARRAYSIZE(full), VOLUME_NAME_NT);
+    if (!n || n >= ARRAYSIZE(full))
+        return ERROR_PATH_NOT_FOUND;
+    ZeroMemory(&req, sizeof(req));
+    req.Command = ISOHBA_CMD_ATTACH;
+    req.Flags = 1;
+    lstrcpynW(req.Path, full, ARRAYSIZE(req.Path));
+    err = AdapterCall(&req);
+    if (err == ERROR_VIRTDISK_PROVIDER_NOT_FOUND)
+        return err;
+    if (err)
+        return err;
+    /* The CD-ROM appears when the bus change is processed. */
+    for (i = 0; i < 100; i++)
+    {
+        Disk->Unit = FindUnit();
+        if (Disk->Unit >= 0)
+            return ERROR_SUCCESS;
+        Sleep(100);
+    }
+    return ERROR_TIMEOUT;
 }
 
 static DWORD BackendDetach(VDISK *Disk)
 {
-    Disk->Unit = -1;
-    return ERROR_NOT_READY;     /* nothing is attached until the kernel side exists */
+    ISOHBA_REQUEST req;
+    DWORD err;
+
+    ZeroMemory(&req, sizeof(req));
+    req.Command = ISOHBA_CMD_DETACH;
+    err = AdapterCall(&req);
+    if (err == ERROR_VIRTDISK_PROVIDER_NOT_FOUND)
+        err = ERROR_NOT_READY;      /* no adapter: nothing is attached */
+    if (!err || err == ERROR_NOT_READY)
+        Disk->Unit = -1;
+    return err;
 }
 
 /* Handles are plain file handles and CloseHandle is not seen here: an entry outlives its handle,
