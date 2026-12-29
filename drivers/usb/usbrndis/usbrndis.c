@@ -1245,7 +1245,7 @@ DriverEntry(
     NDIS_MINIPORT_DRIVER_CHARACTERISTICS MiniportChars;
 
     DPRINT1("USBRNDIS: ========== DRIVER ENTRY ==========\n");
-    DPRINT1("USBRNDIS: LiberNT USB RNDIS NDIS 6.x Driver\n");
+    DPRINT1("USBRNDIS: Orosi USB RNDIS NDIS 6.x Driver\n");
     DPRINT1("USBRNDIS: NDIS Version: %u.%u\n", NDIS_MINIPORT_MAJOR_VERSION, NDIS_MINIPORT_MINOR_VERSION);
 
     /* Initialize miniport characteristics structure */

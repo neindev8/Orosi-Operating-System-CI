@@ -7,7 +7,7 @@
  */
 
 #ifndef REACTOS_STR_FILE_DESCRIPTION
-#define REACTOS_STR_FILE_DESCRIPTION "LiberNT WordPad (standalone host build)"
+#define REACTOS_STR_FILE_DESCRIPTION "Orosi WordPad (standalone host build)"
 #endif
 #ifndef REACTOS_STR_INTERNAL_NAME
 #define REACTOS_STR_INTERNAL_NAME "wordpad"

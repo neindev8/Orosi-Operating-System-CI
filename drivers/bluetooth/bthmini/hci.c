@@ -262,7 +262,7 @@ BthHciReadComputerName(
     ULONG Size;
     NTSTATUS Status;
 
-    RtlStringCbCopyA(Name, BTH_MAX_NAME_SIZE, "LiberNT");
+    RtlStringCbCopyA(Name, BTH_MAX_NAME_SIZE, "Orosi");
     RtlInitUnicodeString(&String, KeyName);
     InitializeObjectAttributes(&Attributes, &String, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
     if (!NT_SUCCESS(ZwOpenKey(&Key, KEY_READ, &Attributes)))

@@ -110,7 +110,7 @@ typedef struct _VBTH_PEER
 
 static const VBTH_PEER VBthPeers[] =
 {
-    { { 0x01, 0x00, 0x5A, 0x42, 0x54, 0x02 }, 0x240404, HCI_IO_NO_INPUT_NO_OUTPUT, -45, "LiberNT Headphones" },
+    { { 0x01, 0x00, 0x5A, 0x42, 0x54, 0x02 }, 0x240404, HCI_IO_NO_INPUT_NO_OUTPUT, -45, "Orosi Headphones" },
     { { 0x02, 0x00, 0x5A, 0x42, 0x54, 0x02 }, 0x5A020C, HCI_IO_DISPLAY_YES_NO, -60, "LiberNT Phone" },
 };
 
