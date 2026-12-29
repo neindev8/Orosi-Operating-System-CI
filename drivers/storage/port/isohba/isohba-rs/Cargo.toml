@@ -6,7 +6,14 @@ license = "GPL-3.0-or-later"
 description = "SCSI CD-ROM command responses of a mounted ISO (Win11 26100 contract)"
 
 [lib]
-crate-type = ["rlib"]
+name = "isohba"
+crate-type = ["staticlib", "rlib"]
+
+[features]
+std = []
+
+[profile.dev]
+panic = "abort"
 
 [profile.release]
 panic = "abort"
