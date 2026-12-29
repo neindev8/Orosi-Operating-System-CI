@@ -274,8 +274,13 @@ ExpectedOsVersionFull(
     {
         return NULL;
     }
-    Tail = wcschr(BuildLab, L'.');
-    if (!Tail || !(Tail = wcschr(Tail + 1, L'.')))
+    /* The tail starts at the ".<arch><fre|chk>." field, the first one that starts with a letter */
+    for (Tail = wcschr(BuildLab, L'.'); Tail; Tail = wcschr(Tail + 1, L'.'))
+    {
+        if (iswalpha(Tail[1]))
+            break;
+    }
+    if (!Tail)
         return NULL;
     GetVersionNt = (RTL_GET_VERSION)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion");
     Version.dwOSVersionInfoSize = sizeof(Version);

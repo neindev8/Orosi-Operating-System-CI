@@ -324,8 +324,14 @@ GetOsVersionFull(_Out_writes_(Length) WCHAR *Text, _In_ SIZE_T Length)
     {
         return FALSE;
     }
-    Tail = wcschr(BuildLab, L'.');
-    if (!Tail || !(Tail = wcschr(Tail + 1, L'.')))
+    /* The tail starts at the ".<arch><fre|chk>." field, the first one that starts with a letter:
+     * 26100.1.amd64fre.ge_release.240331-1435 or 5.0.1062.30.amd64fre.leeway_main.261228-2330 */
+    for (Tail = wcschr(BuildLab, L'.'); Tail; Tail = wcschr(Tail + 1, L'.'))
+    {
+        if ((Tail[1] >= L'a' && Tail[1] <= L'z') || (Tail[1] >= L'A' && Tail[1] <= L'Z'))
+            break;
+    }
+    if (!Tail)
         return FALSE;
 
     Version.dwOSVersionInfoSize = sizeof(Version);
