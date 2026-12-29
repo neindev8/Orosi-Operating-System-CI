@@ -752,7 +752,7 @@ NtUserUpdatePerUserSystemParameters(
     SpiUpdatePerUserSystemParameters();
     UserSetKeyboardTypematic();
     if(bEnable)
-        g_PaintDesktopVersion = SpiLoadDWord(KEY_DESKTOP, VAL_PAINTDESKVER, 0);
+        g_PaintDesktopVersion = SpiLoadDWord(KEY_DESKTOP, VAL_PAINTDESKVER, g_PrereleaseBuild);
     else
         g_PaintDesktopVersion = FALSE;
 

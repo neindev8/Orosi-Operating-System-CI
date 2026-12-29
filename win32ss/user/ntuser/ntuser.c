@@ -15,6 +15,7 @@ BOOL FASTCALL RegisterControlAtoms(VOID);
 PPROCESSINFO gppiInputProvider = NULL;
 static BOOLEAN gbGreInitialized = FALSE;
 BOOL g_AlwaysDisplayVersion = FALSE;
+BOOL g_PrereleaseBuild = FALSE;
 USER_CRIT gUserCrit;
 USER_DOMAIN_LOCK gUserDomainLocks[DLT_MAX];
 ATOM AtomMessage;       // Window Message atom.
@@ -306,6 +307,16 @@ InitUserImpl(VOID)
         DWORD dwValue = 0;
         RegReadDWORD(hKey, L"DisplayVersion", &dwValue);
         g_AlwaysDisplayVersion = !!dwValue;
+        ZwClose(hKey);
+    }
+
+    Status = RegOpenKey(L"\\Registry\\Machine\\Software\\Microsoft\\Windows NT\\CurrentVersion",
+                        &hKey);
+    if (NT_SUCCESS(Status))
+    {
+        DWORD dwValue = 0;
+        RegReadDWORD(hKey, L"OrosiPrerelease", &dwValue);
+        g_PrereleaseBuild = !!dwValue;
         ZwClose(hKey);
     }
 
