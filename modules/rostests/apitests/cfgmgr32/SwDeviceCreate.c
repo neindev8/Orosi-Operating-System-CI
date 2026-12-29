@@ -97,6 +97,7 @@ static const DEVPROPKEY TestPropertyKey =
 #define TEST_ENUMERATOR L"LiberNTTestSwEnum"
 #define TEST_INSTANCE   L"LiberNTTestSwDevice1"
 #define TEST_INSTANCE_NODRIVER L"LiberNTTestSwDevice2"
+#define TEST_INSTANCE_PLAIN L"LiberNTTestSwDevice3"
 #define TEST_HWID       L"LiberNTTestSwHardwareId\0"
 
 static HANDLE CallbackDone;
@@ -281,11 +282,17 @@ TestCreateAndClose(VOID)
 
     if (ExpectedId[0] != UNICODE_NULL)
     {
+        /*
+         * Present is what closing takes away. Whether the node also stops
+         * being registered differs: Windows 11 26100 still finds it with a
+         * phantom lookup after the handle is closed, so a phantom lookup is
+         * not what this asserts.
+         */
         DevInst = 0;
-        cr = CM_Locate_DevNodeW(&DevInst, ExpectedId, CM_LOCATE_DEVNODE_PHANTOM);
+        cr = CM_Locate_DevNodeW(&DevInst, ExpectedId, CM_LOCATE_DEVNODE_NORMAL);
         ok(cr == CR_NO_SUCH_DEVNODE,
-           "after SwDeviceClose, CM_Locate_DevNodeW returned 0x%lx, expected "
-           "CR_NO_SUCH_DEVNODE\n", cr);
+           "after SwDeviceClose the device is still present: "
+           "CM_Locate_DevNodeW returned 0x%lx\n", cr);
     }
 }
 
@@ -373,6 +380,72 @@ TestDriverRequiredWithNoDriver(VOID)
     }
 }
 
+static
+VOID
+TestPresentWithoutDriverRequired(VOID)
+{
+    SW_DEVICE_CREATE_INFO CreateInfo;
+    HSWDEVICE hSwDevice = NULL;
+    DEVINST DevInst;
+    WCHAR ExpectedId[MAX_DEVICE_ID_LEN];
+    CONFIGRET cr;
+    HRESULT hr;
+
+    ZeroMemory(&CreateInfo, sizeof(CreateInfo));
+    CreateInfo.cbSize = sizeof(CreateInfo);
+    CreateInfo.pszInstanceId = TEST_INSTANCE_PLAIN;
+    CreateInfo.pszzHardwareIds = TEST_HWID;
+    CreateInfo.pszDeviceDescription = L"LiberNT software device, no driver asked for";
+    /* Deliberately no SWDeviceCapabilitiesDriverRequired: that flag says
+     * whether ending up without a driver is a failure, not whether the
+     * device is enumerated. */
+    CreateInfo.CapabilityFlags = SWDeviceCapabilitiesSilentInstall |
+                                 SWDeviceCapabilitiesNoDisplayInUI;
+
+    CallbackCount = 0;
+    CallbackResult = E_UNEXPECTED;
+    ResetEvent(CallbackDone);
+
+    hr = SafeCreate(TEST_ENUMERATOR, L"HTREE\\ROOT\\0", &CreateInfo,
+                    0, NULL, CreationCallback, NULL, &hSwDevice);
+    ok(hr == S_OK, "SwDeviceCreate returned 0x%08lx\n", hr);
+    if (hr != S_OK || hSwDevice == NULL)
+    {
+        skip("the device was not created\n");
+        return;
+    }
+
+    ok(WaitForSingleObject(CallbackDone, 10000) == WAIT_OBJECT_0,
+       "the creation callback did not run\n");
+
+    StringCchPrintfW(ExpectedId, MAX_DEVICE_ID_LEN, L"SWD\\%s\\%s",
+                     TEST_ENUMERATOR, TEST_INSTANCE_PLAIN);
+
+    /*
+     * The device must be in the live tree, not merely registered. A node
+     * that is only findable as a phantom was never enumerated, so nothing
+     * would ever be matched to it, and a caller told the device exists would
+     * be waiting for a device that cannot arrive. Windows 11 26100 locates
+     * this case normally (probe P1, locate=CR 0).
+     */
+    DevInst = 0;
+    cr = CM_Locate_DevNodeW(&DevInst, ExpectedId, CM_LOCATE_DEVNODE_NORMAL);
+    /*
+     * Marked as a known failure here, and only here: creating the device now
+     * starts the node whatever the caller asked for, but this tree's plug
+     * and play manager does not bring a root device up as present when no
+     * driver matches its hardware id, so the node stays a phantom. Windows
+     * 11 26100 locates the same case normally. Closing that gap is the
+     * manager's work rather than this API's; when it is closed, this check
+     * passes and the todo marking is what says so.
+     */
+    todo_ros
+    ok(cr == CR_SUCCESS, "the device is not present: CM_Locate_DevNodeW "
+       "returned 0x%lx for %S\n", cr, ExpectedId);
+
+    SafeClose(hSwDevice);
+}
+
 START_TEST(SwDeviceCreate)
 {
     HMODULE hCfgMgr;
@@ -405,6 +478,7 @@ START_TEST(SwDeviceCreate)
     TestParameters();
     TestCreateAndClose();
     TestDriverRequiredWithNoDriver();
+    TestPresentWithoutDriverRequired();
 
     CloseHandle(CallbackDone);
     FreeLibrary(hCfgMgr);
