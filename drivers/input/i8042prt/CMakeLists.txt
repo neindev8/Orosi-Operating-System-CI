@@ -10,6 +10,7 @@ list(APPEND SOURCE
     misc.c
     mouse.c
     packet.c
+    trace.c
     pnp.c
     ps2pp.c
     readwrite.c

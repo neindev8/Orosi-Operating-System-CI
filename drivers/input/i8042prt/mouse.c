@@ -519,6 +519,7 @@ cleanup:
 			}
 			MouseHook = (PINTERNAL_I8042_HOOK_MOUSE)Stack->Parameters.DeviceIoControl.Type3InputBuffer;
 
+			I8042Trace('K', MouseHook->IsrRoutine != NULL, 0);
 			DeviceExtension->MouseHook.Context = MouseHook->Context;
 			if (MouseHook->IsrRoutine)
 				DeviceExtension->MouseHook.IsrRoutine = MouseHook->IsrRoutine;
@@ -536,6 +537,7 @@ cleanup:
 				break;
 			}
 
+			I8042Trace('S', (UCHAR)Stack->Parameters.DeviceIoControl.InputBufferLength, ((PUCHAR)Stack->Parameters.DeviceIoControl.Type3InputBuffer)[0]);
 			/* The bytes go out one by one through the packet engine, each one acknowledged by the device */
 			IoMarkIrpPending(Irp);
 			IoStartPacket(DeviceObject, Irp, NULL, NULL);
@@ -553,6 +555,7 @@ cleanup:
 				break;
 			}
 
+			I8042Trace('T', 0, 0);
 			RtlZeroMemory(Info, sizeof(*Info));
 			Info->Size = sizeof(*Info);
 			Info->InterruptObject = DeviceExtension->Common.PortDeviceExtension->MouseInterrupt.Object;
@@ -661,6 +664,8 @@ i8042MouCallIsrHook(
 
 	HookContinue = FALSE;
 
+	I8042Trace('M', Input, Status);
+
 	if (DeviceExtension->MouseHook.IsrRoutine)
 	{
 		HookReturn = DeviceExtension->MouseHook.IsrRoutine(
@@ -672,6 +677,8 @@ i8042MouCallIsrHook(
 			&HookContinue,
 			&DeviceExtension->MouseState,
 			&DeviceExtension->MouseResetState);
+
+		I8042Trace('J', (UCHAR)HookReturn, (UCHAR)HookContinue);
 
 		if (!HookContinue)
 		{

@@ -253,6 +253,8 @@ i8042PacketWrite(
 {
 	UCHAR Port = DeviceExtension->PacketPort;
 
+	I8042Trace('W', DeviceExtension->Packet.Bytes[DeviceExtension->Packet.CurrentByte], (UCHAR)DeviceExtension->Packet.CurrentByte);
+
 	if (Port)
 	{
 		if (!i8042Write(DeviceExtension,
@@ -277,6 +279,8 @@ i8042PacketIsr(
 {
 	if (DeviceExtension->Packet.State == Idle)
 		return FALSE;
+
+	I8042Trace('A', Output, DeviceExtension->PacketPort);
 
 	/* A mouse in stream mode can send movement between a command byte and its answer */
 	if (DeviceExtension->PacketPort == CTRL_WRITE_MOUSE &&
@@ -527,6 +531,7 @@ DriverEntry(
 	KeInitializeMutex(&DriverExtension->Port.PnpMutex, 0);
 	KeInitializeTimer(&DriverExtension->Port.PacketTimer);
 	KeInitializeDpc(&DriverExtension->Port.PacketTimeoutDpc, i8042PacketTimeoutDpc, &DriverExtension->Port);
+	I8042TraceInit(RegistryPath);
 	InitializeListHead(&DriverExtension->DeviceListHead);
 	KeInitializeSpinLock(&DriverExtension->DeviceListLock);
 

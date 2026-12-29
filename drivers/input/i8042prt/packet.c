@@ -17,6 +17,7 @@ i8042FinishPacket(
     PIRP Irp = DeviceExtension->CurrentIrp;
     PDEVICE_OBJECT DeviceObject = DeviceExtension->CurrentIrpDevice;
 
+    I8042Trace('C', (UCHAR)Result, (UCHAR)(Result >> 8));
     ASSERT((Irp != NULL) == (DeviceObject != NULL));
     DeviceExtension->CurrentIrp = NULL;
     DeviceExtension->CurrentIrpDevice = NULL;

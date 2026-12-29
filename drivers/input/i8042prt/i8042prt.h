@@ -323,6 +323,16 @@ i8042SynchWritePortKbd(
 	IN UCHAR Value,
 	IN BOOLEAN WaitForAck);
 
+VOID
+I8042Trace(
+	IN UCHAR Kind,
+	IN UCHAR A,
+	IN UCHAR B);
+
+VOID
+I8042TraceInit(
+	IN PUNICODE_STRING RegistryPath);
+
 DRIVER_STARTIO i8042KbdStartIo;
 
 VOID
