@@ -410,6 +410,9 @@ class TestGenerator(unittest.TestCase):
         self.assertEqual((bx["version"], bx["lab"]), (VERSION, lbi_format.UNALLOCATED))
         self.assertEqual((bl["number"], bl["lab"]), (1062, lbi_format.UNALLOCATED))
         self.assertEqual(bx["stamp"], bl["stamp"])
+        # the stamp is the configure time of lbi.json, in yymmdd-hhmm form
+        t = j["timestamp_utc"]
+        self.assertEqual(bx["stamp"], "%s%s%s-%s%s" % (t[2:4], t[5:7], t[8:10], t[11:13], t[14:16]))
         self.assertEqual(j["buildlabex"], self._macro(h, "LBI_BUILDLABEX"))
         self.assertEqual(j["buildlablbi"], lbi_format.UNALLOCATED)
         self.assertEqual(self._macro(h, "LBI_ATTEMPT_ID"), "")
