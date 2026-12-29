@@ -377,6 +377,105 @@ done:
         WINE_FIXME( "Could not convert variant, vt %u.\n", vt );
 }
 
+static int call_method( const WCHAR *class, const WCHAR *method, int argc, WCHAR *argv[] )
+{
+    HRESULT hr;
+    IWbemLocator *locator = NULL;
+    IWbemServices *services = NULL;
+    IEnumWbemClassObject *result = NULL;
+    LONG flags = WBEM_FLAG_RETURN_IMMEDIATELY;
+    BSTR path = NULL, wql = NULL, query = NULL, str = NULL;
+    int len, ret = -1;
+    IWbemClassObject *obj = NULL, *method_obj = NULL, *out_params = NULL;
+    ULONG count;
+    int i;
+
+    WINE_TRACE( "call %s.%s", debugstr_w(class), debugstr_w(method) );
+    for (i = 0; i < argc; i++) WINE_TRACE( " %s", debugstr_w(argv[i]) );
+    WINE_TRACE( "\n" );
+
+    CoInitialize( NULL );
+    CoInitializeSecurity( NULL, -1, NULL, NULL, RPC_C_AUTHN_LEVEL_DEFAULT,
+                          RPC_C_IMP_LEVEL_IMPERSONATE, NULL, EOAC_NONE, NULL );
+
+    hr = CoCreateInstance( &CLSID_WbemLocator, NULL, CLSCTX_INPROC_SERVER, &IID_IWbemLocator,
+                           (void **)&locator );
+    if (hr != S_OK) goto done;
+
+    if (!(path = SysAllocString(L"ROOT\\CIMV2" ))) goto done;
+    hr = IWbemLocator_ConnectServer( locator, path, NULL, NULL, NULL, 0, NULL, NULL, &services );
+    if (hr != S_OK) goto done;
+
+    if (!(str = SysAllocString( class ))) goto done;
+    hr = IWbemServices_GetObject( services, str, 0, NULL, &obj, NULL );
+    SysFreeString( str );
+    if (hr != S_OK)
+    {
+        WARN("Unrecognized class %s.\n", debugstr_w(class));
+        goto done;
+    }
+    IWbemClassObject_Release( obj );
+    obj = NULL;
+
+#ifdef __REACTOS__
+    len = lstrlenW( class ) + ARRAY_SIZE(L"SELECT * FROM ");
+    if (where_clause) len += lstrlenW( where_clause ) + ARRAY_SIZE(L" WHERE ");
+    if (!(query = SysAllocStringLen( NULL, len ))) goto done;
+    if (where_clause)
+        swprintf( query, len, L"SELECT * FROM %s WHERE %s", class, where_clause );
+    else
+        swprintf( query, len, L"SELECT * FROM %s", class );
+#else
+    len = lstrlenW( class ) + ARRAY_SIZE(L"SELECT * FROM ");
+    if (!(query = SysAllocStringLen( NULL, len ))) goto done;
+    swprintf( query, len, L"SELECT * FROM %s", class );
+#endif
+
+    if (!(wql = SysAllocString(L"WQL" ))) goto done;
+    hr = IWbemServices_ExecQuery( services, wql, query, flags, NULL, &result );
+    if (hr != S_OK) goto done;
+
+    for (;;)
+    {
+        IEnumWbemClassObject_Next( result, WBEM_INFINITE, 1, &obj, &count );
+        if (!count) break;
+
+        if (!(str = SysAllocString( method )))
+        {
+            IWbemClassObject_Release( obj );
+            goto done;
+        }
+        hr = IWbemServices_ExecMethod( services, NULL, str, 0, NULL, obj, NULL, &out_params );
+        SysFreeString( str );
+
+        if (SUCCEEDED(hr))
+        {
+            output_string( L"%s.%s() succeeded\n", class, method );
+            if (out_params) IWbemClassObject_Release( out_params );
+            out_params = NULL;
+        }
+        else
+        {
+            output_error( STRING_COMMAND_NOT_SUPPORTED );
+        }
+        IWbemClassObject_Release( obj );
+        obj = NULL;
+    }
+    ret = 0;
+
+done:
+    if (result) IEnumWbemClassObject_Release( result );
+    if (services) IWbemServices_Release( services );
+    if (locator) IWbemLocator_Release( locator );
+    if (obj) IWbemClassObject_Release( obj );
+    if (out_params) IWbemClassObject_Release( out_params );
+    SysFreeString( path );
+    SysFreeString( query );
+    SysFreeString( wql );
+    CoUninitialize();
+    return ret;
+}
+
 static int query_prop( const WCHAR *class, int argc, WCHAR *argv[] )
 {
     HRESULT hr;
@@ -664,6 +763,22 @@ static int process_args( int argc, WCHAR *argv[] )
         if (++i >= argc)
             goto not_supported;
         return query_prop( class, argc - i, argv + i );
+#endif
+    }
+
+    if (!wcsicmp( argv[i], L"call" ))
+    {
+        const WCHAR *method;
+        if (++i >= argc)
+            goto not_supported;
+        method = argv[i];
+#ifdef __REACTOS__
+        ++i;
+        return call_method( class, method, argc - i, argv + i );
+#else
+        if (++i >= argc)
+            goto not_supported;
+        return call_method( class, method, argc - i, argv + i );
 #endif
     }
 
