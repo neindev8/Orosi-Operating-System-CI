@@ -254,6 +254,9 @@ i8042PacketWrite(
 	UCHAR Port = DeviceExtension->PacketPort;
 
 	if (Port)
+		ERR_(I8042PRT, "Mouse packet byte %lu of %lu: 0x%02x\n", DeviceExtension->Packet.CurrentByte + 1, DeviceExtension->Packet.ByteCount, DeviceExtension->Packet.Bytes[DeviceExtension->Packet.CurrentByte]);
+
+	if (Port)
 	{
 		if (!i8042Write(DeviceExtension,
 		                DeviceExtension->ControlPort,

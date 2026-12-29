@@ -244,7 +244,7 @@ typedef struct _I8042_HOOK_WORKITEM
 #define KBD_CMD_SET_TYPEMATIC 0xF3
 
 /* A PS/2 device answers a command byte within milliseconds; a packet that stays unacknowledged this long has lost its answer */
-#define I8042_PACKET_TIMEOUT_MS 1000
+#define I8042_PACKET_TIMEOUT_MS 250
 
 /*-----------------------------------------------------
  * Keyboard responses
