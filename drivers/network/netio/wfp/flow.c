@@ -1970,6 +1970,102 @@ WfpShimClassifyStream(
            !WfpStreamFlowAborted(Flow.Id);
 }
 
+typedef struct _WFP_PACKET_DATA
+{
+    const WFP_SHIM_PACKET *Packet;
+    PWFP_PACKET Copy;
+} WFP_PACKET_DATA, *PWFP_PACKET_DATA;
+
+static
+PVOID
+WfpPacketLayerData(
+    _In_opt_ PVOID Context)
+{
+    PWFP_PACKET_DATA Data = Context;
+    const WFP_SHIM_PACKET *Packet = Data->Packet;
+
+    /* the layer data of an IP packet layer is the packet itself, from its IP header */
+    Data->Copy = WfpCreatePacket(Packet->Data, Packet->Length, NULL, 0, 0, &Packet->Tag);
+    return Data->Copy != NULL ? Data->Copy->NetBufferList : NULL;
+}
+
+/* An IP packet the stack is about to receive (INBOUND_IPPACKET) or send (OUTBOUND_IPPACKET). The
+   packet is not a flow: these layers have no flow handle, and a callout sees every packet of the
+   compartment its filters select, whether or not a socket of the machine carries it. */
+BOOLEAN
+NTAPI
+WfpShimClassifyPacket(
+    _In_ const WFP_SHIM_PACKET *Packet)
+{
+    FWPS_INCOMING_VALUE0 Values[max((ULONG)FWPS_FIELD_INBOUND_IPPACKET_V4_MAX, (ULONG)FWPS_FIELD_OUTBOUND_IPPACKET_V4_MAX)];
+    FWPS_INCOMING_METADATA_VALUES0 Metadata;
+    FWPS_CLASSIFY_OUT0 ClassifyOut;
+    WFP_PACKET_DATA Data;
+    UINT16 LayerId = Packet->Outbound ? FWPS_LAYER_OUTBOUND_IPPACKET_V4 : FWPS_LAYER_INBOUND_IPPACKET_V4;
+    UINT64 Interface = (UINT64)Packet->InterfaceType << 48;
+    ULONG Flags = Packet->Loopback ? FWP_CONDITION_FLAG_IS_LOOPBACK : 0;
+
+    if (WfpLayerFilters[LayerId] == 0 || Packet->Data == NULL || Packet->Length == 0)
+    {
+        return TRUE;
+    }
+
+    RtlZeroMemory(Values, sizeof(Values));
+    if (Packet->Outbound)
+    {
+        WfpSetValue32(&Values[FWPS_FIELD_OUTBOUND_IPPACKET_V4_IP_LOCAL_ADDRESS], Packet->LocalAddress);
+        WfpSetValue8(&Values[FWPS_FIELD_OUTBOUND_IPPACKET_V4_IP_LOCAL_ADDRESS_TYPE], WFP_ADDRESS_TYPE_UNICAST);
+        WfpSetValue32(&Values[FWPS_FIELD_OUTBOUND_IPPACKET_V4_IP_REMOTE_ADDRESS], Packet->RemoteAddress);
+        Values[FWPS_FIELD_OUTBOUND_IPPACKET_V4_IP_LOCAL_INTERFACE].value.type = FWP_UINT64;
+        Values[FWPS_FIELD_OUTBOUND_IPPACKET_V4_IP_LOCAL_INTERFACE].value.uint64 = &Interface;
+        WfpSetValue32(&Values[FWPS_FIELD_OUTBOUND_IPPACKET_V4_INTERFACE_INDEX], Packet->InterfaceIndex);
+        WfpSetValue32(&Values[FWPS_FIELD_OUTBOUND_IPPACKET_V4_SUB_INTERFACE_INDEX], Packet->SubInterfaceIndex);
+        WfpSetValue32(&Values[FWPS_FIELD_OUTBOUND_IPPACKET_V4_FLAGS], Flags);
+        WfpSetValue32(&Values[FWPS_FIELD_OUTBOUND_IPPACKET_V4_INTERFACE_TYPE], Packet->InterfaceType);
+        WfpSetValue32(&Values[FWPS_FIELD_OUTBOUND_IPPACKET_V4_TUNNEL_TYPE], 0);
+        WfpSetValue32(&Values[FWPS_FIELD_OUTBOUND_IPPACKET_V4_COMPARTMENT_ID], WFP_COMPARTMENT_ID);
+    }
+    else
+    {
+        WfpSetValue32(&Values[FWPS_FIELD_INBOUND_IPPACKET_V4_IP_LOCAL_ADDRESS], Packet->LocalAddress);
+        WfpSetValue8(&Values[FWPS_FIELD_INBOUND_IPPACKET_V4_IP_LOCAL_ADDRESS_TYPE], WFP_ADDRESS_TYPE_UNICAST);
+        WfpSetValue32(&Values[FWPS_FIELD_INBOUND_IPPACKET_V4_IP_REMOTE_ADDRESS], Packet->RemoteAddress);
+        Values[FWPS_FIELD_INBOUND_IPPACKET_V4_IP_LOCAL_INTERFACE].value.type = FWP_UINT64;
+        Values[FWPS_FIELD_INBOUND_IPPACKET_V4_IP_LOCAL_INTERFACE].value.uint64 = &Interface;
+        WfpSetValue32(&Values[FWPS_FIELD_INBOUND_IPPACKET_V4_INTERFACE_INDEX], Packet->InterfaceIndex);
+        WfpSetValue32(&Values[FWPS_FIELD_INBOUND_IPPACKET_V4_SUB_INTERFACE_INDEX], Packet->SubInterfaceIndex);
+        WfpSetValue32(&Values[FWPS_FIELD_INBOUND_IPPACKET_V4_FLAGS], Flags);
+        WfpSetValue32(&Values[FWPS_FIELD_INBOUND_IPPACKET_V4_INTERFACE_TYPE], Packet->InterfaceType);
+        WfpSetValue32(&Values[FWPS_FIELD_INBOUND_IPPACKET_V4_TUNNEL_TYPE], 0);
+        WfpSetValue32(&Values[FWPS_FIELD_INBOUND_IPPACKET_V4_COMPARTMENT_ID], WFP_COMPARTMENT_ID);
+    }
+
+    RtlZeroMemory(&Metadata, sizeof(Metadata));
+    Metadata.currentMetadataValues = FWPS_METADATA_FIELD_COMPARTMENT_ID;
+    Metadata.compartmentId = WFP_COMPARTMENT_ID;
+    if (Packet->HeaderSize != 0)
+    {
+        Metadata.currentMetadataValues |= FWPS_METADATA_FIELD_IP_HEADER_SIZE;
+        Metadata.ipHeaderSize = Packet->HeaderSize;
+    }
+
+    Data.Packet = Packet;
+    Data.Copy = NULL;
+    WfpClassify(LayerId,
+                Values,
+                Packet->Outbound ? FWPS_FIELD_OUTBOUND_IPPACKET_V4_MAX : FWPS_FIELD_INBOUND_IPPACKET_V4_MAX,
+                &Metadata,
+                0,
+                WfpPacketLayerData,
+                &Data,
+                &ClassifyOut);
+    if (Data.Copy != NULL)
+    {
+        WfpDereferencePacket(Data.Copy);
+    }
+    return ClassifyOut.actionType != FWP_ACTION_BLOCK;
+}
+
 BOOLEAN
 NTAPI
 WfpShimClassifyDatagram(

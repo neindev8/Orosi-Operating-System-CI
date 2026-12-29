@@ -18,6 +18,24 @@ typedef struct _WFP_SHIM_TAG
 /* Who created an endpoint, captured once when it was created (opaque, reference counted) */
 typedef struct _WFP_SHIM_IDENTITY *PWFP_SHIM_IDENTITY;
 
+/* A whole IP packet the stack is about to receive or send, for the IP packet layers. Data points
+   at the IP header and is valid only during the call. Loopback marks traffic that does not leave
+   the machine; Tag names the injection handle when the stack is delivering an injected packet. */
+typedef struct _WFP_SHIM_PACKET
+{
+    BOOLEAN Outbound;
+    BOOLEAN Loopback;
+    ULONG InterfaceIndex;
+    ULONG SubInterfaceIndex;
+    ULONG InterfaceType;
+    ULONG LocalAddress;
+    ULONG RemoteAddress;
+    ULONG HeaderSize;
+    const VOID *Data;
+    ULONG Length;
+    WFP_SHIM_TAG Tag;
+} WFP_SHIM_PACKET;
+
 typedef struct _WFP_SHIM_DATAGRAM
 {
     ULONG64 EndpointId;
@@ -115,6 +133,12 @@ VOID
 NTAPI
 WfpShimRegister(
     _In_opt_ const WFP_SHIM_DISPATCH *Dispatch);
+
+/* The stack is about to receive or send this IP packet: FALSE when a callout blocks it. */
+BOOLEAN
+NTAPI
+WfpShimClassifyPacket(
+    _In_ const WFP_SHIM_PACKET *Packet);
 
 /* Stream data a callout injects into a TCP connection (FwpsStreamInjectAsync0). Data is valid
    only during the call. The stack copies it, writes it to the connection (Send) or queues it for
