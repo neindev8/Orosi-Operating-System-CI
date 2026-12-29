@@ -96,6 +96,7 @@ static const DEVPROPKEY TestPropertyKey =
 
 #define TEST_ENUMERATOR L"LiberNTTestSwEnum"
 #define TEST_INSTANCE   L"LiberNTTestSwDevice1"
+#define TEST_INSTANCE_NODRIVER L"LiberNTTestSwDevice2"
 #define TEST_HWID       L"LiberNTTestSwHardwareId\0"
 
 static HANDLE CallbackDone;
@@ -271,6 +272,72 @@ TestCreateAndClose(VOID)
     }
 }
 
+static
+VOID
+TestDriverRequiredWithNoDriver(VOID)
+{
+    SW_DEVICE_CREATE_INFO CreateInfo;
+    HSWDEVICE hSwDevice = NULL;
+    DEVINST DevInst;
+    WCHAR ExpectedId[MAX_DEVICE_ID_LEN];
+    CONFIGRET cr;
+    HRESULT hr;
+
+    ZeroMemory(&CreateInfo, sizeof(CreateInfo));
+    CreateInfo.cbSize = sizeof(CreateInfo);
+    CreateInfo.pszInstanceId = TEST_INSTANCE_NODRIVER;
+    CreateInfo.pszzHardwareIds = TEST_HWID;
+    CreateInfo.pszDeviceDescription = L"LiberNT software device without a driver";
+    /* Nothing matches this hardware id, so the driver this asks for cannot
+     * start. */
+    CreateInfo.CapabilityFlags = SWDeviceCapabilitiesDriverRequired |
+                                 SWDeviceCapabilitiesSilentInstall |
+                                 SWDeviceCapabilitiesNoDisplayInUI;
+
+    CallbackCount = 0;
+    CallbackResult = E_UNEXPECTED;
+    ResetEvent(CallbackDone);
+
+    hr = SafeCreate(TEST_ENUMERATOR, L"HTREE\\ROOT\\0", &CreateInfo,
+                    0, NULL, CreationCallback, NULL, &hSwDevice);
+
+    /* Reported for comparison with the same test on Windows: which of the two
+     * carries the failure is what that run settles. */
+    trace("driver required and none matches: returned 0x%08lx, handle %p, "
+          "callback ran %ld times with 0x%08lx\n", hr, hSwDevice, CallbackCount,
+          CallbackResult);
+
+    /*
+     * A caller closes what it was given, and only when it was told it has
+     * something. A failed call that still hands back a handle leaves a device
+     * node behind that nothing will ever remove.
+     */
+    if (SUCCEEDED(hr))
+        ok(hSwDevice != NULL, "the call succeeded but gave no handle\n");
+    else
+        ok(hSwDevice == NULL, "the call returned 0x%08lx but still gave the "
+           "handle %p, which a caller has no reason to close\n", hr, hSwDevice);
+
+    StringCchPrintfW(ExpectedId, MAX_DEVICE_ID_LEN, L"SWD\\%s\\%s",
+                     TEST_ENUMERATOR, TEST_INSTANCE_NODRIVER);
+
+    if (hSwDevice != NULL)
+    {
+        SafeClose(hSwDevice);
+    }
+
+    /* Either way, nothing is left in the tree once this test is done. */
+    DevInst = 0;
+    cr = CM_Locate_DevNodeW(&DevInst, ExpectedId, CM_LOCATE_DEVNODE_PHANTOM);
+    ok(cr == CR_NO_SUCH_DEVNODE, "%S is still in the tree (0x%lx)\n",
+       ExpectedId, cr);
+    if (cr == CR_SUCCESS)
+    {
+        /* Do not leave it behind for the next run. */
+        CM_Uninstall_DevNode(DevInst, 0);
+    }
+}
+
 START_TEST(SwDeviceCreate)
 {
     HMODULE hCfgMgr;
@@ -302,6 +369,7 @@ START_TEST(SwDeviceCreate)
 
     TestParameters();
     TestCreateAndClose();
+    TestDriverRequiredWithNoDriver();
 
     CloseHandle(CallbackDone);
     FreeLibrary(hCfgMgr);
