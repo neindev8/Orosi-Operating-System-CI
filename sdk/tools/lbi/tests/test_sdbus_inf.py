@@ -13,7 +13,8 @@ import unittest
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
 
 # Realtek PCIe card readers: a proprietary register file and PCI class FF00, not SDHCI hosts.
-# The Realtek driver binds them by PCI\VEN_10EC&DEV_xxxx&CC_FF00.
+# The Realtek package (10.0.26100.21374) binds 5227, 522A and 525A as PCI\VEN_10EC&DEV_xxxx&CC_FF00;
+# it does not list 5209 or 5229.
 REALTEK_CARD_READERS = ("5209", "5227", "5229", "522A", "525A")
 
 
