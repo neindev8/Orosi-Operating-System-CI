@@ -414,6 +414,22 @@ IsoHbaAdapterControl(PVOID DeviceExtension, SCSI_ADAPTER_CONTROL_TYPE ControlTyp
 {
     PSCSI_SUPPORTED_CONTROL_TYPE_LIST List;
 
+    /* The port calls stop and restart at PASSIVE_LEVEL from its PnP and power paths, so they may wait. */
+    if (ControlType == ScsiRestartAdapter)
+    {
+        PISOHBA_EXTENSION Ext = DeviceExtension;
+        OBJECT_ATTRIBUTES Attr;
+
+        InitializeObjectAttributes(&Attr, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+        Ext->Stop = FALSE;
+        KeClearEvent(&Ext->Wake);
+        if (!NT_SUCCESS(PsCreateSystemThread(&Ext->Thread, THREAD_ALL_ACCESS, &Attr, NULL, NULL, IsoHbaWorker, Ext)))
+            return ScsiAdapterControlUnsuccessful;
+        KeWaitForSingleObject(&g_Lock, Executive, KernelMode, FALSE, NULL);
+        g_Ext = Ext;
+        KeReleaseMutex(&g_Lock, FALSE);
+        return ScsiAdapterControlSuccess;
+    }
     if (ControlType == ScsiStopAdapter)
     {
         PISOHBA_EXTENSION Ext = DeviceExtension;
