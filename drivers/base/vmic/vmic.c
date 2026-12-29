@@ -977,7 +977,7 @@ VmicAutoPoolItem(
             return TRUE;
         case 5:
             *Key = L"OSName";
-            RtlStringCchCopyW(Value, Capacity, L"LiberNT");
+            RtlStringCchCopyW(Value, Capacity, L"Orosi");
             return TRUE;
         case 6:
             *Key = L"OSMajorVersion";

@@ -18,6 +18,7 @@
 #include <pseh/pseh2.h>
 #include <bcrypt.h>
 #include <ntstrsafe.h>
+#include <reactos/buildno.h>
 
 #include "lxabi.h"
 #include "../include/lxioctl.h"
@@ -70,9 +71,12 @@
 
 #define LX_SYSCALL_NO_RESULT ((LONG64)0x7FFFFFFFFFFFFFFFLL)
 
-#define LX_KERNEL_RELEASE       "7.0.0-libernt"
-#define LX_KERNEL_UTS_VERSION   "#1 SMP PREEMPT_DYNAMIC LiberNT"
-#define LX_KERNEL_VERSION       "Linux version " LX_KERNEL_RELEASE " (lxcore@libernt) " LX_KERNEL_UTS_VERSION
+#define LX_KERNEL_RELEASE       "7.0.0-orosi"
+#define LX_KERNEL_UTS_VERSION   "#1 SMP PREEMPT_DYNAMIC Orosi " OROSI_VERSION_STR OROSI_STAGE_SUFFIX_STR
+#define LX_KERNEL_VERSION       "Linux version " LX_KERNEL_RELEASE " (lxcore@orosi) " LX_KERNEL_UTS_VERSION
+
+C_ASSERT(sizeof(LX_KERNEL_UTS_VERSION) <= RTL_FIELD_SIZE(LX_UTSNAME, Version));
+C_ASSERT(sizeof(LX_KERNEL_RELEASE) <= RTL_FIELD_SIZE(LX_UTSNAME, Release));
 
 #define LX_ALIGN_DOWN(v, a) ((v) & ~((ULONG64)(a) - 1))
 #define LX_ALIGN_UP(v, a)   (((v) + (ULONG64)(a) - 1) & ~((ULONG64)(a) - 1))
