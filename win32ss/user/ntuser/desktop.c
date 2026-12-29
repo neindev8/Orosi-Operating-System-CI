@@ -305,6 +305,7 @@ GetSystemVersionString(OUT PWSTR pwszzVersion,
     RTL_OSVERSIONINFOEXW VerInfo;
     UNICODE_STRING BuildLabString;
     UNICODE_STRING CSDVersionString;
+    UNICODE_STRING StageString;
     RTL_QUERY_REGISTRY_TABLE VersionConfigurationTable[] =
     {
         {
@@ -321,11 +322,20 @@ GetSystemVersionString(OUT PWSTR pwszzVersion,
             &CSDVersionString,
             REG_NONE, NULL, 0
         },
+        {
+            NULL,
+            RTL_QUERY_REGISTRY_DIRECT,
+            L"OrosiStage",
+            &StageString,
+            REG_NONE, NULL, 0
+        },
 
         {0}
     };
 
     WCHAR BuildLabBuffer[256];
+    WCHAR RawBuildLab[256];
+    WCHAR StageBuffer[64];
     WCHAR VersionBuffer[256];
     PWCHAR EndBuffer;
     PWCHAR Hash, Revision, Compiler, Scan;
@@ -350,6 +360,8 @@ GetSystemVersionString(OUT PWSTR pwszzVersion,
     RtlInitEmptyUnicodeString(&BuildLabString,
                               BuildLabBuffer,
                               sizeof(BuildLabBuffer));
+    RtlZeroMemory(StageBuffer, sizeof(StageBuffer));
+    RtlInitEmptyUnicodeString(&StageString, StageBuffer, sizeof(StageBuffer) - sizeof(WCHAR));
     RtlZeroMemory(VerInfo.szCSDVersion, sizeof(VerInfo.szCSDVersion));
     RtlInitEmptyUnicodeString(&CSDVersionString,
                               VerInfo.szCSDVersion,
@@ -364,10 +376,13 @@ GetSystemVersionString(OUT PWSTR pwszzVersion,
         /* Indicate nothing is there */
         BuildLabString.Length = 0;
         CSDVersionString.Length = 0;
+        StageString.Length = 0;
     }
     /* NULL-terminate the strings */
     BuildLabString.Buffer[BuildLabString.Length / sizeof(WCHAR)] = UNICODE_NULL;
     CSDVersionString.Buffer[CSDVersionString.Length / sizeof(WCHAR)] = UNICODE_NULL;
+    StageString.Buffer[StageString.Length / sizeof(WCHAR)] = UNICODE_NULL;
+    RtlStringCchCopyW(RawBuildLab, ARRAYSIZE(RawBuildLab), BuildLabString.Buffer);
 
     /* Hide the git commit count and hash, preserving the tag and toolchain. */
     Hash = NULL;
@@ -450,18 +465,14 @@ GetSystemVersionString(OUT PWSTR pwszzVersion,
     }
     else
     {
-        /* Multi-string for Normal Mode */
+        /* Multi-string for Normal Mode: two lines, as Windows 11 paints them */
         Status = RtlStringCchPrintfW(pwszzVersion,
                                      cchDest,
-                                     L"Orosi \u00b7 Development Preview\n"
-                                     L"Target: Windows 11 24H2 %u.%u%s\n"
-                                     L"Build %wZ-%.*S LBI " LIBERNT_LBI_BUILD_WSTR OROSI_STAGE_SUFFIX_WSTR L"\n",
-                                     (VerInfo.dwBuildNumber & 0xFFFF),
-                                     (ULONG)VER_PRODUCTBUILD_QFE,
-                                     VersionBuffer,
-                                     &BuildLabString,
-                                     ArchLength,
-                                     Arch);
+                                     L"Orosi " OROSI_VERSION_SHORT_WSTR L"%s%wZ\n"
+                                     L"Build %s\n",
+                                     StageString.Length ? L" " : L"",
+                                     &StageString,
+                                     RawBuildLab);
     }
 
     if (!NT_SUCCESS(Status))
