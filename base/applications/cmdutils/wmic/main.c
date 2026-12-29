@@ -168,6 +168,7 @@ static WCHAR *get_raw_where_clause( const WCHAR *cmdline )
         if (cond)
         {
             if (p - start == 3 && !wcsnicmp( start, L"get", 3 )) break;
+            if (p - start == 4 && !wcsnicmp( start, L"call", 4 )) break;
             cond_end = p;
         }
         else if (p - start == 5 && !wcsnicmp( start, L"where", 5 ))
@@ -578,6 +579,189 @@ done:
     return ret;
 }
 
+#ifdef __REACTOS__
+/* The in parameters of the method, in the order of its signature, from the words after it */
+static HRESULT make_in_params( IWbemClassObject *sig, int argc, WCHAR *argv[], IWbemClassObject **ret )
+{
+    IWbemClassObject *params;
+    BSTR name;
+    VARIANT v;
+    CIMTYPE type;
+    HRESULT hr;
+    int i = 0;
+
+    *ret = NULL;
+    if (!argc) return S_OK;
+    if (!sig) return WBEM_E_INVALID_PARAMETER;
+    if ((hr = IWbemClassObject_SpawnInstance( sig, 0, &params )) != S_OK) return hr;
+
+    IWbemClassObject_BeginEnumeration( params, WBEM_FLAG_NONSYSTEM_ONLY );
+    while (i < argc && IWbemClassObject_Next( params, 0, &name, NULL, &type, NULL ) == S_OK)
+    {
+        V_VT( &v ) = VT_BSTR;
+        V_BSTR( &v ) = SysAllocString( argv[i++] );
+        if (type != CIM_STRING)
+            hr = VariantChangeType( &v, &v, 0, VT_I4 );
+        if (hr == S_OK)
+            hr = IWbemClassObject_Put( params, name, 0, &v, 0 );
+        VariantClear( &v );
+        SysFreeString( name );
+        if (hr != S_OK) break;
+    }
+    IWbemClassObject_EndEnumeration( params );
+    if (hr == S_OK && i < argc) hr = WBEM_E_INVALID_PARAMETER;
+    if (hr != S_OK)
+    {
+        IWbemClassObject_Release( params );
+        return hr;
+    }
+    *ret = params;
+    return S_OK;
+}
+
+static void output_out_params( IWbemClassObject *out )
+{
+    BSTR name;
+    VARIANT v;
+    CIMTYPE type;
+
+    output_string( L"\nMethod execution successful.\n" );
+    if (!out) return;
+    output_string( L"\nOut Parameters:\ninstance of __PARAMETERS\n{\n" );
+    IWbemClassObject_BeginEnumeration( out, WBEM_FLAG_NONSYSTEM_ONLY );
+    while (IWbemClassObject_Next( out, 0, &name, &v, &type, NULL ) == S_OK)
+    {
+        if (V_VT( &v ) != VT_NULL && V_VT( &v ) != VT_EMPTY)
+        {
+            BOOL quote = (type == CIM_STRING);
+            convert_to_bstr( &v, type );
+            output_string( quote ? L"\t%s = \"%s\";\n" : L"\t%s = %s;\n", name, V_BSTR( &v ) );
+        }
+        VariantClear( &v );
+        SysFreeString( name );
+    }
+    IWbemClassObject_EndEnumeration( out );
+    output_string( L"};\n\n" );
+}
+
+/* wmic <alias> [where <condition>] call <method> [parameters]: with a condition, the method runs
+   on each instance it selects; without one, on the class */
+static int call_method( const WCHAR *class, const WCHAR *method, int argc, WCHAR *argv[] )
+{
+    IWbemLocator *locator = NULL;
+    IWbemServices *services = NULL;
+    IEnumWbemClassObject *result = NULL;
+    IWbemClassObject *obj = NULL, *sig = NULL, *in = NULL, *out;
+    BSTR path = NULL, wql = NULL, query = NULL, str = NULL, name = NULL, target;
+    ULONG count, found = 0;
+    VARIANT v;
+    HRESULT hr;
+    int len, ret = 1;
+
+    CoInitialize( NULL );
+    CoInitializeSecurity( NULL, -1, NULL, NULL, RPC_C_AUTHN_LEVEL_DEFAULT,
+                          RPC_C_IMP_LEVEL_IMPERSONATE, NULL, EOAC_NONE, NULL );
+
+    hr = CoCreateInstance( &CLSID_WbemLocator, NULL, CLSCTX_INPROC_SERVER, &IID_IWbemLocator,
+                           (void **)&locator );
+    if (hr != S_OK) goto done;
+    if (!(path = SysAllocString( L"ROOT\\CIMV2" ))) goto done;
+    hr = IWbemLocator_ConnectServer( locator, path, NULL, NULL, NULL, 0, NULL, NULL, &services );
+    if (hr != S_OK) goto done;
+
+    if (!(str = SysAllocString( class ))) goto done;
+    hr = IWbemServices_GetObject( services, str, 0, NULL, &obj, NULL );
+    if (hr != S_OK) goto done;
+    hr = IWbemClassObject_GetMethod( obj, method, 0, &sig, NULL );
+    IWbemClassObject_Release( obj );
+    obj = NULL;
+    if (hr != S_OK)
+    {
+        output_error( STRING_INVALID_QUERY );
+        goto done;
+    }
+    if (make_in_params( sig, argc, argv, &in ) != S_OK)
+    {
+        output_error( STRING_INVALID_QUERY );
+        goto done;
+    }
+    if (!(name = SysAllocString( method ))) goto done;
+
+    if (!where_clause)
+    {
+        output_string( L"Executing (%s)->%s()\n", class, method );
+        out = NULL;
+        hr = IWbemServices_ExecMethod( services, str, name, 0, NULL, in, &out, NULL );
+        if (hr != S_OK) goto failed;
+        output_out_params( out );
+        if (out) IWbemClassObject_Release( out );
+        ret = 0;
+        goto done;
+    }
+
+    len = lstrlenW( class ) + lstrlenW( where_clause ) + ARRAY_SIZE(L"SELECT * FROM  WHERE ");
+    if (!(query = SysAllocStringLen( NULL, len ))) goto done;
+    swprintf( query, len, L"SELECT * FROM %s WHERE %s", class, where_clause );
+    if (!(wql = SysAllocString( L"WQL" ))) goto done;
+    hr = IWbemServices_ExecQuery( services, wql, query, WBEM_FLAG_FORWARD_ONLY, NULL, &result );
+    if (hr != S_OK)
+    {
+        output_error( STRING_INVALID_QUERY );
+        goto done;
+    }
+
+    ret = 0;
+    for (;;)
+    {
+        IEnumWbemClassObject_Next( result, WBEM_INFINITE, 1, &obj, &count );
+        if (!count) break;
+        found++;
+        hr = IWbemClassObject_Get( obj, L"__PATH", 0, &v, NULL, NULL );
+        IWbemClassObject_Release( obj );
+        obj = NULL;
+        if (hr != S_OK || V_VT( &v ) != VT_BSTR)
+        {
+            VariantClear( &v );
+            ret = 1;
+            continue;
+        }
+        target = V_BSTR( &v );
+        output_string( L"Executing (%s)->%s()\n", target, method );
+        out = NULL;
+        hr = IWbemServices_ExecMethod( services, target, name, 0, NULL, in, &out, NULL );
+        VariantClear( &v );
+        if (hr != S_OK)
+        {
+            output_string( L"ERROR:\nDescription = 0x%08lx\n", hr );
+            ret = 1;
+            continue;
+        }
+        output_out_params( out );
+        if (out) IWbemClassObject_Release( out );
+    }
+    if (!found)
+        output_string( L"No Instance(s) Available.\n" );
+    goto done;
+
+failed:
+    output_string( L"ERROR:\nDescription = 0x%08lx\n", hr );
+
+done:
+    if (result) IEnumWbemClassObject_Release( result );
+    if (in) IWbemClassObject_Release( in );
+    if (sig) IWbemClassObject_Release( sig );
+    if (services) IWbemServices_Release( services );
+    if (locator) IWbemLocator_Release( locator );
+    SysFreeString( path );
+    SysFreeString( str );
+    SysFreeString( name );
+    SysFreeString( query );
+    SysFreeString( wql );
+    CoUninitialize();
+    return ret;
+}
+#endif
+
 static int process_args( int argc, WCHAR *argv[] )
 {
     const WCHAR *class;
@@ -633,7 +817,7 @@ static int process_args( int argc, WCHAR *argv[] )
     {
         int first = ++i, len = 0, j;
 
-        while (i < argc && wcsicmp( argv[i], L"get" )) len += lstrlenW( argv[i++] ) + 1;
+        while (i < argc && wcsicmp( argv[i], L"get" ) && wcsicmp( argv[i], L"call" )) len += lstrlenW( argv[i++] ) + 1;
         if (i == first)
         {
             output_error( STRING_INVALID_QUERY );
@@ -666,6 +850,15 @@ static int process_args( int argc, WCHAR *argv[] )
         return query_prop( class, argc - i, argv + i );
 #endif
     }
+
+#ifdef __REACTOS__
+    if (!wcsicmp( argv[i], L"call" ))
+    {
+        if (++i >= argc)
+            goto not_supported;
+        return call_method( class, argv[i], argc - i - 1, argv + i + 1 );
+    }
+#endif
 
 not_supported:
     output_error( STRING_COMMAND_NOT_SUPPORTED );
