@@ -107,6 +107,7 @@ KMT_TESTFUNC Test_WfpBoot;
 KMT_TESTFUNC Test_WfpEnum;
 KMT_TESTFUNC Test_WfpIp;
 KMT_TESTFUNC Test_WfpProbe;
+KMT_TESTFUNC Test_WfpOpt;
 KMT_TESTFUNC Test_WfpListen;
 KMT_TESTFUNC Test_WskName;
 KMT_TESTFUNC Test_WfpPend;
@@ -219,6 +220,7 @@ const KMT_TEST TestList[] =
     { "WfpEnum",                      Test_WfpEnum },
     { "WfpIp",                        Test_WfpIp },
     { "WfpProbe",                     Test_WfpProbe },
+    { "WfpOpt",                       Test_WfpOpt },
     { "WfpListen",                    Test_WfpListen },
     { "WskName",                      Test_WskName },
     { "WfpPend",                      Test_WfpPend },
