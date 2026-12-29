@@ -580,36 +580,177 @@ done:
 }
 
 #ifdef __REACTOS__
-/* The in parameters of the method, in the order of its signature, from the words after it */
-static HRESULT make_in_params( IWbemClassObject *sig, int argc, WCHAR *argv[], IWbemClassObject **ret )
+/* The values after "call <method>" on the raw command line. As on Windows 11 26100 they are
+   separated by commas outside quotes, and the quotes around a value are dropped. */
+static int get_raw_call_values( const WCHAR *cmdline, WCHAR ***ret )
 {
-    IWbemClassObject *params;
-    BSTR name;
-    VARIANT v;
-    CIMTYPE type;
-    HRESULT hr;
-    int i = 0;
+    const WCHAR *p = cmdline, *start;
+    WCHAR **values, *value, *out;
+    BOOL in_quotes;
+    int state = 0, count = 0;
 
     *ret = NULL;
-    if (!argc) return S_OK;
-    if (!sig) return WBEM_E_INVALID_PARAMETER;
-    if ((hr = IWbemClassObject_SpawnInstance( sig, 0, &params )) != S_OK) return hr;
-
-    IWbemClassObject_BeginEnumeration( params, WBEM_FLAG_NONSYSTEM_ONLY );
-    while (i < argc && IWbemClassObject_Next( params, 0, &name, NULL, &type, NULL ) == S_OK)
+    if (!p) return -1;
+    while (*p && state < 2)
     {
-        V_VT( &v ) = VT_BSTR;
-        V_BSTR( &v ) = SysAllocString( argv[i++] );
-        if (type != CIM_STRING)
-            hr = VariantChangeType( &v, &v, 0, VT_I4 );
-        if (hr == S_OK)
-            hr = IWbemClassObject_Put( params, name, 0, &v, 0 );
-        VariantClear( &v );
-        SysFreeString( name );
-        if (hr != S_OK) break;
+        while (*p == ' ' || *p == '\t') p++;
+        if (!*p) break;
+        start = p;
+        in_quotes = FALSE;
+        while (*p && (in_quotes || (*p != ' ' && *p != '\t')))
+        {
+            if (*p == '"') in_quotes = !in_quotes;
+            p++;
+        }
+        if (state == 1) state = 2; /* the method name */
+        else if (p - start == 4 && !wcsnicmp( start, L"call", 4 )) state = 1;
     }
-    IWbemClassObject_EndEnumeration( params );
-    if (hr == S_OK && i < argc) hr = WBEM_E_INVALID_PARAMETER;
+    if (state < 2) return -1;
+
+    if (!(values = calloc( lstrlenW( p ) + 1, sizeof(*values) ))) return -1;
+    for (;;)
+    {
+        while (*p == ' ' || *p == '\t') p++;
+        if (!*p) break;
+        if (!(value = malloc( (lstrlenW( p ) + 1) * sizeof(WCHAR) ))) break;
+        out = value;
+        in_quotes = FALSE;
+        while (*p && (in_quotes || *p != ','))
+        {
+            if (*p == '"') in_quotes = !in_quotes;
+            else *out++ = *p;
+            p++;
+        }
+        while (out > value && (out[-1] == ' ' || out[-1] == '\t')) out--;
+        *out = 0;
+        values[count++] = value;
+        if (*p == ',') p++;
+    }
+    *ret = values;
+    return count;
+}
+
+static void free_values( WCHAR **values, int count )
+{
+    int i;
+
+    if (!values) return;
+    for (i = 0; i < count; i++) free( values[i] );
+    free( values );
+}
+
+/* The non-system property names of an object, sorted without regard to case */
+static HRESULT get_sorted_names( IWbemClassObject *obj, BSTR **ret, LONG *ret_count )
+{
+    SAFEARRAY *names = NULL;
+    LONG lower, upper, count, i, j;
+    BSTR *list, tmp;
+    HRESULT hr;
+
+    *ret = NULL;
+    *ret_count = 0;
+    hr = IWbemClassObject_GetNames( obj, NULL, WBEM_FLAG_NONSYSTEM_ONLY, NULL, &names );
+    if (hr != S_OK) return hr;
+    SafeArrayGetLBound( names, 1, &lower );
+    SafeArrayGetUBound( names, 1, &upper );
+    count = upper - lower + 1;
+    if (count <= 0 || !(list = calloc( count, sizeof(*list) )))
+    {
+        SafeArrayDestroy( names );
+        return count <= 0 ? S_OK : E_OUTOFMEMORY;
+    }
+    for (i = 0; i < count; i++)
+    {
+        j = lower + i;
+        SafeArrayGetElement( names, &j, &list[i] );
+    }
+    SafeArrayDestroy( names );
+    for (i = 1; i < count; i++)
+        for (j = i; j > 0 && wcsicmp( list[j - 1], list[j] ) > 0; j--)
+        {
+            tmp = list[j];
+            list[j] = list[j - 1];
+            list[j - 1] = tmp;
+        }
+    *ret = list;
+    *ret_count = count;
+    return S_OK;
+}
+
+static void free_names( BSTR *names, LONG count )
+{
+    LONG i;
+
+    if (!names) return;
+    for (i = 0; i < count; i++) SysFreeString( names[i] );
+    free( names );
+}
+
+/* A value from the command line in the variant type of its CIM type */
+static HRESULT convert_value( const WCHAR *str, CIMTYPE type, VARIANT *v )
+{
+    HRESULT hr;
+
+    V_VT( v ) = VT_BSTR;
+    if (!(V_BSTR( v ) = SysAllocString( str ))) return E_OUTOFMEMORY;
+    switch (type)
+    {
+    case CIM_BOOLEAN:
+        hr = VariantChangeType( v, v, 0, VT_BOOL );
+        break;
+    case CIM_SINT8: case CIM_UINT8: case CIM_SINT16: case CIM_UINT16: case CIM_SINT32:
+        hr = VariantChangeType( v, v, 0, VT_I4 );
+        break;
+    case CIM_UINT32:
+        /* WMI carries uint32 in a VT_I4 */
+        hr = VariantChangeType( v, v, 0, VT_UI4 );
+        if (hr == S_OK) V_VT( v ) = VT_I4;
+        break;
+    default:
+        /* strings, and the 64-bit and date types, which WMI carries as strings */
+        hr = S_OK;
+        break;
+    }
+    if (hr != S_OK) VariantClear( v );
+    return hr;
+}
+
+/* The in parameters of the method from the values after it. As on Windows 11 26100 the values
+   fill the parameters in the alphabetical order of their names; an empty value leaves its
+   parameter unset. */
+static HRESULT make_in_params( IWbemClassObject *sig, int count, WCHAR **values, IWbemClassObject **ret )
+{
+    IWbemClassObject *params;
+    BSTR *names;
+    LONG name_count;
+    CIMTYPE type;
+    VARIANT v;
+    HRESULT hr;
+    int i;
+
+    *ret = NULL;
+    if (!count) return S_OK;
+    if (!sig) return WBEM_E_INVALID_PARAMETER;
+    if ((hr = get_sorted_names( sig, &names, &name_count )) != S_OK) return hr;
+    if (count > name_count)
+    {
+        free_names( names, name_count );
+        return WBEM_E_INVALID_PARAMETER;
+    }
+    if ((hr = IWbemClassObject_SpawnInstance( sig, 0, &params )) != S_OK)
+    {
+        free_names( names, name_count );
+        return hr;
+    }
+    for (i = 0; i < count && hr == S_OK; i++)
+    {
+        if (!values[i][0]) continue;
+        if ((hr = IWbemClassObject_Get( params, names[i], 0, NULL, &type, NULL )) != S_OK) break;
+        if ((hr = convert_value( values[i], type, &v )) != S_OK) break;
+        hr = IWbemClassObject_Put( params, names[i], 0, &v, 0 );
+        VariantClear( &v );
+    }
+    free_names( names, name_count );
     if (hr != S_OK)
     {
         IWbemClassObject_Release( params );
@@ -619,33 +760,38 @@ static HRESULT make_in_params( IWbemClassObject *sig, int argc, WCHAR *argv[], I
     return S_OK;
 }
 
+/* As on Windows 11 26100, the out parameters print in the alphabetical order of their names */
 static void output_out_params( IWbemClassObject *out )
 {
-    BSTR name;
+    BSTR *names;
+    LONG count, i;
     VARIANT v;
     CIMTYPE type;
 
     output_string( L"\nMethod execution successful.\n" );
     if (!out) return;
     output_string( L"\nOut Parameters:\ninstance of __PARAMETERS\n{\n" );
-    IWbemClassObject_BeginEnumeration( out, WBEM_FLAG_NONSYSTEM_ONLY );
-    while (IWbemClassObject_Next( out, 0, &name, &v, &type, NULL ) == S_OK)
+    if (get_sorted_names( out, &names, &count ) == S_OK)
     {
-        if (V_VT( &v ) != VT_NULL && V_VT( &v ) != VT_EMPTY)
+        for (i = 0; i < count; i++)
         {
-            BOOL quote = (type == CIM_STRING);
-            convert_to_bstr( &v, type );
-            output_string( quote ? L"\t%s = \"%s\";\n" : L"\t%s = %s;\n", name, V_BSTR( &v ) );
+            if (IWbemClassObject_Get( out, names[i], 0, &v, &type, NULL ) != S_OK) continue;
+            if (V_VT( &v ) != VT_NULL && V_VT( &v ) != VT_EMPTY)
+            {
+                BOOL quote = (type == CIM_STRING);
+                convert_to_bstr( &v, type );
+                output_string( quote ? L"\t%s = \"%s\";\n" : L"\t%s = %s;\n", names[i], V_BSTR( &v ) );
+            }
+            VariantClear( &v );
         }
-        VariantClear( &v );
-        SysFreeString( name );
+        free_names( names, count );
     }
-    IWbemClassObject_EndEnumeration( out );
     output_string( L"};\n\n" );
 }
 
 /* wmic <alias> [where <condition>] call <method> [parameters]: with a condition, the method runs
-   on each instance it selects; without one, on the class */
+   on each instance it selects; without one, on the class. The provider runs in this process, so
+   ending wmic's own process through it stops wmic before it prints. */
 static int call_method( const WCHAR *class, const WCHAR *method, int argc, WCHAR *argv[] )
 {
     IWbemLocator *locator = NULL;
@@ -654,9 +800,10 @@ static int call_method( const WCHAR *class, const WCHAR *method, int argc, WCHAR
     IWbemClassObject *obj = NULL, *sig = NULL, *in = NULL, *out;
     BSTR path = NULL, wql = NULL, query = NULL, str = NULL, name = NULL, target;
     ULONG count, found = 0;
+    WCHAR **values = NULL;
     VARIANT v;
     HRESULT hr;
-    int len, ret = 1;
+    int len, ret = 1, values_count;
 
     CoInitialize( NULL );
     CoInitializeSecurity( NULL, -1, NULL, NULL, RPC_C_AUTHN_LEVEL_DEFAULT,
@@ -680,7 +827,11 @@ static int call_method( const WCHAR *class, const WCHAR *method, int argc, WCHAR
         output_error( STRING_INVALID_QUERY );
         goto done;
     }
-    if (make_in_params( sig, argc, argv, &in ) != S_OK)
+    values_count = get_raw_call_values( raw_command, &values );
+    hr = values_count >= 0 ? make_in_params( sig, values_count, values, &in )
+                           : make_in_params( sig, argc, argv, &in );
+    free_values( values, values_count );
+    if (hr != S_OK)
     {
         output_error( STRING_INVALID_QUERY );
         goto done;
