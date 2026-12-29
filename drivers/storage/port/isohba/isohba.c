@@ -48,6 +48,7 @@ typedef struct _ISOHBA_EXTENSION
     KEVENT Wake;
     HANDLE Thread;
     BOOLEAN Stop;
+    BOOLEAN Attached; /* the device exists; an eject only drops the media */
     KMUTEX FileLock;
 } ISOHBA_EXTENSION, *PISOHBA_EXTENSION;
 
@@ -157,7 +158,7 @@ IsoHbaControl(PISOHBA_EXTENSION Ext, PISOHBA_REQUEST Req)
     KeWaitForSingleObject(&Ext->FileLock, Executive, KernelMode, FALSE, NULL);
     if (Req->Command == ISOHBA_CMD_ATTACH)
     {
-        if (Ext->File)
+        if (Ext->Attached)
             Status = STATUS_DEVICE_BUSY;
         else if (!(Req->Flags & 1))
             Status = STATUS_INVALID_PARAMETER;
@@ -189,17 +190,19 @@ IsoHbaControl(PISOHBA_EXTENSION Ext, PISOHBA_REQUEST Req)
                 RtlCopyMemory(Ext->Disc.Id, &Now, sizeof(Now));
                 RtlCopyMemory(Ext->Disc.Id + 8, &Blocks, sizeof(Blocks));
                 Ext->Disc.Present = 1;
+                Ext->Attached = TRUE;
                 StorPortNotification(BusChangeDetected, Ext, 0);
             }
         }
     }
     else if (Req->Command == ISOHBA_CMD_DETACH)
     {
-        if (!Ext->File)
+        if (!Ext->Attached)
             Status = STATUS_DEVICE_NOT_READY;
         else
         {
             IsoHbaDetachNow(Ext);
+            Ext->Attached = FALSE;
             StorPortNotification(BusChangeDetected, Ext, 0);
         }
     }
@@ -284,7 +287,14 @@ IsoHbaWorker(PVOID Context)
             if (!Entry)
                 break;
             SrbExt = CONTAINING_RECORD(Entry, ISOHBA_SRB_EXTENSION, Link);
-            IsoHbaDoRead(Ext, SrbExt->Srb, &SrbExt->Resp);
+            if (SrbExt->Resp.Reserved) /* START STOP UNIT eject: the media goes, the device stays */
+            {
+                KeWaitForSingleObject(&Ext->FileLock, Executive, KernelMode, FALSE, NULL);
+                IsoHbaDetachNow(Ext);
+                KeReleaseMutex(&Ext->FileLock, FALSE);
+            }
+            else
+                IsoHbaDoRead(Ext, SrbExt->Srb, &SrbExt->Resp);
             IsoHbaFinish(Ext, SrbExt->Srb, &SrbExt->Resp);
         }
         if (Ext->Stop)
@@ -336,7 +346,7 @@ IsoHbaExecuteScsi(PISOHBA_EXTENSION Ext, PSCSI_REQUEST_BLOCK Srb)
         StorPortNotification(RequestComplete, Ext, Srb);
         return;
     }
-    if (SrbExt->Resp.ReadValid)
+    if (SrbExt->Resp.ReadValid || SrbExt->Resp.Reserved)
     {
         IsoHbaQueue(Ext, Srb, SrbExt);
         return;

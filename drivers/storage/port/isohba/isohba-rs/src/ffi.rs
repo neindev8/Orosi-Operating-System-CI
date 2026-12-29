@@ -47,7 +47,7 @@ pub unsafe extern "C" fn IsoHbaExecute(
         Status::Check(s) => (1, s.key, s.asc, s.ascq),
         Status::CheckNoSense => (2, 0, 0, 0),
     };
-    w.reserved = 0;
+    w.reserved = r.eject as u8;
     w.len = r.len as u32;
     (w.read_valid, w.read_lba, w.read_count) = match r.read {
         Some((l, n)) => (1, l, n),

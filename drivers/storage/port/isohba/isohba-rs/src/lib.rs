@@ -29,6 +29,8 @@ pub struct Response {
     pub len: usize,
     /// For READ: first block and block count the caller must copy from the image.
     pub read: Option<(u32, u32)>,
+    /// START STOP UNIT asked to eject: the caller drops the media.
+    pub eject: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -46,7 +48,7 @@ const INVALID_FIELD: Status = chk(5, 0x24, 0);
 const NOT_PRESENT: Status = chk(2, 0x3A, 2);
 
 fn done(status: Status, len: usize) -> Response {
-    Response { status, len, read: None }
+    Response { status, len, read: None, eject: false }
 }
 
 fn b(c: &[u8], at: usize) -> u8 {
@@ -116,6 +118,11 @@ pub fn execute(cdb: &[u8], disc: &Disc, out: &mut [u8]) -> Response {
         0x5A if need(9) => return mode_sense(cdb, out),
         0x2A | 0x35 | 0xA4 | 0xAA => return done(Status::CheckNoSense, 0),
         0x1E => return done(Status::Good, 0),
+        0x1B => {
+            let mut r = done(Status::Good, 0);
+            r.eject = b(cdb, 4) & 3 == 2;
+            return r;
+        }
         _ => {}
     }
     if !disc.present {
@@ -164,7 +171,7 @@ fn do_read(lba: u64, count: u64, disc: &Disc) -> Response {
     if count * BLOCK as u64 > u32::MAX as u64 {
         return done(INVALID_FIELD, 0);
     }
-    Response { status: Status::Good, len: (count as u32 as usize) * BLOCK, read: Some((lba as u32, count as u32)) }
+    Response { status: Status::Good, len: (count as u32 as usize) * BLOCK, read: Some((lba as u32, count as u32)), eject: false }
 }
 
 fn inquiry(cdb: &[u8], disc: &Disc, out: &mut [u8]) -> Response {
