@@ -1284,8 +1284,8 @@ END
 /* Disc image mount verb */
 STRINGTABLE
 BEGIN
-    51610 "Mount"
-    51611 "Couldn't Mount File"
-    51612 "The disc image file is corrupted."
-    51613 "Sorry, there was a problem mounting the file."
+    IDS_MOUNT "Mount"
+    IDS_MOUNT_ERROR_TITLE "Couldn't Mount File"
+    IDS_MOUNT_ERROR_CORRUPT "The disc image file is corrupted."
+    IDS_MOUNT_ERROR_GENERIC "Sorry, there was a problem mounting the file."
 END

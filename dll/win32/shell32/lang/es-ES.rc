@@ -1291,8 +1291,8 @@ END
 /* Disc image mount verb */
 STRINGTABLE
 BEGIN
-    51610 "Montar"
-    51611 "No se pudo montar el archivo"
-    51612 "El archivo de imagen de disco está dañado."
-    51613 "Hubo un problema al montar el archivo."
+    IDS_MOUNT "Montar"
+    IDS_MOUNT_ERROR_TITLE "No se pudo montar el archivo"
+    IDS_MOUNT_ERROR_CORRUPT "El archivo de imagen de disco está dañado."
+    IDS_MOUNT_ERROR_GENERIC "Hubo un problema al montar el archivo."
 END

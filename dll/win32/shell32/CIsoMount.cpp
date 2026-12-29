@@ -136,7 +136,12 @@ HRESULT CIsoMount::MountAll(IShellItemArray *psia, BOOL bShowUI)
         {
             TRACE("mount failed: %lu\n", err);
             if (bShowUI)
-                ShowMountError(NULL, err);
+            {
+                HWND owner = NULL;
+                if (m_pSite)
+                    IUnknown_GetWindow(m_pSite, &owner);
+                ShowMountError(owner, err);
+            }
             if (hrResult == S_OK)
                 hrResult = HRESULT_FROM_WIN32(err);
             continue;
