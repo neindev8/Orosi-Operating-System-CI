@@ -14,9 +14,9 @@
 #include <windns_undoc.h>
 #include <winreg.h>
 #include <apitest.h>
+#include "dnsredirect.h"
 
 #define TEST_NAME  L"negcache-apitest.test"
-#define PARAMS_KEY L"SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters"
 
 static volatile LONG g_Stop;
 static volatile LONG g_Queries;
@@ -78,11 +78,7 @@ QueryTestName(void)
 
 START_TEST(NegativeCache)
 {
-    HKEY Key;
     WSADATA Wsa;
-    WCHAR OldServers[256] = { 0 };
-    DWORD OldSize = sizeof(OldServers);
-    BOOL HadServers, SetServers;
     struct sockaddr_in Local;
     HANDLE Thread;
     PDNS_CACHE_ENTRY Table, Entry, Next;
@@ -95,16 +91,9 @@ START_TEST(NegativeCache)
         return;
     }
 
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, PARAMS_KEY, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &Key) != ERROR_SUCCESS)
-    {
-        skip("cannot open Tcpip\\Parameters\n");
-        return;
-    }
-
     if (WSAStartup(MAKEWORD(2, 2), &Wsa) != 0)
     {
         skip("WSAStartup failed\n");
-        RegCloseKey(Key);
         return;
     }
 
@@ -118,23 +107,17 @@ START_TEST(NegativeCache)
         if (g_Sock != INVALID_SOCKET)
             closesocket(g_Sock);
         WSACleanup();
-        RegCloseKey(Key);
         return;
     }
 
-    HadServers = RegQueryValueExW(Key, L"NameServer", NULL, NULL, (PBYTE)OldServers, &OldSize) == ERROR_SUCCESS &&
-                 OldServers[0];
-    SetServers = RegSetValueExW(Key, L"NameServer", 0, REG_SZ, (const BYTE *)L"127.0.0.1", sizeof(L"127.0.0.1")) ==
-                 ERROR_SUCCESS;
-    if (!SetServers)
+    Status = RedirectStart();
+    if (Status != ERROR_SUCCESS)
     {
-        skip("cannot set the NameServer value\n");
+        skip("cannot redirect the DNS Client (%lu)\n", Status);
         closesocket(g_Sock);
         WSACleanup();
-        RegCloseKey(Key);
         return;
     }
-
     DnsFlushResolverCache();
     InterlockedExchange(&g_Stop, 0);
     InterlockedExchange(&g_Queries, 0);
@@ -142,13 +125,9 @@ START_TEST(NegativeCache)
     if (Thread == NULL)
     {
         skip("cannot start the responder thread\n");
-        if (HadServers)
-            RegSetValueExW(Key, L"NameServer", 0, REG_SZ, (const BYTE *)OldServers, (lstrlenW(OldServers) + 1) * sizeof(WCHAR));
-        else
-            RegDeleteValueW(Key, L"NameServer");
+        RedirectStop();
         closesocket(g_Sock);
         WSACleanup();
-        RegCloseKey(Key);
         return;
     }
 
@@ -191,13 +170,9 @@ START_TEST(NegativeCache)
     InterlockedExchange(&g_Stop, 1);
     WaitForSingleObject(Thread, 5000);
     CloseHandle(Thread);
-    if (HadServers)
-        RegSetValueExW(Key, L"NameServer", 0, REG_SZ, (const BYTE *)OldServers, (lstrlenW(OldServers) + 1) * sizeof(WCHAR));
-    else
-        RegDeleteValueW(Key, L"NameServer");
+    RedirectStop();
     closesocket(g_Sock);
     g_Sock = INVALID_SOCKET;
     WSACleanup();
-    RegCloseKey(Key);
     DnsFlushResolverCache();
 }

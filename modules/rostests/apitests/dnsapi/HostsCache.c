@@ -17,10 +17,10 @@
 #include <windns_undoc.h>
 #include <winreg.h>
 #include <apitest.h>
+#include "dnsredirect.h"
 
 #define TEST_NAME       L"seed.hostscache.test"
 #define TEST_NAME_A     "seed.hostscache.test"
-#define PARAMS_KEY      L"SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters"
 #define IP4(a, b, c, d) ((DWORD)((a) | ((b) << 8) | ((c) << 16) | ((DWORD)(d) << 24)))
 #define DNS_ADDR        IP4(192, 0, 2, 55)
 #define HOSTS_ADDR      IP4(198, 51, 100, 77)
@@ -207,10 +207,7 @@ START_TEST(HostsCache)
     WSADATA Wsa;
     struct sockaddr_in Local;
     HANDLE Thread;
-    HKEY Key;
-    WCHAR OldServers[256];
-    DWORD OldSize = sizeof(OldServers) - sizeof(WCHAR), OldType = 0, Elapsed, Ip4;
-    BOOL HadServers = FALSE, SetServers = FALSE;
+    DWORD Elapsed, Ip4;
     LONG Cached;
     int Error;
 
@@ -235,22 +232,11 @@ START_TEST(HostsCache)
         goto done;
     }
 
-    /* point the resolver at the responder */
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, PARAMS_KEY, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &Key) != ERROR_SUCCESS)
+    /* point the resolver at the responder: the interface setting is what Windows honours */
+    Error = (int)RedirectStart();
+    if (Error != ERROR_SUCCESS)
     {
-        skip("cannot open the Tcpip parameters\n");
-        RestoreHosts();
-        goto done;
-    }
-    ZeroMemory(OldServers, sizeof(OldServers));
-    HadServers = RegQueryValueExW(Key, L"NameServer", NULL, &OldType, (PBYTE)OldServers, &OldSize) == ERROR_SUCCESS &&
-                 OldType == REG_SZ;
-    SetServers = RegSetValueExW(Key, L"NameServer", 0, REG_SZ, (const BYTE *)L"127.0.0.1", sizeof(L"127.0.0.1")) ==
-                 ERROR_SUCCESS;
-    if (!SetServers)
-    {
-        skip("cannot set the NameServer value\n");
-        RegCloseKey(Key);
+        skip("cannot redirect the DNS Client (%d)\n", Error);
         RestoreHosts();
         goto done;
     }
@@ -286,11 +272,7 @@ START_TEST(HostsCache)
     g_Stop = 1;
     WaitForSingleObject(Thread, 5000);
     CloseHandle(Thread);
-    if (HadServers)
-        RegSetValueExW(Key, L"NameServer", 0, REG_SZ, (const BYTE *)OldServers, (lstrlenW(OldServers) + 1) * sizeof(WCHAR));
-    else
-        RegDeleteValueW(Key, L"NameServer");
-    RegCloseKey(Key);
+    RedirectStop();
     RestoreHosts();
     DnsFlushResolverCache();
 
