@@ -132,6 +132,10 @@ PiSetDevNodeState(
 
     KeReleaseSpinLock(&IopDeviceTreeLock, oldIrql);
 
+    /* WMI holds the registration queries of this stack until it has started */
+    if (prevState != NewState)
+        WmipDeviceNodeStateChanged(DeviceNode->PhysicalDeviceObject, NewState);
+
     DPRINT("%wZ Changed state 0x%x => 0x%x\n", &DeviceNode->InstancePath, prevState, NewState);
     return prevState;
 }

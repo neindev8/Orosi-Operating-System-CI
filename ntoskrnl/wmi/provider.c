@@ -20,6 +20,10 @@
 #define WMIP_PENDING_REGISTER 0x1
 #define WMIP_PENDING_UPDATE 0x2
 
+#define WMIP_RUN_NOW 0
+#define WMIP_PARKED 1
+#define WMIP_PARKED_AGAIN 2
+
 #define WMIP_INITIAL_REQUEST_SIZE 0x1000
 #define WMIP_MAX_REQUEST_SIZE (16 * 1024 * 1024)
 #define WMIP_MAX_RETRIES 8
@@ -40,6 +44,10 @@ typedef struct _WMIP_PROVIDER
     BOOLEAN Queued;
     BOOLEAN Deregistered;
     BOOLEAN IrpsBlocked;
+    BOOLEAN Parked;
+    LIST_ENTRY ParkLink;
+    PDEVICE_OBJECT ParkedPdo;
+    ULONG ParkedActions;
 } WMIP_PROVIDER, *PWMIP_PROVIDER;
 
 typedef struct _WMIP_INSTANCE_SET
@@ -78,6 +86,7 @@ static ERESOURCE WmipControlResource;
 static LIST_ENTRY WmipProviderList;
 static LIST_ENTRY WmipGuidStateList;
 static LIST_ENTRY WmipRegistrationQueue;
+static LIST_ENTRY WmipParkedList;
 static KSPIN_LOCK WmipQueueLock;
 static KSPIN_LOCK WmipProviderLock;
 static BOOLEAN WmipWorkerQueued;
@@ -937,13 +946,68 @@ WmipProcessProvider(
 }
 
 static
+BOOLEAN
+WmipStartPending(
+    _In_opt_ PDEVICE_NODE DeviceNode)
+{
+    return DeviceNode &&
+           DeviceNode->State >= DeviceNodeUninitialized &&
+           DeviceNode->State < DeviceNodeStarted;
+}
+
+/*
+ * No registration query goes down a PnP stack before that stack has
+ * started, as on Windows: a function driver is not asked for REGINFO
+ * while its own IRP_MN_START_DEVICE still runs. The provider waits on
+ * the parked list, holding a reference on the PDO, until PnP marks the
+ * devnode started or removes it.
+ */
+static
+ULONG
+WmipParkUntilStarted(
+    _In_ PWMIP_PROVIDER Provider,
+    _In_ ULONG Actions)
+{
+    PDEVICE_OBJECT Pdo;
+    PDEVICE_NODE DeviceNode;
+    ULONG Result = WMIP_RUN_NOW;
+    KIRQL OldIrql;
+
+    Pdo = IoGetDeviceAttachmentBaseRef(Provider->DeviceObject);
+    DeviceNode = IopGetDeviceNode(Pdo);
+
+    KeAcquireSpinLock(&WmipQueueLock, &OldIrql);
+    if (!Provider->Deregistered && WmipStartPending(DeviceNode))
+    {
+        Provider->ParkedActions |= Actions;
+        if (Provider->Parked)
+        {
+            Result = WMIP_PARKED_AGAIN;
+        }
+        else
+        {
+            Provider->Parked = TRUE;
+            Provider->ParkedPdo = Pdo;
+            InsertTailList(&WmipParkedList, &Provider->ParkLink);
+            Result = WMIP_PARKED;
+        }
+    }
+    KeReleaseSpinLock(&WmipQueueLock, OldIrql);
+
+    /* The parked list keeps the reference from IoGetDeviceAttachmentBaseRef */
+    if (Result != WMIP_PARKED)
+        ObDereferenceObject(Pdo);
+    return Result;
+}
+
+static
 VOID
 NTAPI
 WmipRegistrationWorker(
     _In_ PVOID Context)
 {
     PWMIP_PROVIDER Provider;
-    ULONG Actions;
+    ULONG Actions, Park;
     KIRQL OldIrql;
 
     UNREFERENCED_PARAMETER(Context);
@@ -966,9 +1030,14 @@ WmipRegistrationWorker(
 
         if (!Provider->Deregistered)
         {
-            if (Actions & WMIP_PENDING_REGISTER)
+            /* A parked provider keeps the reference of its queue entry */
+            Park = WmipParkUntilStarted(Provider, Actions);
+            if (Park == WMIP_PARKED)
+                continue;
+
+            if (Park == WMIP_RUN_NOW && (Actions & WMIP_PENDING_REGISTER))
                 WmipProcessProvider(Provider, WMIREGISTER);
-            else if (Actions & WMIP_PENDING_UPDATE)
+            else if (Park == WMIP_RUN_NOW && (Actions & WMIP_PENDING_UPDATE))
                 WmipProcessProvider(Provider, WMIUPDATE);
         }
 
@@ -1053,6 +1122,8 @@ WmipDeregisterProvider(
     LIST_ENTRY RemovedSets;
     PWMIP_PROVIDER Provider;
     PWMIP_INSTANCE_SET Set;
+    PDEVICE_OBJECT ParkedPdo;
+    BOOLEAN Unpark;
     KIRQL OldIrql;
 
     InitializeListHead(&RemovedSets);
@@ -1072,6 +1143,24 @@ WmipDeregisterProvider(
 
     if (!Provider)
         return STATUS_INVALID_PARAMETER;
+
+    ParkedPdo = NULL;
+    KeAcquireSpinLock(&WmipQueueLock, &OldIrql);
+    Unpark = Provider->Parked;
+    if (Unpark)
+    {
+        RemoveEntryList(&Provider->ParkLink);
+        ParkedPdo = Provider->ParkedPdo;
+        Provider->Parked = FALSE;
+        Provider->ParkedPdo = NULL;
+        Provider->ParkedActions = 0;
+    }
+    KeReleaseSpinLock(&WmipQueueLock, OldIrql);
+    if (Unpark)
+    {
+        ObDereferenceObject(ParkedPdo);
+        WmipDereferenceProvider(Provider);
+    }
 
     ExWaitForRundownProtectionRelease(&Provider->Rundown);
 
@@ -2125,9 +2214,89 @@ WmipInitializeProviders(
     InitializeListHead(&WmipProviderList);
     InitializeListHead(&WmipGuidStateList);
     InitializeListHead(&WmipRegistrationQueue);
+    InitializeListHead(&WmipParkedList);
     KeInitializeSpinLock(&WmipQueueLock);
     KeInitializeSpinLock(&WmipProviderLock);
     ExInitializeWorkItem(&WmipRegistrationWorkItem, WmipRegistrationWorker, NULL);
+}
+
+/*
+ * PnP changed the state of the devnode of this PDO. Once the stack has
+ * started, queue the providers parked on it. Once it is removed, release
+ * them without a query: a driver that never deregisters must not keep
+ * the PDO alive.
+ */
+VOID
+NTAPI
+WmipDeviceNodeStateChanged(
+    _In_ PDEVICE_OBJECT PhysicalDeviceObject,
+    _In_ PNP_DEVNODE_STATE NewState)
+{
+    LIST_ENTRY Released;
+    PLIST_ENTRY Entry, Next;
+    PWMIP_PROVIDER Provider;
+    ULONG Parks = 0;
+    BOOLEAN Queue;
+    KIRQL OldIrql;
+
+    if (NewState == DeviceNodeStarted)
+        Queue = TRUE;
+    else if (NewState == DeviceNodeRemoved || NewState == DeviceNodeDeleted)
+        Queue = FALSE;
+    else
+        return;
+
+    /* PnP starts the root devnode before WMI is set up */
+    if (!WmipParkedList.Flink)
+        return;
+
+    InitializeListHead(&Released);
+    KeAcquireSpinLock(&WmipQueueLock, &OldIrql);
+    for (Entry = WmipParkedList.Flink; Entry != &WmipParkedList; Entry = Next)
+    {
+        Next = Entry->Flink;
+        Provider = CONTAINING_RECORD(Entry, WMIP_PROVIDER, ParkLink);
+        if (Provider->ParkedPdo != PhysicalDeviceObject)
+            continue;
+
+        Parks++;
+        RemoveEntryList(&Provider->ParkLink);
+        Provider->Parked = FALSE;
+        Provider->ParkedPdo = NULL;
+        if (Queue)
+            Provider->PendingActions |= Provider->ParkedActions;
+        Provider->ParkedActions = 0;
+        if (!Queue || Provider->Queued)
+        {
+            /* Removed, or already queued again: drop the parked reference */
+            InsertTailList(&Released, &Provider->ParkLink);
+            continue;
+        }
+        Provider->Queued = TRUE;
+        InsertTailList(&WmipRegistrationQueue, &Provider->QueueLink);
+    }
+    if (!IsListEmpty(&WmipRegistrationQueue) && !WmipWorkerQueued)
+    {
+        WmipWorkerQueued = TRUE;
+        ExQueueWorkItem(&WmipRegistrationWorkItem, DelayedWorkQueue);
+    }
+    KeReleaseSpinLock(&WmipQueueLock, OldIrql);
+
+    /*
+     * Never the last provider reference: a parked provider is still on
+     * the provider list, whose reference only deregistration drops, and
+     * deregistration unparks it first. Nothing is freed here, at up to
+     * DISPATCH_LEVEL; keep it that way.
+     */
+    while (!IsListEmpty(&Released))
+    {
+        Provider = CONTAINING_RECORD(RemoveHeadList(&Released), WMIP_PROVIDER, ParkLink);
+        WmipDereferenceProvider(Provider);
+    }
+
+    /* The parked list's reference on the PDO */
+    while (Parks--)
+        ObDereferenceObject(PhysicalDeviceObject);
 }
 
 NTSTATUS
