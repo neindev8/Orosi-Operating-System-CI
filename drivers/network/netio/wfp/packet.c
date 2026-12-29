@@ -685,8 +685,8 @@ FwpsInjectTransportSendAsync1(
    - compartment: everything here is the default compartment, which unspecified also names.
    - sub-interface: this stack has none, and every classification reports 0, so a caller echoing
      what it saw passes 0.
-   PROVISIONAL, like the rest of the packet injection contract: what Windows returns for each of
-   these has not been measured yet. See shared/libernt/net/tcpip-m1/ippacket-loopback-injection.md */
+   What Windows returns for each of these three is not measured; the loopback refusal next to them
+   now is. */
 static
 NTSTATUS
 WfpCheckInjectionTarget(

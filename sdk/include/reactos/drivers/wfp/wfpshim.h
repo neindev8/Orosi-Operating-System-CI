@@ -123,15 +123,13 @@ NTSTATUS
     _In_ PVOID Context);
 typedef WFP_SHIM_INJECT_RECEIVE *PWFP_SHIM_INJECT_RECEIVE;
 
-/* PROVISIONAL, and the one part of this contract that is not settled: a receive injection whose
-   packet carries a loopback address is refused unless the interface it names IS the loopback
-   interface, where it is allowed. Nothing records why the refusal exists, the loop is prevented by
-   the injection tag rather than by it, and what Windows does here has not been measured. The rule
-   stands on a reading of the code, which may turn out wrong in either direction: Windows may refuse
-   loopback receive injection outright, or accept such a packet on any interface. What was verified
-   in the tree and what is only read into it are separated in
-   shared/libernt/net/tcpip-m1/ippacket-loopback-injection.md, and the check itself belongs to the
-   transport lane, which will settle it against measured numbers, test first. */
+/* MEASURED on Windows 11 26100, and settled: a receive injection whose packet carries a loopback
+   address is refused, on the loopback interface and on a real one alike. Windows accepts the call
+   with STATUS_SUCCESS and reports the drop through the completion as STATUS_DATA_NOT_ACCEPTED,
+   which is what this stack now does; the refusal itself belongs to the transport lane. The loop a
+   callout could otherwise cause is prevented by the injection tag, not by that refusal. The
+   measurement, and what was only read out of the code before it, are filed with the rest of the
+   evidence for this interface. */
 
 typedef struct _WFP_SHIM_DISPATCH
 {
