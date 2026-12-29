@@ -7,7 +7,8 @@
 
 #pragma once
 
-#define ISOHBA_SIGNATURE   "ISOHBA  "
+#define IOCTL_ISOHBA_REQUEST CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define ISOHBA_DEVICE_NAME L"\\Device\\IsoHbaCtl"
 #define ISOHBA_LINK_NAME   L"\\DosDevices\\ISOHBA"
 #define ISOHBA_WIN32_NAME  L"\\\\.\\ISOHBA"
 
@@ -19,7 +20,7 @@
 #define ISOHBA_LUN         1
 #define ISOHBA_PATH_MAX    520
 
-/* Carried by IOCTL_SCSI_MINIPORT: SRB_IO_CONTROL header, then this record. */
+/* The buffer of IOCTL_ISOHBA_REQUEST on \\.\ISOHBA, input and output. */
 typedef struct _ISOHBA_REQUEST
 {
     ULONG Command;
