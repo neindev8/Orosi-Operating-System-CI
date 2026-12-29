@@ -8,9 +8,9 @@
 #pragma once
 
 #include <netiodef.h>
+#include <netioddk.h>
 #include <pktmonloc.h>
 
-/* TODO: attach to a Packet Monitor NMR provider once LiberNT has one. */
 
 DECLARE_HANDLE(PKTMON_COMPONENT_HANDLE);
 DECLARE_HANDLE(PKTMON_LOWEREDGE_HANDLE);
@@ -125,6 +125,231 @@ typedef struct _PKTMON_EDGE_CONTEXT
 
 typedef void PKTMON_CLIENT_ENUMERATE_COMPONENTS(void);
 
+/*
+ * The client talks to the PacketMon NMR provider (PktMon.sys) as measured on
+ * Windows 11 26100 (net/spec/PKTMON-NMR-SPEC.md). PktMon is demand-start: it is
+ * normally not loaded, and then every call below returns
+ * STATUS_DEVICE_NOT_READY without blocking. When the provider attaches, the
+ * client re-registers its components through EnumComponents; when it detaches,
+ * CleanupComponents drops them locally.
+ */
+
+/* {2227E815-8D8B-11D4-ABAD-009027719E09} */
+__declspec(selectany) extern const NPIID NPI_PKTMON_ID =
+    { 0x2227e815, 0x8d8b, 0x11d4, { 0xab, 0xad, 0x00, 0x90, 0x27, 0x71, 0x9e, 0x09 } };
+
+/* Every block starts with its own size; there is no version field. */
+typedef struct _PKTMON_COMPONENT_IN
+{
+    ULONG Size;                         /* 0x30 */
+    PVOID ClientComponentContext;
+    PCUNICODE_STRING DriverName;
+    PCUNICODE_STRING Name;
+    ULONG Type;
+    ULONG DirTagIn;
+    ULONG DirTagOut;
+} PKTMON_COMPONENT_IN;
+
+typedef struct _PKTMON_COMP_PROPERTY_IN
+{
+    ULONG Size;                         /* 0x18 */
+    ULONG PropertyId;
+    void const * Value;
+    ULONG ValueLength;
+} PKTMON_COMP_PROPERTY_IN;
+
+typedef struct _PKTMON_EDGE_IN
+{
+    ULONG Size;                         /* 0x18 */
+    PCUNICODE_STRING Name;
+    ULONG DirTagIn;
+    ULONG DirTagOut;
+} PKTMON_EDGE_IN;
+
+typedef struct _PKTMON_PACKET_LOG_IN
+{
+    ULONG Size;                         /* 0x28 */
+    PNET_BUFFER_LIST Nbl;
+    ULONG PacketType;
+    ULONG Direction;                    /* inferred, see the spec 6.5 */
+    ULONG Reserved;                     /* 2 on Win11; meaning not measured */
+    PVOID HeaderInfo;                   /* NULL for NetCx */
+} PKTMON_PACKET_LOG_IN;
+
+typedef struct _PKTMON_COMP_ENABLE_IN
+{
+    ULONG Size;                         /* 0x18 */
+    PVOID ClientComponentContext;
+    BOOLEAN FlowEnabled;
+    BOOLEAN DropEnabled;
+} PKTMON_COMP_ENABLE_IN;
+
+typedef NTSTATUS PKTMON_PROVIDER_COMPONENT_REGISTER(PVOID, PKTMON_COMPONENT_IN const *, PVOID *);
+typedef void PKTMON_PROVIDER_COMPONENT_UNREGISTER(PVOID, PVOID);
+typedef NTSTATUS PKTMON_PROVIDER_SET_COMP_PROPERTY(PVOID, PVOID, PKTMON_COMP_PROPERTY_IN const *);
+typedef NTSTATUS PKTMON_PROVIDER_ADD_EDGE(PVOID, PVOID, PKTMON_EDGE_IN const *, PVOID *);
+typedef void PKTMON_PROVIDER_NBL_LOG(PVOID, PVOID, PKTMON_PACKET_LOG_IN const *, PVOID);
+typedef void PKTMON_PROVIDER_NBL_DROP(PVOID, PVOID, PKTMON_PACKET_LOG_IN const *, PVOID, PVOID);
+
+typedef struct _PKTMON_PROVIDER_DISPATCH
+{
+    USHORT Version;
+    USHORT Size;                        /* 0x38 */
+    PKTMON_PROVIDER_COMPONENT_REGISTER * ComponentRegister;
+    PKTMON_PROVIDER_COMPONENT_UNREGISTER * ComponentUnregister;
+    PKTMON_PROVIDER_SET_COMP_PROPERTY * SetCompProperty;
+    PKTMON_PROVIDER_ADD_EDGE * AddEdge;
+    PKTMON_PROVIDER_NBL_LOG * NblLog;
+    PKTMON_PROVIDER_NBL_DROP * NblDrop;
+} PKTMON_PROVIDER_DISPATCH;
+
+typedef void PKTMON_CLIENT_ENABLE(BOOLEAN);
+typedef void PKTMON_CLIENT_COMPONENT_ENABLE(PKTMON_COMP_ENABLE_IN const *);
+typedef void PKTMON_CLIENT_COMPONENT_CLOSE(PVOID);
+
+typedef struct _PKTMON_CLIENT_DISPATCH
+{
+    USHORT Version;
+    USHORT Size;                        /* 0x20 */
+    PKTMON_CLIENT_ENABLE * ClientEnable;
+    PKTMON_CLIENT_COMPONENT_ENABLE * ComponentEnable;
+    PKTMON_CLIENT_COMPONENT_CLOSE * ComponentClose;
+} PKTMON_CLIENT_DISPATCH;
+
+typedef struct _PKTMON_CLIENT
+{
+    HANDLE NmrHandle;
+    PVOID ProviderBinding;
+    PKTMON_PROVIDER_DISPATCH const * ProviderDispatch;
+    PKTMON_CLIENT_ENUMERATE_COMPONENTS * EnumComponents;
+    PKTMON_CLIENT_ENUMERATE_COMPONENTS * CleanupComponents;
+    EX_RUNDOWN_REF Rundown;
+    NPI_CLIENT_CHARACTERISTICS Characteristics;
+    volatile LONG Attached;
+    volatile BOOLEAN Enabled;
+} PKTMON_CLIENT;
+
+__declspec(selectany) PKTMON_CLIENT PktMonClient;
+
+inline void PktMonClientOnEnable(BOOLEAN Enable)
+{
+    PktMonClient.Enabled = Enable;
+}
+
+inline void PktMonClientOnComponentEnable(PKTMON_COMP_ENABLE_IN const * Enable)
+{
+    PKTMON_COMPONENT_CONTEXT * Comp;
+
+    if (Enable == NULL || Enable->Size < sizeof(PKTMON_COMP_ENABLE_IN) || Enable->ClientComponentContext == NULL)
+        return;
+    Comp = static_cast<PKTMON_COMPONENT_CONTEXT *>(Enable->ClientComponentContext);
+    Comp->FlowEnabled = Enable->FlowEnabled ? 1 : 0;
+    Comp->DropEnabled = Enable->DropEnabled ? 1 : 0;
+}
+
+inline void PktMonClientOnComponentClose(PVOID ClientComponentContext)
+{
+    PKTMON_COMPONENT_CONTEXT * Comp = static_cast<PKTMON_COMPONENT_CONTEXT *>(ClientComponentContext);
+
+    if (Comp != NULL)
+    {
+        Comp->FlowEnabled = 0;
+        Comp->DropEnabled = 0;
+    }
+}
+
+__declspec(selectany) extern PKTMON_CLIENT_DISPATCH const PktMonClientDispatch =
+{
+    0, sizeof(PKTMON_CLIENT_DISPATCH),
+    PktMonClientOnEnable, PktMonClientOnComponentEnable, PktMonClientOnComponentClose
+};
+
+/* Enter only while a provider is attached; leave with PktMonClientRelease. */
+FORCEINLINE
+PKTMON_PROVIDER_DISPATCH const *
+PktMonClientAcquire(void)
+{
+    if (!PktMonClient.Attached || !ExAcquireRundownProtection(&PktMonClient.Rundown))
+        return NULL;
+    if (!PktMonClient.Attached)
+    {
+        ExReleaseRundownProtection(&PktMonClient.Rundown);
+        return NULL;
+    }
+    return PktMonClient.ProviderDispatch;
+}
+
+FORCEINLINE
+void
+PktMonClientRelease(void)
+{
+    ExReleaseRundownProtection(&PktMonClient.Rundown);
+}
+
+inline NTSTATUS NTAPI
+PktMonClientAttachProvider(
+    HANDLE NmrBindingHandle,
+    PVOID ClientContext,
+    PNPI_REGISTRATION_INSTANCE ProviderRegistrationInstance)
+{
+    PVOID ProviderBinding = NULL;
+    CONST VOID * ProviderDispatch = NULL;
+    PKTMON_PROVIDER_DISPATCH const * Dispatch;
+    NTSTATUS Status;
+
+    UNREFERENCED_PARAMETER(ClientContext);
+    UNREFERENCED_PARAMETER(ProviderRegistrationInstance);
+
+    /* One provider at a time. */
+    if (InterlockedCompareExchange(&PktMonClient.Attached, 2, 0) != 0)
+        return STATUS_NOINTERFACE;
+
+    Status = NmrClientAttachProvider(NmrBindingHandle, &PktMonClient, &PktMonClientDispatch,
+                                     &ProviderBinding, &ProviderDispatch);
+    Dispatch = static_cast<PKTMON_PROVIDER_DISPATCH const *>(ProviderDispatch);
+    if (NT_SUCCESS(Status) && (Dispatch == NULL || Dispatch->Size < sizeof(PKTMON_PROVIDER_DISPATCH)))
+        Status = STATUS_NOINTERFACE;
+    if (!NT_SUCCESS(Status))
+    {
+        InterlockedExchange(&PktMonClient.Attached, 0);
+        return Status;
+    }
+
+    PktMonClient.ProviderBinding = ProviderBinding;
+    PktMonClient.ProviderDispatch = Dispatch;
+    ExReInitializeRundownProtection(&PktMonClient.Rundown);
+    InterlockedExchange(&PktMonClient.Attached, 1);
+
+    if (PktMonClient.EnumComponents != NULL)
+        PktMonClient.EnumComponents();
+    return STATUS_SUCCESS;
+}
+
+inline NTSTATUS NTAPI
+PktMonClientDetachProvider(PVOID ClientBindingContext)
+{
+    UNREFERENCED_PARAMETER(ClientBindingContext);
+
+    InterlockedExchange(&PktMonClient.Attached, 2);
+    ExWaitForRundownProtectionRelease(&PktMonClient.Rundown);
+    PktMonClient.Enabled = FALSE;
+    PktMonClient.ProviderDispatch = NULL;
+    PktMonClient.ProviderBinding = NULL;
+
+    /* The provider's handles are gone with it: drop the components locally. */
+    if (PktMonClient.CleanupComponents != NULL)
+        PktMonClient.CleanupComponents();
+
+    InterlockedExchange(&PktMonClient.Attached, 0);
+    return STATUS_SUCCESS;
+}
+
+inline VOID NTAPI
+PktMonClientCleanupBindingContext(PVOID ClientBindingContext)
+{
+    UNREFERENCED_PARAMETER(ClientBindingContext);
+}
+
 FORCEINLINE
 NTSTATUS
 PktMonClientInitializeNoSync(
@@ -132,16 +357,41 @@ PktMonClientInitializeNoSync(
     _In_ PKTMON_CLIENT_ENUMERATE_COMPONENTS * EnumComponents,
     _In_ PKTMON_CLIENT_ENUMERATE_COMPONENTS * CleanupComponents)
 {
-    UNREFERENCED_PARAMETER(ModuleId);
-    UNREFERENCED_PARAMETER(EnumComponents);
-    UNREFERENCED_PARAMETER(CleanupComponents);
-    return STATUS_SUCCESS;
+    NPI_CLIENT_CHARACTERISTICS * Chars = &PktMonClient.Characteristics;
+    NTSTATUS Status;
+
+    RtlZeroMemory(&PktMonClient, sizeof(PktMonClient));
+    ExInitializeRundownProtection(&PktMonClient.Rundown);
+    PktMonClient.EnumComponents = EnumComponents;
+    PktMonClient.CleanupComponents = CleanupComponents;
+
+    Chars->Version = 0;
+    Chars->Length = sizeof(*Chars);
+    Chars->ClientAttachProvider = PktMonClientAttachProvider;
+    Chars->ClientDetachProvider = PktMonClientDetachProvider;
+    Chars->ClientCleanupBindingContext = PktMonClientCleanupBindingContext;
+    Chars->ClientRegistrationInstance.Version = 0;
+    Chars->ClientRegistrationInstance.Size = sizeof(NPI_REGISTRATION_INSTANCE);
+    Chars->ClientRegistrationInstance.NpiId = &NPI_PKTMON_ID;
+    Chars->ClientRegistrationInstance.ModuleId = ModuleId;
+    Chars->ClientRegistrationInstance.Number = 0;
+    Chars->ClientRegistrationInstance.NpiSpecificCharacteristics = NULL;
+
+    Status = NmrRegisterClient(Chars, &PktMonClient, &PktMonClient.NmrHandle);
+    if (!NT_SUCCESS(Status))
+        PktMonClient.NmrHandle = NULL;
+    return Status;
 }
 
 FORCEINLINE
 void
 PktMonClientUninitialize(void)
 {
+    if (PktMonClient.NmrHandle == NULL)
+        return;
+    if (NmrDeregisterClient(PktMonClient.NmrHandle) == STATUS_PENDING)
+        NmrWaitForClientDeregisterComplete(PktMonClient.NmrHandle);
+    PktMonClient.NmrHandle = NULL;
 }
 
 FORCEINLINE
@@ -155,16 +405,33 @@ PktMonClientComponentRegister(
     _In_ PKTMON_DIRECTION_TAG DirTagIn,
     _In_ PKTMON_DIRECTION_TAG DirTagOut)
 {
-    UNREFERENCED_PARAMETER(Name);
-    UNREFERENCED_PARAMETER(Description);
-    UNREFERENCED_PARAMETER(MediaType);
-    UNREFERENCED_PARAMETER(DirTagIn);
-    UNREFERENCED_PARAMETER(DirTagOut);
+    PKTMON_PROVIDER_DISPATCH const * Dispatch;
+    PKTMON_COMPONENT_IN In;
+    NTSTATUS Status;
+
     RtlZeroMemory(CompContext, sizeof(*CompContext));
     InitializeListHead(&CompContext->ListLink);
     InitializeListHead(&CompContext->EdgeList);
     CompContext->CompType = Type;
-    return STATUS_NOT_FOUND;
+    CompContext->PacketType = MediaType == NdisMedium802_3 ? PktMonPayload_Ethernet : PktMonPayload_Unknown;
+
+    Dispatch = PktMonClientAcquire();
+    if (Dispatch == NULL)
+        return STATUS_DEVICE_NOT_READY;
+
+    RtlZeroMemory(&In, sizeof(In));
+    In.Size = sizeof(In);
+    In.ClientComponentContext = CompContext;
+    In.DriverName = Name;
+    In.Name = Description;
+    In.Type = Type;
+    In.DirTagIn = DirTagIn;
+    In.DirTagOut = DirTagOut;
+    Status = Dispatch->ComponentRegister(PktMonClient.ProviderBinding, &In, &CompContext->CompHandle);
+    if (!NT_SUCCESS(Status))
+        CompContext->CompHandle = NULL;
+    PktMonClientRelease();
+    return Status;
 }
 
 FORCEINLINE
@@ -172,7 +439,19 @@ void
 PktMonClientComponentUnregister(
     _Inout_ PKTMON_COMPONENT_CONTEXT * CompContext)
 {
-    UNREFERENCED_PARAMETER(CompContext);
+    PKTMON_PROVIDER_DISPATCH const * Dispatch;
+
+    if (CompContext->CompHandle == NULL)
+        return;
+    Dispatch = PktMonClientAcquire();
+    if (Dispatch != NULL)
+    {
+        Dispatch->ComponentUnregister(PktMonClient.ProviderBinding, CompContext->CompHandle);
+        PktMonClientRelease();
+    }
+    CompContext->CompHandle = NULL;
+    CompContext->FlowEnabled = 0;
+    CompContext->DropEnabled = 0;
 }
 
 FORCEINLINE
@@ -183,11 +462,24 @@ PktMonClientSetCompProperty(
     _In_reads_bytes_(PropertySize) void const * Property,
     _In_ ULONG PropertySize)
 {
-    UNREFERENCED_PARAMETER(CompContext);
-    UNREFERENCED_PARAMETER(PropertyId);
-    UNREFERENCED_PARAMETER(Property);
-    UNREFERENCED_PARAMETER(PropertySize);
-    return STATUS_NOT_FOUND;
+    PKTMON_PROVIDER_DISPATCH const * Dispatch;
+    PKTMON_COMP_PROPERTY_IN In;
+    NTSTATUS Status;
+
+    if (CompContext->CompHandle == NULL)
+        return STATUS_DEVICE_NOT_READY;
+    Dispatch = PktMonClientAcquire();
+    if (Dispatch == NULL)
+        return STATUS_DEVICE_NOT_READY;
+
+    RtlZeroMemory(&In, sizeof(In));
+    In.Size = sizeof(In);
+    In.PropertyId = PropertyId;
+    In.Value = Property;
+    In.ValueLength = PropertySize;
+    Status = Dispatch->SetCompProperty(PktMonClient.ProviderBinding, CompContext->CompHandle, &In);
+    PktMonClientRelease();
+    return Status;
 }
 
 FORCEINLINE
@@ -200,18 +492,71 @@ PktMonClientAddEdge(
     _In_ NDIS_MEDIUM MediaType,
     _Out_ PKTMON_EDGE_CONTEXT * EdgeContext)
 {
-    UNREFERENCED_PARAMETER(Name);
-    UNREFERENCED_PARAMETER(DirTagIn);
-    UNREFERENCED_PARAMETER(DirTagOut);
-    UNREFERENCED_PARAMETER(MediaType);
+    PKTMON_PROVIDER_DISPATCH const * Dispatch;
+    PKTMON_EDGE_IN In;
+    NTSTATUS Status;
+
     RtlZeroMemory(EdgeContext, sizeof(*EdgeContext));
     InitializeListHead(&EdgeContext->ListLink);
     EdgeContext->CompContext = CompContext;
-    return STATUS_NOT_FOUND;
+    EdgeContext->PacketType = MediaType == NdisMedium802_3 ? PktMonPayload_Ethernet : PktMonPayload_Unknown;
+
+    if (CompContext->CompHandle == NULL)
+        return STATUS_DEVICE_NOT_READY;
+    Dispatch = PktMonClientAcquire();
+    if (Dispatch == NULL)
+        return STATUS_DEVICE_NOT_READY;
+
+    RtlZeroMemory(&In, sizeof(In));
+    In.Size = sizeof(In);
+    In.Name = Name;
+    In.DirTagIn = DirTagIn;
+    In.DirTagOut = DirTagOut;
+    Status = Dispatch->AddEdge(PktMonClient.ProviderBinding, CompContext->CompHandle, &In, &EdgeContext->EdgeHandle);
+    if (NT_SUCCESS(Status))
+    {
+        InsertTailList(&CompContext->EdgeList, &EdgeContext->ListLink);
+        CompContext->EdgeCount++;
+    }
+    else
+    {
+        EdgeContext->EdgeHandle = NULL;
+    }
+    PktMonClientRelease();
+    return Status;
 }
 
+/* Free when no capture runs: one flag test, no provider call. */
+FORCEINLINE
+void
+PktMonClientLogNbl(
+    _In_ PKTMON_EDGE_CONTEXT const * EdgeContext,
+    _In_ PNET_BUFFER_LIST Nbl,
+    _In_ ULONG Direction)
+{
+    PKTMON_PROVIDER_DISPATCH const * Dispatch;
+    PKTMON_PACKET_LOG_IN In;
+
+    if (!PktMonClient.Enabled || EdgeContext == NULL || EdgeContext->EdgeHandle == NULL ||
+        EdgeContext->CompContext == NULL || !EdgeContext->CompContext->FlowEnabled)
+        return;
+    Dispatch = PktMonClientAcquire();
+    if (Dispatch == NULL)
+        return;
+
+    RtlZeroMemory(&In, sizeof(In));
+    In.Size = sizeof(In);
+    In.Nbl = Nbl;
+    In.PacketType = EdgeContext->PacketType;
+    In.Direction = Direction;
+    In.Reserved = 2;
+    Dispatch->NblLog(PktMonClient.ProviderBinding, EdgeContext->EdgeHandle, &In, NULL);
+    PktMonClientRelease();
+}
+
+/* DROP_REPORT_IN is not measured yet (spec 6.7): drops are not reported. */
 #define PKTMON_DROP_NBL(_CompContext, _Nbl, _Direction, _Reason, _Location) \
     { (void)(_CompContext); (void)(_Nbl); (void)(_Direction); (void)(_Reason); (void)(_Location); }
 
 #define PKTMON_LOG_NBL_NDIS(_EdgeContext, _Nbl, _Direction) \
-    { (void)(_EdgeContext); (void)(_Nbl); (void)(_Direction); }
+    PktMonClientLogNbl((_EdgeContext), (_Nbl), (ULONG)(_Direction))
