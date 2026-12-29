@@ -132,6 +132,33 @@ static void TestCreate(void)
     RemoveDirectoryA(Dir);
 }
 
+/* A compound condition with LIKE in front of call, as on Windows 11 26100 */
+static void TestTerminateLike(void)
+{
+    PROCESS_INFORMATION pi;
+    char Args[192], *Text;
+    DWORD ExitCode, ChildCode;
+
+    if (!StartChild(&pi))
+        return;
+    sprintf(Args, "process where \"name='ping.exe' and processid=%lu and commandline like '%%127.0.0.1%%'\" call terminate 5",
+            pi.dwProcessId);
+    if (RunWmic(Args, &Text, &ExitCode))
+    {
+        ok(ExitCode == 0, "terminate like: wmic exit code %lu\n", ExitCode);
+        ok(strstr(Text, "not supported") == NULL, "terminate like: the call verb is not supported\n");
+        ok(strstr(Text, "ReturnValue = 0;") != NULL, "terminate like: no ReturnValue = 0\n");
+        free(Text);
+    }
+    ok(WaitForSingleObject(pi.hProcess, 10000) == WAIT_OBJECT_0, "terminate like: the process still runs\n");
+    ChildCode = 0xdeadbeef;
+    GetExitCodeProcess(pi.hProcess, &ChildCode);
+    ok(ChildCode == 5, "terminate like: exit code %lu, expected 5\n", ChildCode);
+    if (WaitForSingleObject(pi.hProcess, 0) == WAIT_TIMEOUT)
+        TerminateProcess(pi.hProcess, 1);
+    CloseHandle(pi.hProcess);
+}
+
 /* The output without its carriage returns */
 static void StripCr(char *Text)
 {
@@ -192,6 +219,7 @@ START_TEST(wmic)
     TestTerminate("", 0);
     TestTerminate("7", 7);
     TestNoInstance();
+    TestTerminateLike();
     TestCsv();
     TestCreate();
 }
