@@ -1170,6 +1170,7 @@ extern void msi_cancel_swaps(MSIPACKAGE *package);
 extern void msi_forget_swaps(MSIPACKAGE *package);
 extern void msi_set_shell_folders(MSIPACKAGE *package);
 extern BOOL msi_process_is_administrator(void);
+extern void msi_set_elevation_properties(MSIPACKAGE *package);
 extern BOOL msi_registers_through_service(MSIPACKAGE *package);
 extern UINT msi_service_register_product(MSIPACKAGE *package);
 extern DWORD msi_get_estimated_size(MSIPACKAGE *package);

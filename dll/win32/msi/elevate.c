@@ -66,6 +66,25 @@ BOOL msi_process_is_administrator(void)
     return member;
 }
 
+/* A filtered administrator token has a linked elevated one: the user is a true administrator not running as one */
+void msi_set_elevation_properties(MSIPACKAGE *package)
+{
+    TOKEN_ELEVATION_TYPE type = TokenElevationTypeDefault;
+    HANDLE token;
+    DWORD size;
+    BOOL elevated = msi_process_is_administrator();
+    BOOL limited = FALSE;
+
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+    {
+        limited = GetTokenInformation(token, TokenElevationType, &type, sizeof(type), &size) &&
+                  type == TokenElevationTypeLimited;
+        CloseHandle(token);
+    }
+    msi_set_property(package->db, L"MsiRunningElevated", elevated ? L"1" : NULL, -1);
+    msi_set_property(package->db, L"MsiTrueAdminUser", (elevated || limited) ? L"1" : NULL, -1);
+}
+
 BOOL msi_execute_needs_elevation(MSIPACKAGE *package)
 {
     if ((package->ui_level & INSTALLUILEVEL_MASK) == INSTALLUILEVEL_NONE)
