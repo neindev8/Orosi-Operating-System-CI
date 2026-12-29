@@ -127,6 +127,7 @@ START_TEST(WfpProbe)
     SOCKET Receiver;
     SOCKET Listener;
     SOCKET Client;
+    SOCKET Accepted;
     SOCKET Sender;
     struct sockaddr_in Address;
     DWORD Length;
@@ -189,13 +190,20 @@ START_TEST(WfpProbe)
     Address.sin_addr.s_addr = htonl(0x7f000001);
     if (Listener != INVALID_SOCKET &&
         bind(Listener, (struct sockaddr *)&Address, sizeof(Address)) == 0 &&
-        listen(Listener, 1) == 0)
+        listen(Listener, 4) == 0)
     {
         Client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         if (Client != INVALID_SOCKET)
         {
             Error = connect(Client, (struct sockaddr *)&Address, sizeof(Address));
             trace("PROBE C: connect returned %d, error %d\n", Error, WSAGetLastError());
+            /* accept it, or the backlog still holds it when case D connects and that connect is
+               refused before a flow is ever established */
+            Accepted = accept(Listener, NULL, NULL);
+            if (Accepted != INVALID_SOCKET)
+            {
+                closesocket(Accepted);
+            }
             closesocket(Client);
         }
     }
@@ -206,8 +214,10 @@ START_TEST(WfpProbe)
     Error = KmtSendToDriver(IOCTL_WFPPROBE_ABORT_ARM);
     ok_eq_int(Error, ERROR_SUCCESS);
     Client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (Client != INVALID_SOCKET)
+    if (Client != INVALID_SOCKET && Listener != INVALID_SOCKET)
     {
+        /* a listener of this test's own, so the connect reaches a flow rather than a refusal:
+           on 127.0.0.1:51516, which is where the listener above sits */
         Error = connect(Client, (struct sockaddr *)&Address, sizeof(Address));
         trace("PROBE D: connect returned %d, error %d\n", Error, WSAGetLastError());
         if (Error == 0)
