@@ -46,6 +46,65 @@ static const WCHAR MissingInf[] =
     L"Provider = \"Leeway Open Software\"\r\n"
     L"DiskName = \"LnMiss test disk\"\r\n";
 
+static const WCHAR NoEntryInf[] =
+    L"[Version]\r\n"
+    L"Signature=\"$Windows NT$\"\r\n"
+    L"Class=System\r\n"
+    L"ClassGuid={4d36e97d-e325-11ce-bfc1-08002be10318}\r\n"
+    L"Provider=%Provider%\r\n"
+    L"DriverVer=01/01/2026,1.0.0.0\r\n"
+    L"CatalogFile=lnmiss.cat\r\n"
+    L"\r\n"
+    L"[SourceDisksNames]\r\n"
+    L"1 = %DiskName%\r\n"
+    L"\r\n"
+    L"[SourceDisksFiles]\r\n"
+    L"lnmiss.sys = 1\r\n"
+    L"\r\n"
+    L"[DestinationDirs]\r\n"
+    L"LnMiss.CopyFiles = 12\r\n"
+    L"\r\n"
+    L"[LnMissInst]\r\n"
+    L"CopyFiles = LnMiss.CopyFiles\r\n"
+    L"\r\n"
+    L"[LnMiss.CopyFiles]\r\n"
+    L"lnmiss.sys\r\n"
+    L"lnmiss.dat\r\n"
+    L"\r\n"
+    L"[Strings]\r\n"
+    L"Provider = \"Leeway Open Software\"\r\n"
+    L"DiskName = \"LnMiss test disk\"\r\n";
+
+static const WCHAR SubDirInf[] =
+    L"[Version]\r\n"
+    L"Signature=\"$Windows NT$\"\r\n"
+    L"Class=System\r\n"
+    L"ClassGuid={4d36e97d-e325-11ce-bfc1-08002be10318}\r\n"
+    L"Provider=%Provider%\r\n"
+    L"DriverVer=01/01/2026,1.0.0.0\r\n"
+    L"CatalogFile=lnmiss.cat\r\n"
+    L"\r\n"
+    L"[SourceDisksNames]\r\n"
+    L"1 = %DiskName%,,,sub\r\n"
+    L"\r\n"
+    L"[SourceDisksFiles]\r\n"
+    L"lnmiss.sys = 1\r\n"
+    L"lnmiss.dat = 1\r\n"
+    L"\r\n"
+    L"[DestinationDirs]\r\n"
+    L"LnMiss.CopyFiles = 12\r\n"
+    L"\r\n"
+    L"[LnMissInst]\r\n"
+    L"CopyFiles = LnMiss.CopyFiles\r\n"
+    L"\r\n"
+    L"[LnMiss.CopyFiles]\r\n"
+    L"lnmiss.sys\r\n"
+    L"lnmiss.dat\r\n"
+    L"\r\n"
+    L"[Strings]\r\n"
+    L"Provider = \"Leeway Open Software\"\r\n"
+    L"DiskName = \"LnMiss test disk\"\r\n";
+
 static BOOL
 WriteBytes(PCWSTR Path, const void *Data, DWORD Size)
 {
@@ -78,7 +137,8 @@ FileRepositoryHasPrefix(PCWSTR Prefix)
     return TRUE;
 }
 
-START_TEST(DrvStoreMissingFile)
+static void
+RunCase(PCWSTR InfText, DWORD InfBytes)
 {
     WCHAR Temp[MAX_PATH], Dir[MAX_PATH], InfPath[MAX_PATH], SysPath[MAX_PATH], Published[MAX_PATH], Store[MAX_PATH];
     DWORD Error, Required = 0;
@@ -94,7 +154,7 @@ START_TEST(DrvStoreMissingFile)
     _snwprintf(SysPath, ARRAYSIZE(SysPath), L"%s\\lnmiss.sys", Dir);
     InfPath[ARRAYSIZE(InfPath) - 1] = SysPath[ARRAYSIZE(SysPath) - 1] = UNICODE_NULL;
 
-    ok(WriteBytes(InfPath, MissingInf, sizeof(MissingInf) - sizeof(WCHAR)), "writing the INF: %lu\n", GetLastError());
+    ok(WriteBytes(InfPath, InfText, InfBytes), "writing the INF: %lu\n", GetLastError());
     ok(WriteBytes(SysPath, "LnMiss fake driver binary\n", 26), "writing the binary: %lu\n", GetLastError());
 
     /* lnmiss.dat is named by CopyFiles but is not in the folder; the catalog is named but absent too */
@@ -114,4 +174,21 @@ START_TEST(DrvStoreMissingFile)
     DeleteFileW(InfPath);
     DeleteFileW(SysPath);
     RemoveDirectoryW(Dir);
+}
+
+START_TEST(DrvStoreMissingFile)
+{
+    RunCase(MissingInf, sizeof(MissingInf) - sizeof(WCHAR));
+}
+
+/* CopyFiles names a file that has no SourceDisksFiles entry: it is looked for beside the INF */
+START_TEST(DrvStoreMissingNoEntry)
+{
+    RunCase(NoEntryInf, sizeof(NoEntryInf) - sizeof(WCHAR));
+}
+
+/* The disk path of SourceDisksNames counts: the files sit beside the INF, not under sub */
+START_TEST(DrvStoreMissingSubDir)
+{
+    RunCase(SubDirInf, sizeof(SubDirInf) - sizeof(WCHAR));
 }
