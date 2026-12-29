@@ -344,6 +344,12 @@ VOID IPRegisterProtocol(
     UINT ProtocolNumber,
     IP_PROTOCOL_HANDLER Handler);
 
+BOOLEAN
+WfpClassifyIpPacket(
+    PIP_INTERFACE IF,
+    PIP_PACKET IPPacket,
+    BOOLEAN Outbound);
+
 NTSTATUS IPStartup(PUNICODE_STRING RegistryPath);
 
 NTSTATUS IPShutdown(VOID);

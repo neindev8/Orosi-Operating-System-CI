@@ -942,6 +942,91 @@ static VOID IPv6Receive(PIP_INTERFACE IF, PIP_PACKET IPPacket)
     ExFreePoolWithTag(Data, PACKET_BUFFER_TAG);
 }
 
+/* One classification of a whole IP packet, for the two IP packet layers. The classify is handed one
+   run of bytes starting at the IP header, so the packet is copied out of its buffers first; the copy
+   is only made when a callout is filtering these layers. Returns FALSE when a callout blocked the
+   packet, and the caller drops it. */
+BOOLEAN
+WfpClassifyIpPacket(
+    PIP_INTERFACE IF,
+    PIP_PACKET IPPacket,
+    BOOLEAN Outbound)
+{
+    WFP_SHIM_PACKET Packet;
+    UCHAR Header[20];
+    PVOID Buffer;
+    UINT Length;
+    UINT Copied;
+    ULONG Source;
+    ULONG Destination;
+    BOOLEAN Accepted;
+
+    if (!WfpShimPacketActive())
+    {
+        IPPacket->WfpAccepted = TRUE;
+        return TRUE;
+    }
+
+    Copied = CopyPacketToBuffer((PCHAR)Header, IPPacket->NdisPacket, IPPacket->Position,
+                                sizeof(Header));
+    if (Copied != sizeof(Header) || (Header[0] >> 4) != 4)
+    {
+        /* too short to be an IPv4 header, or not one: the layers are IPv4 only, and whatever this
+           is the stack rejects it a few lines further on */
+        IPPacket->WfpAccepted = TRUE;
+        return TRUE;
+    }
+
+    Length = ((UINT)Header[2] << 8) | Header[3];
+    if (Length < sizeof(Header))
+    {
+        IPPacket->WfpAccepted = TRUE;
+        return TRUE;
+    }
+
+    Buffer = ExAllocatePoolWithTag(NonPagedPoolNx, Length, PACKET_BUFFER_TAG);
+    if (Buffer == NULL)
+    {
+        /* a classification that cannot be made is not a verdict: the packet is left alone rather
+           than dropped, which is what the stack did before any callout existed */
+        IPPacket->WfpAccepted = TRUE;
+        return TRUE;
+    }
+
+    Copied = CopyPacketToBuffer(Buffer, IPPacket->NdisPacket, IPPacket->Position, Length);
+    if (Copied < sizeof(Header))
+    {
+        ExFreePoolWithTag(Buffer, PACKET_BUFFER_TAG);
+        IPPacket->WfpAccepted = TRUE;
+        return TRUE;
+    }
+
+    Source = ((ULONG)Header[12] << 24) | ((ULONG)Header[13] << 16) |
+             ((ULONG)Header[14] << 8) | Header[15];
+    Destination = ((ULONG)Header[16] << 24) | ((ULONG)Header[17] << 16) |
+                  ((ULONG)Header[18] << 8) | Header[19];
+
+    RtlZeroMemory(&Packet, sizeof(Packet));
+    Packet.Outbound = Outbound;
+    Packet.Loopback = (BOOLEAN)(IF == Loopback);
+    Packet.InterfaceIndex = IF->Index;
+    Packet.SubInterfaceIndex = 0;
+    Packet.InterfaceType = (IF == Loopback) ? IF_TYPE_SOFTWARE_LOOPBACK : IF_TYPE_ETHERNET_CSMACD;
+    /* local is this machine's end of the exchange, which is the destination of an arrival and the
+       source of a departure */
+    Packet.LocalAddress = Outbound ? Source : Destination;
+    Packet.RemoteAddress = Outbound ? Destination : Source;
+    Packet.HeaderSize = (ULONG)(Header[0] & 0x0F) * 4;
+    Packet.Data = Buffer;
+    Packet.Length = Copied;
+    Packet.Tag = IPPacket->WfpTag;
+
+    Accepted = WfpShimClassifyPacket(&Packet);
+    ExFreePoolWithTag(Buffer, PACKET_BUFFER_TAG);
+    IPPacket->WfpAccepted = Accepted;
+    return Accepted;
+}
+
 VOID IPReceive( PIP_INTERFACE IF, PIP_PACKET IPPacket )
 /*
  * FUNCTION: Receives an IP datagram (or fragment)
@@ -971,6 +1056,14 @@ VOID IPReceive( PIP_INTERFACE IF, PIP_PACKET IPPacket )
     switch (Version) {
         case 4:
             IPPacket->Type = IP_ADDRESS_V4;
+            /* every packet that arrives passes here exactly once, injected traffic included, and
+               before it is demultiplexed to a protocol: the one place a callout filtering whole
+               inbound packets sees each of them once */
+            if (!WfpClassifyIpPacket(IF, IPPacket, FALSE))
+            {
+                TI_DbgPrint(MID_TRACE, ("Inbound packet blocked by a filter\n"));
+                break;
+            }
             IPv4Receive(IF, IPPacket);
             break;
         case 6:

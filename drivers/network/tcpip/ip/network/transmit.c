@@ -292,6 +292,16 @@ NTSTATUS IPSendDatagram(PIP_PACKET IPPacket, PNEIGHBOR_CACHE_ENTRY NCE)
 
     DISPLAY_IP_PACKET(IPPacket);
 
+    /* the last point every outgoing packet has in common before it is given to an interface, and
+       the interface is already known here */
+    if (IPPacket->Type == IP_ADDRESS_V4 &&
+        !WfpClassifyIpPacket(NCE->Interface, IPPacket, TRUE))
+    {
+        TI_DbgPrint(MID_TRACE, ("Outbound packet blocked by a filter\n"));
+        IPPacket->Free(IPPacket);
+        return STATUS_DATA_NOT_ACCEPTED;
+    }
+
     /* Fetch path MTU now, because it may change */
     TI_DbgPrint(MID_TRACE,("PathMTU: %d\n", NCE->Interface->MTU));
 
