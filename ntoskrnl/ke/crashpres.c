@@ -485,6 +485,21 @@ CrDrawLogo(
     }
 }
 
+/* The build with its stage, or the bare version when the stage does not fit in Room pixels; a
+   screen too narrow even for the bare version is not handled */
+static
+const WCHAR *
+CrBuildLabel(
+    _In_ const CR_RESOURCES *Res,
+    _In_ LONG Room)
+{
+    const WCHAR *full = OROSI_VERSION_WSTR OROSI_STAGE_SUFFIX_WSTR;
+
+    if (CrTextWidthN(Res, CrFaceBody, full, 0xFFFFFFFF, 0) <= Room)
+        return full;
+    return OROSI_VERSION_WSTR;
+}
+
 static
 VOID
 CrAppendAnsi(
@@ -658,20 +673,22 @@ CrRenderNormalG1(
         CrDrawText(S, Res, CrFaceBody, c0, vy + valPx * 12 / 10, text, buf);
         CrFmtIncident(buf, RTL_NUMBER_OF(buf), KiCrashIncidentBuild(Report), Report->IncidentHash);
         CrDrawText(S, Res, CrFaceBody, c1, vy, text, buf);
-        CrDrawText(S, Res, CrFaceBody, c2, vy, text, OROSI_VERSION_WSTR);
+        CrDrawText(S, Res, CrFaceBody, c2, vy, text, CrBuildLabel(Res, mx + cw - pad - c2));
     }
     else
     {
         LONG vy = y + pad * 6 / 10 + labPx * 15 / 10;
         LONG bw;
+        const WCHAR *bl;
         CrDrawText(S, Res, CrFaceLabel, mx + pad, y + pad * 6 / 10, dim, T[CrStr_l_stop]);
         CrFmtHex(buf, RTL_NUMBER_OF(buf), Report->BugCheckCode, 8, TRUE);
         CrDrawText(S, Res, CrFaceBody, mx + pad, vy, text, buf);
         CrFmtIncident(buf, RTL_NUMBER_OF(buf), KiCrashIncidentBuild(Report), Report->IncidentHash);
         bw = CrTextWidthN(Res, CrFaceBody, buf, 0xFFFFFFFF, 0);
         CrDrawText(S, Res, CrFaceBody, mx + (cw - bw) / 2, vy, text, buf);
-        bw = CrTextWidthN(Res, CrFaceBody, OROSI_VERSION_WSTR, 0xFFFFFFFF, 0);
-        CrDrawText(S, Res, CrFaceBody, mx + cw - pad - bw, vy, text, OROSI_VERSION_WSTR);
+        bl = CrBuildLabel(Res, cw / 2 - bw / 2 - 2 * pad);
+        bw = CrTextWidthN(Res, CrFaceBody, bl, 0xFFFFFFFF, 0);
+        CrDrawText(S, Res, CrFaceBody, mx + cw - pad - bw, vy, text, bl);
     }
     y += ph;
 
@@ -873,7 +890,7 @@ CrRenderDevG1(
     /* Build / LBI */
     rows[nrows].Label = CrStr_rows_1;
     n = 0;
-    CrAppend(rows[nrows].Value, RTL_NUMBER_OF(rows[nrows].Value), &n, OROSI_VERSION_WSTR);
+    CrAppend(rows[nrows].Value, RTL_NUMBER_OF(rows[nrows].Value), &n, OROSI_VERSION_WSTR OROSI_STAGE_SUFFIX_WSTR);
     CrAppend(rows[nrows].Value, RTL_NUMBER_OF(rows[nrows].Value), &n, L" (");
     CrAppendUInt(rows[nrows].Value, RTL_NUMBER_OF(rows[nrows].Value), &n, Report->BuildNumber);
     CrAppend(rows[nrows].Value, RTL_NUMBER_OF(rows[nrows].Value), &n, L")");
