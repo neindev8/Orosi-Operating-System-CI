@@ -50,6 +50,11 @@ fn capacity_and_read() {
     let (r, _) = run(&[0xA8, 0, 0, 0, 0, 16, 0, 0, 0, 1, 0, 0], &disc());
     assert_eq!(r.read, Some((16, 1)));
     check(&[0x28, 0, 0, 0, 0x7f, 0xff, 0, 0, 1, 0], &disc(), Status::Check(Sense { key: 5, asc: 0x21, ascq: 0 }));
+    // A transfer of 2 GiB or more is refused instead of wrapping the length.
+    let big = Disc { blocks: u32::MAX, ..disc() };
+    check(&[0xA8, 0, 0, 0, 0, 0, 0x00, 0x20, 0x00, 0x00, 0, 0], &big, Status::Check(Sense { key: 5, asc: 0x24, ascq: 0 }));
+    let (r, _) = run(&[0xA8, 0, 0, 0, 0, 0, 0x00, 0x00, 0x00, 0x01, 0, 0], &Disc { blocks: u32::MAX, ..disc() });
+    assert_eq!(r.read, Some((0, 1)));
 }
 
 #[test]
