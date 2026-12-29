@@ -8,7 +8,10 @@
  * Leeway Build Identity (LBI), owner directive domain B. One allocated build
  * ATTEMPT; never reused, never derived from the NT compatibility version.
  * LBI_ALLOCATED 0 means no ledger allocation existed at configure time: the
- * strings then read "unallocated" and no sequence is fabricated.
+ * label and the lab field of BuildLab/BuildLabEx then read "unallocated" and
+ * no sequence is fabricated.
+ * LBI_BUILDLAB/LBI_BUILDLABEX are the NT-shaped strings (Orosi version, lab,
+ * stamp); LBI_BUILDLABLBI is the ledger label, the same as LBI_LABEL.
  * Grammar: sdk/tools/lbi/lbi_format.py; spec: shared/libernt/lbi/WS-B-LBI-SPEC.md.
  *
  * Usable from C, C++ and resource scripts (string macros only, plus integers).
@@ -32,6 +35,7 @@
 #define LBI_BUILDLAB_RC         "@LBI_BUILDLAB@\0"
 #define LBI_BUILDLABEX          "@LBI_BUILDLABEX@"
 #define LBI_BUILDLABEX_RC       "@LBI_BUILDLABEX@\0"
+#define LBI_BUILDLABLBI         "@LBI_BUILDLABLBI@"
 
 #define LBI_ATTEMPT_ID          "@LBI_ATTEMPT_ID@"
 #define LBI_SOURCE_COMMIT       "@LBI_SOURCE_COMMIT@"

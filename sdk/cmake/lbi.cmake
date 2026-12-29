@@ -12,9 +12,20 @@
 #   LBI_ALLOCATION_FILE     lbi-allocation.cmake written by sdk/tools/lbi/lbi_alloc.py
 #                           before configure (default: ${REACTOS_BINARY_DIR}/lbi-allocation.cmake).
 #                           Absent -> the build is UNALLOCATED: LBI_ALLOCATED 0, the identity
-#                           strings read "unallocated", no sequence is fabricated (fail-closed).
+#                           label and the lab field of BuildLab/BuildLabEx read "unallocated",
+#                           no sequence is fabricated (fail-closed).
 #   LBI_REQUIRE_ALLOCATION  ON makes an unallocated configure a fatal error (CI, lab, release).
+#   OROSI_BUILD_LAB         lab field of BuildLab/BuildLabEx, 1 to 32 of [a-z0-9_]
+#                           (empty: the allocated channel; unallocated builds always read
+#                           "unallocated" there).
 #   WINARCH, DBG, CMAKE_C_COMPILER_ID/VERSION, COMMIT_HASH (from version.cmake when present)
+#   OROSI_VERSION_STR, LIBERNT_LBI_BUILD_EFFECTIVE (from version.cmake)
+#
+# Strings
+#   BuildLabEx   <OROSI_VERSION_STR>.<arch><fre|chk>.<lab>.<yymmdd-hhmm>
+#   BuildLab     <first number of the cut>.<lab>.<yymmdd-hhmm>
+#   BuildLabLbi  the ledger label (LBI_LABEL)
+#   The stamp is the allocation stamp, else the configure time (UTC).
 #
 # Outputs
 #   ${REACTOS_BINARY_DIR}/sdk/include/reactos/lbi.h
@@ -40,6 +51,16 @@ if(NOT DEFINED LBI_MANIFEST_SCHEMA)
     set(LBI_MANIFEST_SCHEMA "lbi-provenance-manifest/1.0")
 endif()
 set(LBI_UNALLOCATED "unallocated")
+if(NOT DEFINED OROSI_VERSION_STR OR NOT DEFINED LIBERNT_LBI_BUILD_EFFECTIVE)
+    message(FATAL_ERROR "lbi.cmake needs OROSI_VERSION_STR and LIBERNT_LBI_BUILD_EFFECTIVE (version.cmake)")
+endif()
+set(OROSI_BUILD_LAB "" CACHE STRING "Lab field of BuildLab/BuildLabEx, [a-z0-9_] (empty: the LBI channel; unallocated builds read 'unallocated')")
+if(NOT OROSI_BUILD_LAB STREQUAL "")
+    string(LENGTH "${OROSI_BUILD_LAB}" _lbi_lab_length)
+    if(NOT OROSI_BUILD_LAB MATCHES "^[a-z0-9_]+$" OR _lbi_lab_length GREATER 32)
+        message(FATAL_ERROR "lbi.cmake: OROSI_BUILD_LAB '${OROSI_BUILD_LAB}' must be 1 to 32 of [a-z0-9_]")
+    endif()
+endif()
 
 # ---- arch / type from the configured tree ----------------------------------
 if(NOT DEFINED WINARCH)
@@ -111,8 +132,11 @@ if(EXISTS "${LBI_ALLOCATION_FILE}")
     endif()
     file(TO_CMAKE_PATH "${LBI_ALLOCATION_FILE}" LBI_ALLOCATION_SOURCE)
     set(LBI_LABEL      "${LBI_SEQUENCE}.${LBI_REVISION}.${LBI_ARCH}${LBI_TYPE}.${LBI_CHANNEL}.${LBI_STAMP}")
-    set(LBI_BUILDLAB   "${LBI_SEQUENCE}.${LBI_CHANNEL}.${LBI_STAMP}")
-    set(LBI_BUILDLABEX "${LBI_LABEL}")
+    set(LBI_LAB "${OROSI_BUILD_LAB}")
+    if(LBI_LAB STREQUAL "")
+        set(LBI_LAB "${LBI_CHANNEL}")
+    endif()
+    set(LBI_LAB_STAMP "${LBI_STAMP}")
 else()
     if(LBI_REQUIRE_ALLOCATION)
         message(FATAL_ERROR "lbi.cmake: no allocation file at ${LBI_ALLOCATION_FILE} and LBI_REQUIRE_ALLOCATION is ON; run sdk/tools/lbi/lbi_alloc.py --ledger ... before configure")
@@ -134,9 +158,18 @@ else()
     set(LBI_LEDGER_REF "")
     set(LBI_ALLOCATION_SOURCE "none")
     set(LBI_LABEL      "${LBI_UNALLOCATED}")
-    set(LBI_BUILDLAB   "${LBI_UNALLOCATED}")
-    set(LBI_BUILDLABEX "${LBI_UNALLOCATED}")
+    # Whatever OROSI_BUILD_LAB says, an unallocated build never carries a lab name.
+    set(LBI_LAB "${LBI_UNALLOCATED}")
+    string(TIMESTAMP LBI_LAB_STAMP "%y%m%d-%H%M" UTC)
 endif()
+# NT-shaped BuildLab/BuildLabEx: Orosi version, lab, stamp. The ledger label stays in BuildLabLbi.
+set(LBI_BUILD_NUMBER 0)
+if(LIBERNT_LBI_BUILD_EFFECTIVE MATCHES "^([0-9]+)")
+    set(LBI_BUILD_NUMBER "${CMAKE_MATCH_1}")
+endif()
+set(LBI_BUILDLAB    "${LBI_BUILD_NUMBER}.${LBI_LAB}.${LBI_LAB_STAMP}")
+set(LBI_BUILDLABEX  "${OROSI_VERSION_STR}.${LBI_ARCH}${LBI_TYPE}.${LBI_LAB}.${LBI_LAB_STAMP}")
+set(LBI_BUILDLABLBI "${LBI_LABEL}")
 # JSON safety for the two free-text fields (worker names and paths may carry odd characters)
 foreach(_v LBI_WORKER LBI_ALLOCATION_SOURCE)
     string(REPLACE "\\" "/" ${_v} "${${_v}}")
@@ -193,6 +226,7 @@ set(_lbi_json "{
   \"label\": \"${LBI_LABEL}\",
   \"buildlab\": \"${LBI_BUILDLAB}\",
   \"buildlabex\": \"${LBI_BUILDLABEX}\",
+  \"buildlablbi\": \"${LBI_BUILDLABLBI}\",
   \"attempt_id\": \"${LBI_ATTEMPT_ID}\",
   \"sequence\": ${LBI_SEQUENCE},
   \"revision\": ${LBI_REVISION},

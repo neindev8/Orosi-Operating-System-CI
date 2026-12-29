@@ -13,8 +13,8 @@ Needs git; the generator tests also need cmake (skipped when absent).
    allocations, strictly unique sequences, burnt numbers never reused),
    servicing re-spins, fail-closed behaviour without a reachable ledger
 3. identity persistence: the allocation record, the generated lbi.h, the generated
-   lbi.json and the BuildLab/BuildLabEx strings all carry the same identity;
-   an unallocated configure fabricates nothing
+   lbi.json and the BuildLab/BuildLabEx/BuildLabLbi strings all carry the same
+   identity; an unallocated configure fabricates nothing
 
 Set LBI_TEST_LEDGER=<git url> to run the parallel-uniqueness test against a real
 ledger as well (channel ldw_lab; the numbers it takes are burnt by design).
@@ -93,9 +93,30 @@ class TestGrammar(unittest.TestCase):
                     "20261104-36a2889.Clang_24.0.0", "nt10.0-044-2812-g4fadd7f", lbi_format.UNALLOCATED]:
             with self.assertRaises(lbi_format.LbiFormatError, msg=bad):
                 lbi_format.parse_label(bad)
-        for bad in ["20261104-36a2889.Clang_24.0.0", "20261106-4fadd7f.Clang_24.0.0", lbi_format.UNALLOCATED, ""]:
+        for bad in ["20261104-36a2889.Clang_24.0.0", "20261106-4fadd7f.Clang_24.0.0", lbi_format.UNALLOCATED, "",
+                    "1062.Leeway_main.261228-2330", "1062.leeway-main.261228-2330", "1062.leeway_main.261328-2330",
+                    "1062.30.leeway_main.261228-2330", "1062.%s.261228-2330" % ("c" * 33)]:
             with self.assertRaises(lbi_format.LbiFormatError, msg=bad):
                 lbi_format.parse_buildlab(bad)
+        for bad in ["", lbi_format.UNALLOCATED, "1042.1.amd64fre.ldw_dev.261107-0207", "5.0.1062.amd64fre.ldw_dev.261107-0207",
+                    "5.0.1062.30.amd64.ldw_dev.261107-0207", "5.0.1062.30.amd64fre.Ldw_dev.261107-0207",
+                    "5.0.1062.30.amd64fre.ldw_dev.261107-2507", "5.0.1062.30.1.amd64fre.ldw_dev.261107-0207",
+                    "26100.1.amd64fre.ge_release.240331-1435"]:
+            with self.assertRaises(lbi_format.LbiFormatError, msg=bad):
+                lbi_format.parse_buildlabex(bad)
+
+    def test_nt_shapes(self):
+        self.assertEqual(lbi_format.format_buildlabex("5.0.1062.30", "amd64", "fre", "leeway_main", "261228-2330"),
+                         "5.0.1062.30.amd64fre.leeway_main.261228-2330")
+        self.assertEqual(lbi_format.parse_buildlabex("5.0.1062.30.amd64fre.leeway_main.261228-2330"),
+                         dict(version="5.0.1062.30", arch="amd64", type="fre", lab="leeway_main", stamp="261228-2330"))
+        self.assertEqual(lbi_format.format_buildlab(1062, "leeway_main", "261228-2330"), "1062.leeway_main.261228-2330")
+        self.assertEqual(lbi_format.parse_buildlab("1062.unallocated.261228-2330"),
+                         dict(number=1062, lab="unallocated", stamp="261228-2330"))
+        self.assertEqual(lbi_format.parse_buildlabex("5.0.1062.30.x86chk.unallocated.261228-2330")["lab"], "unallocated")
+        for bad in ["", "Leeway", "leeway-main", "a" * 33]:
+            with self.assertRaises(lbi_format.LbiFormatError, msg=bad):
+                lbi_format.format_buildlab(1062, bad, "261228-2330")
 
     def test_channels(self):
         self.assertEqual(lbi_format.CHANNELS, ("ldw_dev", "ldw_ci", "ldw_lab", "ldw_rel"))
@@ -121,7 +142,11 @@ class TestGrammar(unittest.TestCase):
             self.assertEqual((p["sequence"], p["revision"], p["arch"], p["type"], p["channel"], p["stamp"]),
                              (seq, rev, arch, bt, ch, stamp))
             bl = lbi_format.format_buildlab(seq, ch, stamp)
-            self.assertEqual(lbi_format.parse_buildlab(bl), {"sequence": seq, "channel": ch, "stamp": stamp})
+            self.assertEqual(lbi_format.parse_buildlab(bl), {"number": seq, "lab": ch, "stamp": stamp})
+            version = "5.0.%d.%d" % (seq, rev)
+            bx = lbi_format.format_buildlabex(version, arch, bt, ch, stamp)
+            self.assertEqual(lbi_format.parse_buildlabex(bx),
+                             {"version": version, "arch": arch, "type": bt, "lab": ch, "stamp": stamp})
 
     def test_stamp_and_digest(self):
         self.assertEqual(lbi_format.stamp_from_iso("2026-11-07T02:07:00Z"), "261107-0207")
@@ -250,6 +275,10 @@ class TestAllocation(unittest.TestCase):
         print("\nreal ledger: sequences %d..%d" % (seqs[0], seqs[-1]), file=sys.stderr)
 
 
+VERSION = "5.0.1062.30"   # OROSI_VERSION_STR for an LBI_BUILD of 1062.30
+CUT = "1062.30"
+
+
 @unittest.skipUnless(shutil.which("cmake"), "cmake not on PATH")
 class TestGenerator(unittest.TestCase):
     """Runs sdk/cmake/lbi.cmake in script mode (-P) on an allocation and checks
@@ -272,6 +301,7 @@ class TestGenerator(unittest.TestCase):
                  "-DLBI_SOURCE_DIR=" + self.source,
                  "-DLBI_ALLOCATION_FILE=" + os.path.join(alloc_dir, "lbi-allocation.cmake"),
                  "-DWINARCH=amd64", "-DDBG=0", "-DCMAKE_C_COMPILER_ID=Clang", "-DCMAKE_C_COMPILER_VERSION=18.1.8",
+                 "-DOROSI_VERSION_STR=" + VERSION, "-DLIBERNT_LBI_BUILD_EFFECTIVE=" + CUT,
                  *extra, "-P", GEN])
         if expect_rc:
             self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -301,8 +331,9 @@ class TestGenerator(unittest.TestCase):
         # header <-> allocation
         self.assertEqual(self._macro(h, "LBI_ALLOCATED"), "1")
         self.assertEqual(self._macro(h, "LBI_LABEL"), rec["label"])
-        self.assertEqual(self._macro(h, "LBI_BUILDLABEX"), rec["label"])
-        self.assertEqual(self._macro(h, "LBI_BUILDLAB"), rec["buildlab"])
+        self.assertEqual(self._macro(h, "LBI_BUILDLABLBI"), rec["label"])
+        self.assertEqual(self._macro(h, "LBI_BUILDLABEX"), "%s.amd64fre.ldw_lab.%s" % (VERSION, rec["stamp"]))
+        self.assertEqual(self._macro(h, "LBI_BUILDLAB"), "1062.ldw_lab.%s" % rec["stamp"])
         self.assertEqual(int(self._macro(h, "LBI_SEQUENCE")), rec["sequence"])
         self.assertEqual(int(self._macro(h, "LBI_REVISION")), 1)
         self.assertEqual(self._macro(h, "LBI_ATTEMPT_ID"), rec["attempt_id"])
@@ -312,7 +343,8 @@ class TestGenerator(unittest.TestCase):
         self.assertEqual(self._macro(h, "LBI_LABEL_RC"), rec["label"] + "\\0")
         # json <-> header
         for k, mac in [("label", "LBI_LABEL"), ("attempt_id", "LBI_ATTEMPT_ID"), ("source_commit", "LBI_SOURCE_COMMIT"),
-                       ("inputs_digest", "LBI_INPUTS_DIGEST"), ("buildlab", "LBI_BUILDLAB"), ("manifest_ref", "LBI_MANIFEST_REF")]:
+                       ("inputs_digest", "LBI_INPUTS_DIGEST"), ("buildlab", "LBI_BUILDLAB"), ("manifest_ref", "LBI_MANIFEST_REF"),
+                       ("buildlabex", "LBI_BUILDLABEX"), ("buildlablbi", "LBI_BUILDLABLBI")]:
             self.assertEqual(str(j[k]), self._macro(h, mac), k)
         self.assertTrue(j["allocated"])
         self.assertEqual(j["sequence"], rec["sequence"])
@@ -322,6 +354,10 @@ class TestGenerator(unittest.TestCase):
         p = lbi_format.parse_label(j["label"])
         self.assertEqual((p["sequence"], p["revision"], p["arch"], p["type"], p["channel"]),
                          (rec["sequence"], 1, "amd64", "fre", "ldw_lab"))
+        # the NT strings parse back to the Orosi version, the channel as lab and the allocation stamp
+        self.assertEqual(lbi_format.parse_buildlabex(j["buildlabex"]),
+                         dict(version=VERSION, arch="amd64", type="fre", lab="ldw_lab", stamp=rec["stamp"]))
+        self.assertEqual(lbi_format.parse_buildlab(j["buildlab"]), dict(number=1062, lab="ldw_lab", stamp=rec["stamp"]))
         # the inputs digest is reproducible by the python reference implementation
         want = lbi_format.inputs_digest(self.commit, False, "amd64", "fre", "ldw_lab", "Clang", "18.1.8",
                                         j["config"], j["manifest_schema"])
@@ -337,15 +373,45 @@ class TestGenerator(unittest.TestCase):
         h3, j3 = self._generate(alloc3, os.path.join(self.tmp, "bin3"))
         self.assertEqual(int(self._macro(h3, "LBI_SEQUENCE")), rec["sequence"])
         self.assertEqual(int(self._macro(h3, "LBI_REVISION")), 2)
-        self.assertEqual(self._macro(h3, "LBI_BUILDLAB"), "%d.ldw_lab.261108-1000" % rec["sequence"])
-        self.assertEqual(self._macro(h3, "LBI_BUILDLABEX"), "%d.2.amd64fre.ldw_lab.261108-1000" % rec["sequence"])
+        self.assertEqual(self._macro(h3, "LBI_BUILDLAB"), "1062.ldw_lab.261108-1000")
+        self.assertEqual(self._macro(h3, "LBI_BUILDLABEX"), "%s.amd64fre.ldw_lab.261108-1000" % VERSION)
+        self.assertEqual(self._macro(h3, "LBI_BUILDLABLBI"), "%d.2.amd64fre.ldw_lab.261108-1000" % rec["sequence"])
+
+    def test_build_lab_override(self):
+        alloc, rec = self._alloc("lab")
+        h, j = self._generate(alloc, os.path.join(self.tmp, "bin8"), ["-DOROSI_BUILD_LAB=leeway_main"])
+        self.assertEqual(j["buildlabex"], "%s.amd64fre.leeway_main.%s" % (VERSION, rec["stamp"]))
+        self.assertEqual(j["buildlab"], "1062.leeway_main.%s" % rec["stamp"])
+        # the ledger label keeps the allocated channel
+        self.assertEqual(j["label"], rec["label"])
+        self.assertEqual(j["buildlablbi"], rec["label"])
+        self.assertEqual(j["channel"], "ldw_lab")
+        for bad in ("Leeway_main", "leeway-main", "leeway.main", "a" * 33):
+            r = self._generate(alloc, os.path.join(self.tmp, "bin9"), ["-DOROSI_BUILD_LAB=" + bad], expect_rc=1)
+            self.assertIn("OROSI_BUILD_LAB", r.stderr)
+
+    def test_generator_needs_version(self):
+        r = run(["cmake", "-DLBI_SCRIPT_MODE=1", "-DREACTOS_SOURCE_DIR=" + ROOT,
+                 "-DREACTOS_BINARY_DIR=" + os.path.join(self.tmp, "bin10"), "-DLBI_SOURCE_DIR=" + self.source,
+                 "-DWINARCH=amd64", "-DDBG=0", "-P", GEN])
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("OROSI_VERSION_STR", r.stderr)
 
     def test_generator_without_allocation_is_unallocated(self):
-        h, j = self._generate(os.path.join(self.tmp, "nowhere"), os.path.join(self.tmp, "bin4"))
+        # an unallocated build never shows a lab name, even when one is configured
+        h, j = self._generate(os.path.join(self.tmp, "nowhere"), os.path.join(self.tmp, "bin4"),
+                              ["-DOROSI_BUILD_LAB=leeway_main"])
         self.assertEqual(self._macro(h, "LBI_ALLOCATED"), "0")
         self.assertEqual(int(self._macro(h, "LBI_SEQUENCE")), 0)
-        for mac in ("LBI_LABEL", "LBI_BUILDLAB", "LBI_BUILDLABEX"):
+        for mac in ("LBI_LABEL", "LBI_BUILDLABLBI"):
             self.assertEqual(self._macro(h, mac), lbi_format.UNALLOCATED)
+        bx = lbi_format.parse_buildlabex(self._macro(h, "LBI_BUILDLABEX"))
+        bl = lbi_format.parse_buildlab(self._macro(h, "LBI_BUILDLAB"))
+        self.assertEqual((bx["version"], bx["lab"]), (VERSION, lbi_format.UNALLOCATED))
+        self.assertEqual((bl["number"], bl["lab"]), (1062, lbi_format.UNALLOCATED))
+        self.assertEqual(bx["stamp"], bl["stamp"])
+        self.assertEqual(j["buildlabex"], self._macro(h, "LBI_BUILDLABEX"))
+        self.assertEqual(j["buildlablbi"], lbi_format.UNALLOCATED)
         self.assertEqual(self._macro(h, "LBI_ATTEMPT_ID"), "")
         self.assertEqual(self._macro(h, "LBI_MANIFEST_REF"), "")
         self.assertEqual(self._macro(h, "LBI_SOURCE_COMMIT"), self.commit)

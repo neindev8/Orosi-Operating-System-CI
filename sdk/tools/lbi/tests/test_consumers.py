@@ -28,10 +28,13 @@ import lbi_format  # noqa: E402
 OLD_TAGGED = "20261106-nt10.0-044-2812-g4fadd7f.Clang_24.0.0"
 OLD_BARE_BASE = "20261104-36a2889.Clang_24.0.0"
 OLD_BARE_MAIN = "20261106-4fadd7f.Clang_24.0.0"
-NEW_BUILDLAB = "1042.ldw_dev.261107-0207"
-NEW_BUILDLABEX = "1042.1.amd64fre.ldw_dev.261107-0207"
-NEW_RESPIN = "1042.ldw_rel.261110-1200"
+NEW_BUILDLAB = "1062.leeway_main.261228-2330"
+NEW_BUILDLABEX = "5.0.1062.30.amd64fre.leeway_main.261228-2330"
+NEW_BUILDLABLBI = "1042.1.amd64fre.ldw_dev.261107-0207"   # ledger label, registry BuildLabLbi
+NEW_CHANNEL_LAB = "1062.ldw_rel.261110-1200"
 UNALLOCATED = lbi_format.UNALLOCATED
+UNALLOCATED_BUILDLAB = "1062.unallocated.261228-2330"
+UNALLOCATED_BUILDLABEX = "5.0.1062.30.amd64fre.unallocated.261228-2330"
 KERNEL_VERSION_STR = "0.4.17-amd64-dev"
 BUFFER_WCHARS = 256  # desktop.c BuildLabBuffer[256], sysdm szLab[256]
 
@@ -88,12 +91,14 @@ class TestTransformingReaders(unittest.TestCase):
         self.assertEqual(sysdm_build_line(OLD_BARE_MAIN), " 4fadd7f.Clang-24.0.0-amd64")
 
     def test_new_buildlab_degrades_to_readable_text(self):
-        self.assertEqual(sysdm_build_line(NEW_BUILDLAB), " 1042.ldw-dev.261107-0207-amd64")
-        self.assertEqual(sysdm_build_line(NEW_RESPIN), " 1042.ldw-rel.261110-1200-amd64")
-        self.assertEqual(sysdm_build_line(NEW_BUILDLABEX), " 1042.1.amd64fre.ldw-dev.261107-0207-amd64")
+        self.assertEqual(sysdm_build_line(NEW_BUILDLAB), " 1062.leeway-main.261228-2330-amd64")
+        self.assertEqual(sysdm_build_line(NEW_CHANNEL_LAB), " 1062.ldw-rel.261110-1200-amd64")
+        self.assertEqual(sysdm_build_line(NEW_BUILDLABEX), " 5.0.1062.30.amd64fre.leeway-main.261228-2330-amd64")
+        self.assertEqual(sysdm_build_line(NEW_BUILDLABLBI), " 1042.1.amd64fre.ldw-dev.261107-0207-amd64")
 
     def test_unallocated_and_empty(self):
         self.assertEqual(sysdm_build_line(UNALLOCATED), " unallocated-amd64")
+        self.assertEqual(sysdm_build_line(UNALLOCATED_BUILDLAB), " 1062.unallocated.261228-2330-amd64")
         self.assertEqual(sysdm_build_line(""), " -amd64")
 
     def test_every_grammar_label_fits_and_survives(self):
@@ -111,6 +116,9 @@ class TestTransformingReaders(unittest.TestCase):
             lx = lbi_format.format_label(rnd.randint(1, 9999999), rnd.randint(1, 99999), rnd.choice(lbi_format.ARCHES),
                                          rnd.choice(lbi_format.TYPES), ch, stamp)
             hide_hash_and_date(lx)
+            bx = lbi_format.format_buildlabex("5.0.%d.%d" % (rnd.randint(1, 9999999), rnd.randint(0, 99999)),
+                                              rnd.choice(lbi_format.ARCHES), rnd.choice(lbi_format.TYPES), ch, stamp)
+            hide_hash_and_date(bx)
 
 
 class TestRawReaders(unittest.TestCase):
@@ -120,17 +128,22 @@ class TestRawReaders(unittest.TestCase):
 
     def test_bounded_printable_ascii(self):
         longest_label = lbi_format.format_label(9999999, 99999, "riscv64", "chk", "z" * 32, "991231-2359")
-        longest_buildlab = lbi_format.format_buildlab(9999999, "z" * 32, "991231-2359")
-        for s in (longest_label, longest_buildlab, NEW_BUILDLAB, NEW_BUILDLABEX, UNALLOCATED):
+        longest_buildlab = lbi_format.format_buildlab(9999999999, "z" * 32, "991231-2359")
+        longest_buildlabex = lbi_format.format_buildlabex("9999999999.9999999999.9999999999.9999999999",
+                                                          "riscv64", "chk", "z" * 32, "991231-2359")
+        for s in (longest_label, longest_buildlab, longest_buildlabex, NEW_BUILDLAB, NEW_BUILDLABEX,
+                  NEW_BUILDLABLBI, UNALLOCATED, UNALLOCATED_BUILDLAB, UNALLOCATED_BUILDLABEX):
             self.assertLess(len(s), 128)
             self.assertTrue(all(32 < ord(c) < 127 for c in s), s)
             self.assertNotIn(" ", s)
         self.assertEqual(len(longest_label), 69)
+        # cmsysini.c converts each string into a WCHAR Buffer[128]
+        self.assertLess(len(longest_buildlabex), 128)
 
     def test_kdinfo_line_shape(self):
         # ntoskrnl/kd/kdinfo.c prints "build=%s\nbuildlabex=%s\n" into a bounded text buffer;
         # neither value can contain a newline or a '=' that would break the key=value dump.
-        for s in (NEW_BUILDLAB, NEW_BUILDLABEX, UNALLOCATED):
+        for s in (NEW_BUILDLAB, NEW_BUILDLABEX, NEW_BUILDLABLBI, UNALLOCATED, UNALLOCATED_BUILDLABEX):
             self.assertNotIn("\n", s)
             self.assertNotIn("=", s)
 

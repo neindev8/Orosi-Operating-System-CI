@@ -9,6 +9,8 @@
 /* INCLUDES *******************************************************************/
 
 #include "ntoskrnl.h"
+#include <reactos/buildno.h>
+#include <reactos/lbi.h>
 #define NDEBUG
 #include "debug.h"
 
@@ -2695,6 +2697,7 @@ CmpSetVersionDataInKey(
     HANDLE CurrentVersionKeyHandle = NULL;
     WCHAR Buffer[128]; // Buffer large enough to contain a full ULONG in decimal
                        // representation, and the full 'CurrentType' string.
+    ULONG Prerelease = OROSI_PRERELEASE;
 
     /*
      * Open the 'HKLM\Software\Microsoft\Windows NT\CurrentVersion' key
@@ -2856,6 +2859,38 @@ CmpSetVersionDataInKey(
                       ValueData.Buffer,
                       ValueData.Length + sizeof(WCHAR));
     }
+
+    /* Set the 'BuildLabLbi' value: the LBI ledger label of this build */
+    RtlInitUnicodeString(&ValueName, L"BuildLabLbi");
+    RtlInitAnsiString(&TempString, LBI_BUILDLABLBI);
+    Status = RtlAnsiStringToUnicodeString(&ValueData, &TempString, FALSE);
+    if (NT_SUCCESS(Status))
+    {
+        NtSetValueKey(CurrentVersionKeyHandle,
+                      &ValueName,
+                      0,
+                      REG_SZ,
+                      ValueData.Buffer,
+                      ValueData.Length + sizeof(WCHAR));
+    }
+
+    /* Set the 'OrosiStage' and 'OrosiPrerelease' values (empty stage: release) */
+    RtlInitUnicodeString(&ValueName, L"OrosiStage");
+    RtlInitUnicodeString(&ValueData, OROSI_STAGE_WSTR);
+    NtSetValueKey(CurrentVersionKeyHandle,
+                  &ValueName,
+                  0,
+                  REG_SZ,
+                  ValueData.Buffer,
+                  ValueData.Length + sizeof(WCHAR));
+
+    RtlInitUnicodeString(&ValueName, L"OrosiPrerelease");
+    NtSetValueKey(CurrentVersionKeyHandle,
+                  &ValueName,
+                  0,
+                  REG_DWORD,
+                  &Prerelease,
+                  sizeof(Prerelease));
 
     /* Set the 'CurrentType' value */
     RtlInitUnicodeString(&ValueName, L"CurrentType");

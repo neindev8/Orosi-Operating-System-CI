@@ -17,8 +17,14 @@ the tests and any diagnostic parser must agree with it.
     channel  = LOALPHA *31( LOALPHA / DIGIT / "_" )
     stamp    = 6DIGIT "-" 4DIGIT    ; yymmdd-hhmm, UTC
 
-    buildlab = seq "." channel "." stamp        ; NT BuildLab shape
-    buildlabex = label                           ; NT BuildLabEx shape
+    lab        = 1*32( LOALPHA / DIGIT / "_" )  ; OROSI_BUILD_LAB, else the channel
+    version    = 1*10DIGIT 3( "." 1*10DIGIT )   ; OROSI_VERSION_STR, 5.0.<cut>
+    buildlab   = 1*10DIGIT "." lab "." stamp    ; NT BuildLab shape, first number of the cut
+    buildlabex = version "." arch type "." lab "." stamp   ; NT BuildLabEx shape
+    buildlablbi = label                         ; registry BuildLabLbi
+
+An unallocated build has the lab "unallocated" and the configure time as stamp
+in BuildLab/BuildLabEx, and the bare word "unallocated" as label.
 """
 import hashlib
 import json
@@ -35,7 +41,13 @@ _LABEL_RE = re.compile(
     r"(?P<channel>[a-z][a-z0-9_]{0,31})\."
     r"(?P<stamp>\d{6}-\d{4})$")
 _BUILDLAB_RE = re.compile(
-    r"^(?P<seq>\d{1,7})\.(?P<channel>[a-z][a-z0-9_]{0,31})\.(?P<stamp>\d{6}-\d{4})$")
+    r"^(?P<number>\d{1,10})\.(?P<lab>[a-z0-9_]{1,32})\.(?P<stamp>\d{6}-\d{4})$")
+_BUILDLABEX_RE = re.compile(
+    r"^(?P<version>\d{1,10}(?:\.\d{1,10}){3})\."
+    r"(?P<arch>amd64|x86|arm64|riscv64|ppc)(?P<type>fre|chk)\."
+    r"(?P<lab>[a-z0-9_]{1,32})\.(?P<stamp>\d{6}-\d{4})$")
+_LAB_RE = re.compile(r"^[a-z0-9_]{1,32}$")
+_VERSION_RE = re.compile(r"^\d{1,10}(?:\.\d{1,10}){3}$")
 _STAMP_RE = re.compile(r"^(\d{2})(\d{2})(\d{2})-(\d{2})(\d{2})$")
 
 
@@ -68,10 +80,27 @@ def format_label(seq, rev, arch, btype, channel, stamp):
     return "%d.%d.%s%s.%s.%s" % (seq, rev, arch, btype, channel, stamp)
 
 
-def format_buildlab(seq, channel, stamp):
-    """BuildLab-shaped string, e.g. 1042.ldw_dev.261107-0207"""
-    validate_fields(seq, 0, ARCHES[0], TYPES[0], channel, stamp)
-    return "%d.%s.%s" % (seq, channel, stamp)
+def validate_lab(lab):
+    if not _LAB_RE.match(lab or ""):
+        raise LbiFormatError("bad lab: %r" % (lab,))
+
+
+def format_buildlab(number, lab, stamp):
+    """BuildLab-shaped string, e.g. 1062.leeway_main.261228-2330"""
+    if not (isinstance(number, int) and 0 <= number <= 9999999999):
+        raise LbiFormatError("build number out of range: %r" % (number,))
+    validate_lab(lab)
+    validate_fields(0, 0, ARCHES[0], TYPES[0], "a", stamp)
+    return "%d.%s.%s" % (number, lab, stamp)
+
+
+def format_buildlabex(version, arch, btype, lab, stamp):
+    """BuildLabEx-shaped string, e.g. 5.0.1062.30.amd64fre.leeway_main.261228-2330"""
+    if not _VERSION_RE.match(version or ""):
+        raise LbiFormatError("bad version: %r" % (version,))
+    validate_lab(lab)
+    validate_fields(0, 0, arch, btype, "a", stamp)
+    return "%s.%s%s.%s.%s" % (version, arch, btype, lab, stamp)
 
 
 def parse_label(text):
@@ -98,7 +127,17 @@ def parse_buildlab(text):
     m = _BUILDLAB_RE.match(text or "")
     if not m:
         raise LbiFormatError("not an LBI BuildLab: %r" % (text,))
-    return {"sequence": int(m.group("seq")), "channel": m.group("channel"), "stamp": m.group("stamp")}
+    validate_fields(0, 0, ARCHES[0], TYPES[0], "a", m.group("stamp"))
+    return {"number": int(m.group("number")), "lab": m.group("lab"), "stamp": m.group("stamp")}
+
+
+def parse_buildlabex(text):
+    m = _BUILDLABEX_RE.match(text or "")
+    if not m:
+        raise LbiFormatError("not an LBI BuildLabEx: %r" % (text,))
+    validate_fields(0, 0, m.group("arch"), m.group("type"), "a", m.group("stamp"))
+    return {"version": m.group("version"), "arch": m.group("arch"), "type": m.group("type"),
+            "lab": m.group("lab"), "stamp": m.group("stamp")}
 
 
 def stamp_from_iso(iso_utc):
