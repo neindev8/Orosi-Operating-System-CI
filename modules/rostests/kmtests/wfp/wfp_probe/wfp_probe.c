@@ -539,6 +539,24 @@ CaseReceiveInject(VOID)
 
 /* ------------------------------------------------------------------ plumbing */
 
+/* Windows refuses a callout with no notify function: every registration in the first run of this
+   probe failed with FWP_E_NULL_POINTER and nothing was measured. It is called when a filter that
+   uses the callout is added or removed, and a probe has nothing to do with either. */
+static
+NTSTATUS
+NTAPI
+ProbeNotify(
+    _In_ FWPS_CALLOUT_NOTIFY_TYPE NotifyType,
+    _In_ const GUID *FilterKey,
+    _Inout_ FWPS_FILTER3 *Filter)
+{
+    UNREFERENCED_PARAMETER(NotifyType);
+    UNREFERENCED_PARAMETER(FilterKey);
+    UNREFERENCED_PARAMETER(Filter);
+
+    return STATUS_SUCCESS;
+}
+
 static
 NTSTATUS
 AddCallout(
@@ -555,10 +573,11 @@ AddCallout(
     RtlZeroMemory(&Callout, sizeof(Callout));
     Callout.calloutKey = *CalloutKey;
     Callout.classifyFn = ClassifyFn;
-    Callout.notifyFn = NULL;
+    Callout.notifyFn = ProbeNotify;
     Status = FwpsCalloutRegister3(DeviceObject, &Callout, CalloutId);
     if (!NT_SUCCESS(Status))
     {
+        trace("PROBE: FwpsCalloutRegister3 refused the callout: %08lx\n", Status);
         return Status;
     }
 
