@@ -21,6 +21,7 @@
 #define COBJMACROS
 
 #include <stdarg.h>
+#include <stdlib.h>
 
 #include "windef.h"
 #include "winbase.h"
@@ -219,4 +220,86 @@ done:
     VariantClear( &startup_info );
     TRACE( "ret %#lx\n", ret );
     return ret;
+}
+
+/* Win32_Process.Terminate(uint32 Reason): ends the process of this instance, with Reason as
+   its exit code. ReturnValue: 0 success, 2 access denied, 8 unknown failure, 9 path not found */
+static UINT32 terminate_process( const WCHAR *handle, UINT32 reason )
+{
+    WCHAR *end;
+    HANDLE process;
+    UINT32 error = 0;
+    DWORD id;
+
+    id = wcstoul( handle, &end, 10 );
+    if (!*handle || *end) return 9;
+
+    if (!(process = OpenProcess( PROCESS_TERMINATE, FALSE, id )))
+        error = GetLastError() == ERROR_ACCESS_DENIED ? 2 : 9;
+    else
+    {
+        if (!TerminateProcess( process, reason ))
+            error = GetLastError() == ERROR_ACCESS_DENIED ? 2 : 8;
+        CloseHandle( process );
+    }
+    TRACE( "process %lu reason %u error %u\n", id, reason, error );
+    return error;
+}
+
+HRESULT process_terminate( IWbemClassObject *obj, IWbemContext *context, IWbemClassObject *in, IWbemClassObject **out )
+{
+    IWbemClassObject *sig, *out_params = NULL;
+    VARIANT handle, reason, retval;
+    HRESULT hr;
+
+    TRACE( "%p, %p, %p, %p\n", obj, context, in, out );
+
+    if (out) *out = NULL;
+
+    VariantInit( &handle );
+    hr = IWbemClassObject_Get( obj, L"Handle", 0, &handle, NULL, NULL );
+    if (hr != S_OK) return hr;
+    if (V_VT( &handle ) != VT_BSTR)
+    {
+        VariantClear( &handle );
+        return WBEM_E_INVALID_PARAMETER;
+    }
+
+    /* Reason is optional: without it the exit code is 0 */
+    VariantInit( &reason );
+    if (in && IWbemClassObject_Get( in, L"Reason", 0, &reason, NULL, NULL ) == S_OK &&
+        V_VT( &reason ) != VT_NULL && V_VT( &reason ) != VT_EMPTY &&
+        VariantChangeType( &reason, &reason, 0, VT_UI4 ) != S_OK)
+    {
+        VariantClear( &reason );
+        VariantClear( &handle );
+        return WBEM_E_INVALID_PARAMETER;
+    }
+
+    hr = create_signature( WBEMPROX_NAMESPACE_CIMV2, L"Win32_Process", L"Terminate", PARAM_OUT, &sig );
+    if (hr != S_OK) goto done;
+    if (out && (hr = IWbemClassObject_SpawnInstance( sig, 0, &out_params )) != S_OK)
+    {
+        IWbemClassObject_Release( sig );
+        goto done;
+    }
+
+    V_VT( &retval ) = VT_UI4;
+    V_UI4( &retval ) = terminate_process( V_BSTR( &handle ), V_VT( &reason ) == VT_UI4 ? V_UI4( &reason ) : 0 );
+
+    if (out_params)
+        hr = IWbemClassObject_Put( out_params, L"ReturnValue", 0, &retval, CIM_UINT32 );
+    if (hr == S_OK && out)
+    {
+        *out = out_params;
+        IWbemClassObject_AddRef( out_params );
+    }
+    if (out_params) IWbemClassObject_Release( out_params );
+    IWbemClassObject_Release( sig );
+
+done:
+    VariantClear( &reason );
+    VariantClear( &handle );
+    TRACE( "ret %#lx\n", hr );
+    return hr;
 }
