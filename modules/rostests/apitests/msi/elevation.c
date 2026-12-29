@@ -119,6 +119,10 @@ START_TEST(elevation)
            "MsiRunningElevated: expected %d\n", elevated);
         ok(property_is_set(package, L"MsiTrueAdminUser") == true_admin,
            "MsiTrueAdminUser: expected %d\n", true_admin);
+        ok(property_is_set(package, L"AdminUser") == elevated,
+           "AdminUser: expected %d\n", elevated);
+        ok(property_is_set(package, L"Privileged") == elevated,
+           "Privileged: expected %d\n", elevated);
         MsiCloseHandle(package);
     }
     DeleteFileW(path);
