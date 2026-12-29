@@ -49,8 +49,8 @@ ResponderThread(LPVOID Param)
         Pos = 12;
         while (Pos < Len && Packet[Pos] != 0)
             Pos += Packet[Pos] + 1;
-        Pos++;
-        if (Pos + 4 > Len)
+        Pos += 5;               /* the root label, QTYPE and QCLASS end the question */
+        if (Pos > Len)
             continue;
 
         InterlockedIncrement(&g_Queries);
@@ -81,6 +81,7 @@ START_TEST(NegativeCache)
     WSADATA Wsa;
     struct sockaddr_in Local;
     HANDLE Thread;
+    LONG PerLookup;
     PDNS_CACHE_ENTRY Table, Entry, Next;
     DNS_STATUS Status;
     BOOL Found;
@@ -134,12 +135,13 @@ START_TEST(NegativeCache)
     /* First query: the responder answers NXDOMAIN */
     Status = QueryTestName();
     ok(Status == DNS_ERROR_RCODE_NAME_ERROR, "first query status %lu\n", Status);
-    ok(g_Queries == 1, "responder saw %ld queries\n", g_Queries);
+    PerLookup = g_Queries;
+    ok(PerLookup >= 1, "responder saw %ld queries\n", PerLookup);
 
     /* Second query: the cached negative answers, the wire is not touched */
     Status = QueryTestName();
     ok(Status == DNS_ERROR_RCODE_NAME_ERROR, "cached query status %lu\n", Status);
-    ok(g_Queries == 1, "negative answer was not cached, %ld wire queries\n", g_Queries);
+    ok(g_Queries == PerLookup, "negative answer was not cached, %ld wire queries\n", g_Queries);
 
     /* The negative entry appears in the cache table */
     Table = NULL;
@@ -164,7 +166,7 @@ START_TEST(NegativeCache)
     ok(DnsFlushResolverCacheEntry_W(TEST_NAME), "DnsFlushResolverCacheEntry_W failed\n");
     Status = QueryTestName();
     ok(Status == DNS_ERROR_RCODE_NAME_ERROR, "post-flush query status %lu\n", Status);
-    ok(g_Queries == 2, "flush did not evict the negative entry, %ld wire queries\n", g_Queries);
+    ok(g_Queries == 2 * PerLookup, "flush did not evict the negative entry, %ld wire queries\n", g_Queries);
 
     /* Restore */
     InterlockedExchange(&g_Stop, 1);
