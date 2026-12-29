@@ -1,5 +1,6 @@
 add_executable(drvstore_apitest
     drvstore.c
+    missingfile.c
     signature.c
     verifyinffile.c
     testlist.c
