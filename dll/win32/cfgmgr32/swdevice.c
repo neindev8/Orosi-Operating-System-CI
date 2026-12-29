@@ -20,8 +20,11 @@ WINE_DEFAULT_DEBUG_CHANNEL(cfgmgr);
  * the creation callback rather than the return value, and they wait for it
  * before using the device, so this must create the node for real.
  */
+#define SW_DEVICE_HANDLE_SIGNATURE 0x53574456 /* "SWDV" */
+
 typedef struct _SW_DEVICE_HANDLE
 {
+    ULONG Signature;
     DEVINST DevInst;
     SW_DEVICE_LIFETIME Lifetime;
     WCHAR InstanceId[MAX_DEVICE_ID_LEN];
@@ -204,6 +207,14 @@ SwDeviceCreate(
         return hr;
     }
 
+    /*
+     * The properties below are the creation structure's own, and a device is
+     * still the device the caller asked for without its description or
+     * location, so a failure to write one is logged by the call that failed
+     * and does not undo the device. Properties the caller passes separately
+     * are different: it asked for those by key and will read them back, so
+     * one that cannot be set undoes the device instead.
+     */
     if (pCreateInfo->pszzCompatibleIds != NULL)
     {
         CM_Set_DevNode_Registry_PropertyW(DevInst, CM_DRP_COMPATIBLEIDS,
@@ -271,21 +282,25 @@ SwDeviceCreate(
      * handle has something it must close, and a failed return would tell it
      * otherwise.
      */
-    if (pCreateInfo->CapabilityFlags & SWDeviceCapabilitiesDriverRequired)
+    /*
+     * Every software device is enumerated, whether or not it asks for a
+     * driver: the node is created as a phantom and started here, and a node
+     * that is never started stays a phantom, which means nothing is ever
+     * matched to it and a caller waits for a device that cannot arrive.
+     * SWDeviceCapabilitiesDriverRequired says only whether ending up without
+     * a driver counts as a failure, not whether the device exists.
+     *
+     * Windows reports success to the callback either way, so the caller is
+     * told the same here. A caller that needs to know whether a driver took
+     * the device asks the device, not this call.
+     */
+    cr = CM_Setup_DevNode(DevInst, CM_SETUP_DEVNODE_READY);
+    if (cr != CR_SUCCESS)
     {
-        cr = CM_Setup_DevNode(DevInst, CM_SETUP_DEVNODE_READY);
-        if (cr != CR_SUCCESS)
-        {
-            /*
-             * The node exists either way, and Windows reports success here
-             * even when nothing bound to it, so the caller is told the same.
-             * A caller that needs to know whether a driver took the device
-             * asks the device, not this call.
-             */
-            WARN("no driver started for %s: 0x%lx\n", debugstr_w(InstanceId), cr);
-        }
+        WARN("%s was created but not started: 0x%lx\n", debugstr_w(InstanceId), cr);
     }
 
+    Device->Signature = SW_DEVICE_HANDLE_SIGNATURE;
     Device->Callback = pCallback;
     Device->CallbackContext = pContext;
     Device->CreateResult = S_OK;
@@ -326,8 +341,12 @@ SwDeviceClose(
 
     TRACE("SwDeviceClose(%p)\n", hSwDevice);
 
-    if (Device == NULL)
+    /* A handle that was already closed, or was never one, is refused rather
+     * than taken apart. */
+    if (Device == NULL || Device->Signature != SW_DEVICE_HANDLE_SIGNATURE)
         return;
+
+    Device->Signature = 0;
 
     /* The callback was handed this handle; it must finish with it before the
      * handle goes away. */
@@ -368,7 +387,7 @@ SwDeviceSetLifetime(
 
     TRACE("SwDeviceSetLifetime(%p %u)\n", hSwDevice, Lifetime);
 
-    if (Device == NULL)
+    if (Device == NULL || Device->Signature != SW_DEVICE_HANDLE_SIGNATURE)
         return E_HANDLE;
 
     if (Lifetime >= SWDeviceLifetimeMax)
@@ -394,7 +413,7 @@ SwDeviceGetLifetime(
     if (pLifetime == NULL)
         return E_POINTER;
 
-    if (Device == NULL)
+    if (Device == NULL || Device->Signature != SW_DEVICE_HANDLE_SIGNATURE)
         return E_HANDLE;
 
     *pLifetime = Device->Lifetime;
