@@ -16,21 +16,25 @@ PnpLockdown=1
 %Device%=Fixture,ROOT\KMTESTFILTERREQ
 %Device%=Fixture,KMTEST\FILTERREQCHILD
 %NullDevice%=NullFixture,KMTEST\FILTERREQNULL
+%OemDevice%=OemFixture,KMTEST\FILTERREQOEM
 
 [Models.NTamd64]
 %Device%=Fixture,ROOT\KMTESTFILTERREQ
 %Device%=Fixture,KMTEST\FILTERREQCHILD
 %NullDevice%=NullFixture,KMTEST\FILTERREQNULL
+%OemDevice%=OemFixture,KMTEST\FILTERREQOEM
 
 [Models.NTarm64]
 %Device%=Fixture,ROOT\KMTESTFILTERREQ
 %Device%=Fixture,KMTEST\FILTERREQCHILD
 %NullDevice%=NullFixture,KMTEST\FILTERREQNULL
+%OemDevice%=OemFixture,KMTEST\FILTERREQOEM
 
 [Models.NTriscv64]
 %Device%=Fixture,ROOT\KMTESTFILTERREQ
 %Device%=Fixture,KMTEST\FILTERREQCHILD
 %NullDevice%=NullFixture,KMTEST\FILTERREQNULL
+%OemDevice%=OemFixture,KMTEST\FILTERREQOEM
 
 [Fixture.NT]
 CopyFiles=DriverCopy
@@ -42,6 +46,18 @@ AddService=KmtestFilterReq,0x2,FixtureService
 
 [NullFixture.NT.Services]
 AddService=,0x2
+
+[OemFixture.NT]
+
+[OemFixture.NT.Services]
+AddService=KmtestFilterReqOem,0x2,OemService
+
+[OemService]
+DisplayName=%OemDevice%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\null.sys
 
 [FixtureService]
 DisplayName=%Device%
@@ -66,4 +82,5 @@ iofilterrequirements_drv.sys=1
 Provider="Orosi kernel tests"
 Device="Kmtest filter requirements fixture"
 NullDevice="Kmtest null driver child"
+OemDevice="Kmtest staged-only service child"
 Disk="Kmtest driver package"

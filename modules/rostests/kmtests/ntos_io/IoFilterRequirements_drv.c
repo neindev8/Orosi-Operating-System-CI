@@ -70,6 +70,8 @@ static const WCHAR ChildHardwareIds[] = L"KMTEST\\FILTERREQCHILD\0";
 static const WCHAR ChildInstanceId[] = L"0";
 static const WCHAR NullDeviceId[] = L"KMTEST\\FILTERREQNULL";
 static const WCHAR NullHardwareIds[] = L"KMTEST\\FILTERREQNULL\0";
+static const WCHAR OemDeviceId[] = L"KMTEST\\FILTERREQOEM";
+static const WCHAR OemHardwareIds[] = L"KMTEST\\FILTERREQOEM\0";
 static const WCHAR ChildDescription[] = L"Kmtest filter requirements child";
 
 static VOID Record(PCWSTR Name, ULONG Value)
@@ -643,11 +645,17 @@ static NTSTATUS ChildPdoQueryId(PTEST_EXTENSION Extension, PIRP Irp, BUS_QUERY_I
     switch (Type)
     {
         case BusQueryDeviceID:
-            Id = Extension->Null ? CopyString(NullDeviceId, sizeof(NullDeviceId)) : CopyString(ChildDeviceId, sizeof(ChildDeviceId));
+            if (Extension->Null && Requested(L"OemId"))
+                Id = CopyString(OemDeviceId, sizeof(OemDeviceId));
+            else
+                Id = Extension->Null ? CopyString(NullDeviceId, sizeof(NullDeviceId)) : CopyString(ChildDeviceId, sizeof(ChildDeviceId));
             break;
         case BusQueryHardwareIDs:
-            Id = Extension->Null ? CopyString(NullHardwareIds, sizeof(NullHardwareIds)) :
-                                   CopyString(ChildHardwareIds, sizeof(ChildHardwareIds));
+            if (Extension->Null && Requested(L"OemId"))
+                Id = CopyString(OemHardwareIds, sizeof(OemHardwareIds));
+            else
+                Id = Extension->Null ? CopyString(NullHardwareIds, sizeof(NullHardwareIds)) :
+                                       CopyString(ChildHardwareIds, sizeof(ChildHardwareIds));
             break;
         case BusQueryInstanceID:
             Id = CopyString(ChildInstanceId, sizeof(ChildInstanceId));

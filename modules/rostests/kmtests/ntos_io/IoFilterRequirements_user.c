@@ -32,6 +32,8 @@ static const WCHAR BusHardwareIds[] = L"ROOT\\KMTESTFILTERREQ\0";
 static const WCHAR ChildHardwareIds[] = L"KMTEST\\FILTERREQCHILD\0";
 static const WCHAR ChildInstance[] = L"KMTEST\\FILTERREQCHILD\\0";
 static const WCHAR NullDeviceId[] = L"KMTEST\\FILTERREQNULL\\";
+static const WCHAR OemDeviceId[] = L"KMTEST\\FILTERREQOEM\\";
+static const WCHAR OemServiceKey[] = L"SYSTEM\\CurrentControlSet\\Services\\KmtestFilterReqOem";
 static const WCHAR ServiceKey[] = L"SYSTEM\\CurrentControlSet\\Services\\KmtestFilterReq";
 static const PCWSTR Values[] = { L"FilterInformationIsList", L"FilterReportedMagic", L"FilterBusKeptList", L"StartPrivateMask",
                                  L"StartCount", L"StopSeen", L"RestartPrivateMask", L"EjectChild", L"EjectAfterRemove",
@@ -43,7 +45,7 @@ static const PCWSTR Values[] = { L"FilterInformationIsList", L"FilterReportedMag
                                  L"HoldQueryRemoves", L"HoldCancels", L"HoldCompletes", L"HoldReregistered",
                                  L"NoRequirements", L"NoListFilterSeen", L"NoListStartMask", L"NoListRestartMask",
                                  L"NoListEmpty", L"EarlyInterface", L"EarlyArrivals", L"EarlyEnableStatus",
-                                 L"EarlyArrivalInAddDevice", L"EarlyArrivalBeforeStart" };
+                                 L"EarlyArrivalInAddDevice", L"EarlyArrivalBeforeStart", L"OemId" };
 
 static BOOL FixtureInf(PWSTR InfPath, DWORD Count)
 {
@@ -1141,6 +1143,50 @@ static VOID CheckNullChild(DEVINST Bus)
         RemoveInstance(Instance);
 }
 
+/* A child matched by the driver database of a staged package whose service no install created is still installed */
+static VOID CheckOemChild(DEVINST Bus)
+{
+    WCHAR Instance[MAX_DEVICE_ID_LEN];
+    DEVINST Child;
+    HKEY Key;
+    BOOL Found = FALSE;
+    DWORD Start;
+
+    SetRequest(L"OemId", 1);
+    SetRequest(L"NullChild", 1);
+    ok_once(CM_Reenumerate_DevNode(Bus, CM_REENUMERATE_SYNCHRONOUS), (ULONG)CR_SUCCESS);
+
+    Start = GetTickCount();
+    do
+    {
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, OemServiceKey, 0, KEY_QUERY_VALUE, &Key) == ERROR_SUCCESS)
+        {
+            RegCloseKey(Key);
+            Found = TRUE;
+        }
+        else
+        {
+            Sleep(50);
+        }
+    } while (!Found && GetTickCount() - Start < 10000);
+    ok(Found, "The service of the staged-only child was not created\n");
+    ok_once(CMP_WaitNoPendingInstallEvents(5000), (ULONG)WAIT_OBJECT_0);
+
+    SetRequest(L"NullChild", 0);
+    SetRequest(L"OemId", 0);
+    ok_once(CM_Reenumerate_DevNode(Bus, CM_REENUMERATE_SYNCHRONOUS), (ULONG)CR_SUCCESS);
+    for (Child = 0, Found = CM_Get_Child(&Child, Bus, 0) == CR_SUCCESS; Found;
+         Found = CM_Get_Sibling(&Child, Child, 0) == CR_SUCCESS)
+    {
+        if (CM_Get_Device_IDW(Child, Instance, RTL_NUMBER_OF(Instance), 0) == CR_SUCCESS &&
+            !_wcsnicmp(Instance, OemDeviceId, wcslen(OemDeviceId)))
+        {
+            RemoveInstance(Instance);
+        }
+    }
+    RegDeleteKeyW(HKEY_LOCAL_MACHINE, OemServiceKey);
+}
+
 static BOOL WaitValue(PCWSTR Name, DWORD Timeout)
 {
     DWORD Start = GetTickCount(), Value;
@@ -1239,6 +1285,7 @@ static VOID RunFixture(HDEVINFO Devices, PSP_DEVINFO_DATA Device, PCWSTR InfPath
         CheckOccupiedMemory(Device->DevInst);
         CheckBootSetting(Device->DevInst);
         CheckNullChild(Device->DevInst);
+        CheckOemChild(Device->DevInst);
         CheckEject(Device->DevInst);
         CheckFailed(Device->DevInst);
         CheckDriverReload(Device->DevInst);
