@@ -11,6 +11,7 @@
 #include <storport.h>
 #include <ntddstor.h>
 #include <ntddscsi.h>
+#include <wdmsec.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -52,6 +53,7 @@ typedef struct _ISOHBA_EXTENSION
 
 static PISOHBA_EXTENSION g_Ext;
 static PDEVICE_OBJECT g_Ctl;
+static KMUTEX g_Lock; /* guards g_Ext against adapter stop */
 static PDRIVER_DISPATCH g_Create, g_Close, g_DeviceControl;
 
 typedef struct _ISOHBA_SRB_EXTENSION
@@ -169,7 +171,7 @@ IsoHbaControl(PISOHBA_EXTENSION Ext, PISOHBA_REQUEST Req)
 
             Req->Path[ISOHBA_PATH_MAX / 2 - 1] = 0;
             RtlInitUnicodeString(&Path, Req->Path);
-            InitializeObjectAttributes(&Attr, &Path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+            InitializeObjectAttributes(&Attr, &Path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE | OBJ_FORCE_ACCESS_CHECK, NULL, NULL);
             Status = ZwCreateFile(&File, FILE_READ_DATA | SYNCHRONIZE, &Attr, &Iosb, NULL, FILE_ATTRIBUTE_NORMAL,
                                   FILE_SHARE_READ, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0);
             if (NT_SUCCESS(Status) && !IsoHbaBlocksOf(File, &Blocks))
@@ -241,6 +243,7 @@ IsoHbaDispatchDeviceControl(PDEVICE_OBJECT Device, PIRP Irp)
     Irp->IoStatus.Information = 0;
     if (Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_ISOHBA_REQUEST)
     {
+        KeWaitForSingleObject(&g_Lock, Executive, KernelMode, FALSE, NULL);
         if (!g_Ext)
             Status = STATUS_DEVICE_NOT_READY;
         else if (Stack->Parameters.DeviceIoControl.InputBufferLength < sizeof(ISOHBA_REQUEST) ||
@@ -252,6 +255,7 @@ IsoHbaDispatchDeviceControl(PDEVICE_OBJECT Device, PIRP Irp)
             if (NT_SUCCESS(Status))
                 Irp->IoStatus.Information = sizeof(ISOHBA_REQUEST);
         }
+        KeReleaseMutex(&g_Lock, FALSE);
     }
     Irp->IoStatus.Status = Status;
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
@@ -400,7 +404,27 @@ IsoHbaAdapterControl(PVOID DeviceExtension, SCSI_ADAPTER_CONTROL_TYPE ControlTyp
 {
     PSCSI_SUPPORTED_CONTROL_TYPE_LIST List;
 
-    UNREFERENCED_PARAMETER(DeviceExtension);
+    if (ControlType == ScsiStopAdapter)
+    {
+        PISOHBA_EXTENSION Ext = DeviceExtension;
+        PVOID Thread;
+
+        KeWaitForSingleObject(&g_Lock, Executive, KernelMode, FALSE, NULL);
+        g_Ext = NULL;
+        KeReleaseMutex(&g_Lock, FALSE);
+        KeWaitForSingleObject(&Ext->FileLock, Executive, KernelMode, FALSE, NULL);
+        IsoHbaDetachNow(Ext);
+        KeReleaseMutex(&Ext->FileLock, FALSE);
+        Ext->Stop = TRUE;
+        KeSetEvent(&Ext->Wake, IO_NO_INCREMENT, FALSE);
+        if (NT_SUCCESS(ObReferenceObjectByHandle(Ext->Thread, SYNCHRONIZE, *PsThreadType, KernelMode, &Thread, NULL)))
+        {
+            KeWaitForSingleObject(Thread, Executive, KernelMode, FALSE, NULL);
+            ObDereferenceObject(Thread);
+        }
+        ZwClose(Ext->Thread);
+        return ScsiAdapterControlSuccess;
+    }
     if (ControlType != ScsiQuerySupportedControlTypes)
         return ScsiAdapterControlSuccess;
     List = Parameters;
@@ -469,12 +493,24 @@ DriverEntry(PVOID DriverObject, PVOID RegistryPath)
         NTSTATUS Status;
         ULONG Result;
 
-        Status = IoCreateDevice(Driver, 0, &Name, FILE_DEVICE_UNKNOWN, FILE_DEVICE_SECURE_OPEN, FALSE, &g_Ctl);
-        if (NT_SUCCESS(Status))
-            Status = IoCreateSymbolicLink(&Link, &Name);
+        KeInitializeMutex(&g_Lock, 0);
+        Status = IoCreateDeviceSecure(Driver, 0, &Name, FILE_DEVICE_UNKNOWN, FILE_DEVICE_SECURE_OPEN, FALSE,
+                                      &SDDL_DEVOBJ_SYS_ALL_ADM_ALL, NULL, &g_Ctl);
         if (!NT_SUCCESS(Status))
             return Status;
+        Status = IoCreateSymbolicLink(&Link, &Name);
+        if (!NT_SUCCESS(Status))
+        {
+            IoDeleteDevice(g_Ctl);
+            return Status;
+        }
         Result = StorPortInitialize(DriverObject, RegistryPath, &InitData, NULL);
+        if (Result != STATUS_SUCCESS)
+        {
+            IoDeleteSymbolicLink(&Link);
+            IoDeleteDevice(g_Ctl);
+            return Result;
+        }
         g_Create = Driver->MajorFunction[IRP_MJ_CREATE];
         g_Close = Driver->MajorFunction[IRP_MJ_CLOSE];
         g_DeviceControl = Driver->MajorFunction[IRP_MJ_DEVICE_CONTROL];

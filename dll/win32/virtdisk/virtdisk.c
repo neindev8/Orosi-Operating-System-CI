@@ -87,7 +87,7 @@ static LONG FindUnit(void)
 static DWORD BackendAttach(VDISK *Disk, ULONG Flags)
 {
     ISOHBA_REQUEST req;
-    WCHAR full[MAX_PATH + 8];
+    WCHAR full[MAX_PATH + 8]; /* paths over ISOHBA_PATH_MAX are refused */
     DWORD err, n, i;
 
     UNREFERENCED_PARAMETER(Flags);
@@ -111,6 +111,10 @@ static DWORD BackendAttach(VDISK *Disk, ULONG Flags)
             return ERROR_SUCCESS;
         Sleep(100);
     }
+    /* Do not leave an attached disc that no handle owns. */
+    ZeroMemory(&req, sizeof(req));
+    req.Command = ISOHBA_CMD_DETACH;
+    AdapterCall(&req);
     return ERROR_TIMEOUT;
 }
 
