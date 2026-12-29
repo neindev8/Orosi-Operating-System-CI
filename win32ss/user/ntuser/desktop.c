@@ -305,12 +305,13 @@ GetSystemVersionString(OUT PWSTR pwszzVersion,
     RTL_OSVERSIONINFOEXW VerInfo;
     UNICODE_STRING BuildLabString;
     UNICODE_STRING CSDVersionString;
+    UNICODE_STRING StageString;
     RTL_QUERY_REGISTRY_TABLE VersionConfigurationTable[] =
     {
         {
             NULL,
             RTL_QUERY_REGISTRY_DIRECT,
-            L"BuildLab",
+            L"BuildLabEx",
             &BuildLabString,
             REG_NONE, NULL, 0
         },
@@ -321,16 +322,38 @@ GetSystemVersionString(OUT PWSTR pwszzVersion,
             &CSDVersionString,
             REG_NONE, NULL, 0
         },
+        {
+            NULL,
+            RTL_QUERY_REGISTRY_DIRECT,
+            L"OrosiStage",
+            &StageString,
+            REG_NONE, NULL, 0
+        },
+
+        {0}
+    };
+    RTL_QUERY_REGISTRY_TABLE LegacyConfigurationTable[] =
+    {
+        {
+            NULL,
+            RTL_QUERY_REGISTRY_DIRECT,
+            L"BuildLab",
+            &BuildLabString,
+            REG_NONE, NULL, 0
+        },
 
         {0}
     };
 
     WCHAR BuildLabBuffer[256];
+    WCHAR StageBuffer[64];
+    WCHAR BuildText[320];
     WCHAR VersionBuffer[256];
     PWCHAR EndBuffer;
     PWCHAR Hash, Revision, Compiler, Scan;
     PCSTR Arch, ArchEnd;
     INT ArchLength;
+    BOOLEAN LegacyLab;
 
     VerInfo.dwOSVersionInfoSize = sizeof(VerInfo);
 
@@ -342,7 +365,8 @@ GetSystemVersionString(OUT PWSTR pwszzVersion,
     RtlGetVersion((PRTL_OSVERSIONINFOW)&VerInfo);
 
     /*
-     * - Retrieve the BuildLab string from the registry (set by the kernel).
+     * - Retrieve the BuildLabEx and OrosiStage strings from the registry
+     *   (set by the kernel).
      * - In kernel-mode, szCSDVersion is not initialized. Initialize it
      *   and query its value from the registry.
      */
@@ -350,6 +374,10 @@ GetSystemVersionString(OUT PWSTR pwszzVersion,
     RtlInitEmptyUnicodeString(&BuildLabString,
                               BuildLabBuffer,
                               sizeof(BuildLabBuffer));
+    RtlZeroMemory(StageBuffer, sizeof(StageBuffer));
+    RtlInitEmptyUnicodeString(&StageString,
+                              StageBuffer,
+                              sizeof(StageBuffer));
     RtlZeroMemory(VerInfo.szCSDVersion, sizeof(VerInfo.szCSDVersion));
     RtlInitEmptyUnicodeString(&CSDVersionString,
                               VerInfo.szCSDVersion,
@@ -364,53 +392,87 @@ GetSystemVersionString(OUT PWSTR pwszzVersion,
         /* Indicate nothing is there */
         BuildLabString.Length = 0;
         CSDVersionString.Length = 0;
+        StageString.Length = 0;
     }
+
+    /* Without BuildLabEx, fall back to the BuildLab text and the built-in stage */
+    LegacyLab = (BuildLabString.Length == 0);
+    if (LegacyLab)
+    {
+        StageString.Length = 0;
+        Status = RtlQueryRegistryValues(RTL_REGISTRY_WINDOWS_NT,
+                                        L"",
+                                        LegacyConfigurationTable,
+                                        NULL,
+                                        NULL);
+        if (!NT_SUCCESS(Status))
+            BuildLabString.Length = 0;
+    }
+
     /* NULL-terminate the strings */
     BuildLabString.Buffer[BuildLabString.Length / sizeof(WCHAR)] = UNICODE_NULL;
     CSDVersionString.Buffer[CSDVersionString.Length / sizeof(WCHAR)] = UNICODE_NULL;
-
-    /* Hide the git commit count and hash, preserving the tag and toolchain. */
-    Hash = NULL;
-    Scan = BuildLabString.Buffer;
-    while ((Scan = wcsstr(Scan, L"-g")) != NULL)
-    {
-        Hash = Scan;
-        Scan += 2;
-    }
-    if (Hash)
-    {
-        Revision = Hash;
-        while (Revision > BuildLabString.Buffer &&
-               Revision[-1] >= L'0' && Revision[-1] <= L'9')
-        {
-            --Revision;
-        }
-        Compiler = Hash + 2 + wcsspn(Hash + 2, L"0123456789abcdefABCDEF");
-        if (Revision > BuildLabString.Buffer && Revision < Hash &&
-            Revision[-1] == L'-' && Compiler > Hash + 2 &&
-            (*Compiler == L'.' || *Compiler == UNICODE_NULL))
-        {
-            --Revision;
-            RtlMoveMemory(Revision, Compiler, (wcslen(Compiler) + 1) * sizeof(WCHAR));
-            BuildLabString.Length = (USHORT)(wcslen(BuildLabString.Buffer) * sizeof(WCHAR));
-        }
-    }
-
-    Scan = BuildLabString.Buffer + wcsspn(BuildLabString.Buffer, L"0123456789");
-    if (Scan > BuildLabString.Buffer && *Scan == L'-')
-    {
-        ++Scan;
-        RtlMoveMemory(BuildLabString.Buffer, Scan, (wcslen(Scan) + 1) * sizeof(WCHAR));
-        BuildLabString.Length = (USHORT)(wcslen(BuildLabString.Buffer) * sizeof(WCHAR));
-    }
-    Scan = wcsrchr(BuildLabString.Buffer, L'_');
-    if (Scan)
-        *Scan = L'-';
+    StageString.Buffer[StageString.Length / sizeof(WCHAR)] = UNICODE_NULL;
 
     Arch = strchr(KERNEL_VERSION_STR, '-');
     Arch = Arch ? Arch + 1 : KERNEL_VERSION_STR;
     ArchEnd = strchr(Arch, '-');
     ArchLength = ArchEnd ? (INT)(ArchEnd - Arch) : (INT)strlen(Arch);
+
+    if (LegacyLab)
+    {
+        /* Hide the git commit count and hash, preserving the tag and toolchain. */
+        Hash = NULL;
+        Scan = BuildLabString.Buffer;
+        while ((Scan = wcsstr(Scan, L"-g")) != NULL)
+        {
+            Hash = Scan;
+            Scan += 2;
+        }
+        if (Hash)
+        {
+            Revision = Hash;
+            while (Revision > BuildLabString.Buffer &&
+                   Revision[-1] >= L'0' && Revision[-1] <= L'9')
+            {
+                --Revision;
+            }
+            Compiler = Hash + 2 + wcsspn(Hash + 2, L"0123456789abcdefABCDEF");
+            if (Revision > BuildLabString.Buffer && Revision < Hash &&
+                Revision[-1] == L'-' && Compiler > Hash + 2 &&
+                (*Compiler == L'.' || *Compiler == UNICODE_NULL))
+            {
+                --Revision;
+                RtlMoveMemory(Revision, Compiler, (wcslen(Compiler) + 1) * sizeof(WCHAR));
+                BuildLabString.Length = (USHORT)(wcslen(BuildLabString.Buffer) * sizeof(WCHAR));
+            }
+        }
+
+        Scan = BuildLabString.Buffer + wcsspn(BuildLabString.Buffer, L"0123456789");
+        if (Scan > BuildLabString.Buffer && *Scan == L'-')
+        {
+            ++Scan;
+            RtlMoveMemory(BuildLabString.Buffer, Scan, (wcslen(Scan) + 1) * sizeof(WCHAR));
+            BuildLabString.Length = (USHORT)(wcslen(BuildLabString.Buffer) * sizeof(WCHAR));
+        }
+        Scan = wcsrchr(BuildLabString.Buffer, L'_');
+        if (Scan)
+            *Scan = L'-';
+
+        Status = RtlStringCbPrintfW(BuildText,
+                                    sizeof(BuildText),
+                                    L"%wZ-%.*S LBI " LIBERNT_LBI_BUILD_WSTR OROSI_STAGE_SUFFIX_WSTR,
+                                    &BuildLabString,
+                                    ArchLength,
+                                    Arch);
+    }
+    else
+    {
+        /* BuildLabEx already names the version, architecture, lab and stamp */
+        Status = RtlStringCbCopyW(BuildText, sizeof(BuildText), BuildLabString.Buffer);
+    }
+    if (!NT_SUCCESS(Status))
+        BuildText[0] = UNICODE_NULL;
 
     EndBuffer = VersionBuffer;
     if ( /* VerInfo.wServicePackMajor != 0 && */ CSDVersionString.Length)
@@ -440,13 +502,13 @@ GetSystemVersionString(OUT PWSTR pwszzVersion,
         /* String for Safe Mode */
         Status = RtlStringCchPrintfW(pwszzVersion,
                                      cchDest,
-                                     L"Orosi \u00b7 Development Preview (Target: Windows 11 24H2 %u.%u%s) %wZ-%.*S LBI " LIBERNT_LBI_BUILD_WSTR OROSI_STAGE_SUFFIX_WSTR L"\n",
+                                     L"Orosi \u00b7 Development Preview (Target: Windows 11 24H2 %u.%u%s) %wZ%s%s\n",
                                      (VerInfo.dwBuildNumber & 0xFFFF),
                                      (ULONG)VER_PRODUCTBUILD_QFE,
                                      VersionBuffer,
-                                     &BuildLabString,
-                                     ArchLength,
-                                     Arch);
+                                     &StageString,
+                                     StageString.Length ? L" " : L"",
+                                     BuildText);
     }
     else
     {
@@ -455,13 +517,13 @@ GetSystemVersionString(OUT PWSTR pwszzVersion,
                                      cchDest,
                                      L"Orosi \u00b7 Development Preview\n"
                                      L"Target: Windows 11 24H2 %u.%u%s\n"
-                                     L"Build %wZ-%.*S LBI " LIBERNT_LBI_BUILD_WSTR OROSI_STAGE_SUFFIX_WSTR L"\n",
+                                     L"%wZ%sBuild %s\n",
                                      (VerInfo.dwBuildNumber & 0xFFFF),
                                      (ULONG)VER_PRODUCTBUILD_QFE,
                                      VersionBuffer,
-                                     &BuildLabString,
-                                     ArchLength,
-                                     Arch);
+                                     &StageString,
+                                     StageString.Length ? L" " : L"",
+                                     BuildText);
     }
 
     if (!NT_SUCCESS(Status))
@@ -469,10 +531,10 @@ GetSystemVersionString(OUT PWSTR pwszzVersion,
         /* Fall-back string */
         Status = RtlStringCchPrintfW(pwszzVersion,
                                      cchDest,
-                                     L"Orosi \u00b7 Development Preview %wZ-%.*S LBI " LIBERNT_LBI_BUILD_WSTR OROSI_STAGE_SUFFIX_WSTR L"\n",
-                                     &BuildLabString,
-                                     ArchLength,
-                                     Arch);
+                                     L"Orosi \u00b7 Development Preview %wZ%s%s\n",
+                                     &StageString,
+                                     StageString.Length ? L" " : L"",
+                                     BuildText);
         if (!NT_SUCCESS(Status))
         {
             /* General failure, NULL-terminate the string */

@@ -13,7 +13,9 @@ error on the new shape. The two readers that transform the string
 (win32ss/user/ntuser/desktop.c watermark, the former General page
 of sysdm) share one algorithm; it is transliterated here step by step
 so the host can run it over the old shapes, the new shapes and the unallocated
-marker. The raw readers (drwtsn32, systemsettings, kd info dump,
+marker. The desktop.c watermark now shows BuildLabEx as it is, with the
+OrosiStage value in front, and keeps that algorithm only for its BuildLab
+fallback when BuildLabEx is missing. The raw readers (drwtsn32, systemsettings, kd info dump,
 debugger vertarget, lab launchers) only need the strings to be bounded
 printable ASCII, which the grammar guarantees and this file checks.
 """
@@ -84,6 +86,18 @@ def sysdm_build_line(lab):
     return " %s-%s" % (text, arch)
 
 
+DESKTOP_BUILD_TEXT_WCHARS = 320  # desktop.c BuildText[320]
+DESKTOP_STAGE_WCHARS = 64        # desktop.c StageBuffer[64]
+
+
+def desktop_build_line(buildlabex, stage):
+    """desktop.c GetSystemVersionString, normal mode, BuildLabEx present."""
+    assert len(buildlabex) + 1 <= BUFFER_WCHARS
+    assert len(buildlabex) + 1 <= DESKTOP_BUILD_TEXT_WCHARS
+    assert len(stage) + 1 <= DESKTOP_STAGE_WCHARS
+    return "%s%sBuild %s" % (stage, " " if stage else "", buildlabex)
+
+
 class TestTransformingReaders(unittest.TestCase):
     def test_old_shapes_unchanged_behaviour(self):
         self.assertEqual(sysdm_build_line(OLD_TAGGED), " nt10.0-044.Clang-24.0.0-amd64")
@@ -119,6 +133,20 @@ class TestTransformingReaders(unittest.TestCase):
             bx = lbi_format.format_buildlabex("5.0.%d.%d" % (rnd.randint(1, 9999999), rnd.randint(0, 99999)),
                                               rnd.choice(lbi_format.ARCHES), rnd.choice(lbi_format.TYPES), ch, stamp)
             hide_hash_and_date(bx)
+
+
+class TestDesktopWatermark(unittest.TestCase):
+    def test_stage_in_front_of_buildlabex(self):
+        self.assertEqual(desktop_build_line(NEW_BUILDLABEX, "Beta 1"),
+                         "Beta 1 Build 5.0.1062.30.amd64fre.leeway_main.261228-2330")
+        self.assertEqual(desktop_build_line(NEW_BUILDLABEX, ""), "Build 5.0.1062.30.amd64fre.leeway_main.261228-2330")
+        self.assertEqual(desktop_build_line(UNALLOCATED_BUILDLABEX, "Development"),
+                         "Development Build 5.0.1062.30.amd64fre.unallocated.261228-2330")
+
+    def test_longest_values_fit(self):
+        longest = lbi_format.format_buildlabex("9999999999.9999999999.9999999999.9999999999",
+                                               "riscv64", "chk", "z" * 32, "991231-2359")
+        desktop_build_line(longest, "Milestone 999999999")
 
 
 class TestRawReaders(unittest.TestCase):
