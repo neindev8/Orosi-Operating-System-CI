@@ -30,6 +30,14 @@ typedef struct ETH_HEADER {
 /* Offset of broadcast address */
 #define BCAST_ETH_OFFSET 0x00
 
+/* A broadcast test for a medium that carries no header to test. The mask takes
+   no bits, so the masked byte is always zero and never equals the check: the
+   test can never match, which is the answer for a medium where nothing is
+   addressed to a group. */
+#define BCAST_NONE_MASK   0x00
+#define BCAST_NONE_CHECK  0x01
+#define BCAST_NONE_OFFSET 0x00
+
 /* Host to network order for the constants below. Spelled out here so that this
    header stands alone; tcpip.h calls the same conversion WH2N. */
 #define LAN_H2N16(w) ((((w) & 0xFF00) >> 8) | (((w) & 0x00FF) << 8))
@@ -58,7 +66,8 @@ LanGetFrameType(
     _Out_ PULONG FrameType);
 
 /* Largest IP datagram the link will carry, from the MTU the miniport reports.
-   Returns zero if the miniport reports an MTU the IP layer cannot use. */
+   An MTU too large for the IP layer to describe is brought down to the largest
+   it can describe; any other MTU is passed on as the miniport reports it. */
 ULONG
 LanGetIpMtu(
     _In_ NDIS_MEDIUM Media,

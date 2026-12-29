@@ -14,6 +14,12 @@
 #include <receive.h>
 #include <wait.h>
 
+/* lanmedia.h spells out its own byte swap so that it stands alone, which
+ * leaves two spellings of the same conversion in the driver. They have to
+ * agree: a frame type is compared against these constants without swapping it
+ * at the comparison, so a disagreement would silently stop matching IPv4. */
+C_ASSERT(ETYPE_IPv4 == WH2N(0x0800));
+
 #define CCS_ROOT L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet"
 #define TCPIP_GUID L"{4D36E972-E325-11CE-BFC1-08002BE10318}"
 
@@ -1856,13 +1862,13 @@ NDIS_STATUS LANRegisterAdapter(
         /* The version nibble is all a frame with no header carries that
          * says what the frame is. */
         IF->PeekSize        = sizeof(UCHAR);
-        /* A test that can never match. Nothing on this medium is
-         * addressed to a group, and there is no header byte to test.
-         * (Nothing reads these three today; they are set so that a
-         * reader who starts to does not inherit the Ethernet answer.) */
-        IF->BCastMask       = 0;
-        IF->BCastCheck      = 1;
-        IF->BCastOffset     = 0;
+        /* Nothing on this medium is addressed to a group, and there is no
+         * header byte to test. (Nothing reads these three today; they are set
+         * so that a reader who starts to does not inherit the Ethernet
+         * answer.) */
+        IF->BCastMask       = BCAST_NONE_MASK;
+        IF->BCastCheck      = BCAST_NONE_CHECK;
+        IF->BCastOffset     = BCAST_NONE_OFFSET;
         /* Only what is addressed to us, because there is nothing else. */
         IF->PacketFilter    = NDIS_PACKET_TYPE_DIRECTED;
         break;
