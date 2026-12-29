@@ -912,9 +912,19 @@ RealSystemParametersInfoW(UINT uiAction,
               if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Control Panel\\Desktop", 0, KEY_QUERY_VALUE, &hKey) == ERROR_SUCCESS)
               {
                   if (RegQueryValueExW(hKey, L"Wallpaper", NULL, &dwType, (PBYTE)awcRegistry, &cbData) != ERROR_SUCCESS ||
-                      dwType != REG_SZ)
+                      (dwType != REG_SZ && dwType != REG_EXPAND_SZ))
                       awcRegistry[0] = UNICODE_NULL;
                   awcRegistry[MAX_PATH] = UNICODE_NULL;
+                  if (dwType == REG_EXPAND_SZ && awcRegistry[0])
+                  {
+                      WCHAR awcExpanded[MAX_PATH + 1];
+                      DWORD cchExpanded = ExpandEnvironmentStringsW(awcRegistry, awcExpanded, ARRAYSIZE(awcExpanded));
+
+                      if (cchExpanded && cchExpanded <= ARRAYSIZE(awcExpanded))
+                          RtlCopyMemory(awcRegistry, awcExpanded, cchExpanded * sizeof(WCHAR));
+                      else
+                          awcRegistry[0] = UNICODE_NULL;
+                  }
                   RegCloseKey(hKey);
               }
               pvParam = awcRegistry;
