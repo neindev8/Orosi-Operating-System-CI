@@ -15,7 +15,7 @@
 #define NDEBUG
 #include <debug.h>
 
-#include "isohba.h"
+#include <reactos/isohba.h>
 
 
 #define ISOHBA_TAG 'abSI'
