@@ -313,8 +313,6 @@ AfdSendTo(
     AFD_SEND_INFO_UDP SendInfo;
     HANDLE Event;
     AFD_WSABUF AfdBuffer;
-    PTRANSPORT_ADDRESS TransportAddress;
-    ULONG TransportAddressLength;
 
     Status = NtCreateEvent(&Event,
                            EVENT_ALL_ACCESS,
@@ -326,31 +324,17 @@ AfdSendTo(
         return Status;
     }
 
-    TransportAddressLength = FIELD_OFFSET(TRANSPORT_ADDRESS, Address[0].Address) +
-                             AddressLength - FIELD_OFFSET(struct sockaddr, sa_data);
-    TransportAddress = RtlAllocateHeap(RtlGetProcessHeap(),
-                                       0,
-                                       TransportAddressLength);
-    if (!TransportAddress)
-    {
-        NtClose(Event);
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-    TransportAddress->TAAddressCount = 1;
-    TransportAddress->Address[0].AddressType = Address->sa_family;
-    TransportAddress->Address[0].AddressLength = AddressLength - FIELD_OFFSET(struct sockaddr, sa_data);
-    RtlCopyMemory(&TransportAddress->Address[0].Address,
-                  Address->sa_data,
-                  TransportAddress->Address[0].AddressLength);
-
+    /* The remote address of a datagram send is the sockaddr itself, not a TDI transport
+     * address: that is what the socket driver of Windows takes, and it refuses a transport
+     * address here whatever its length says. */
     AfdBuffer.buf = (PVOID)Buffer;
     AfdBuffer.len = BufferLength;
     RtlZeroMemory(&SendInfo, sizeof(SendInfo));
     SendInfo.BufferArray = &AfdBuffer;
     SendInfo.BufferCount = 1;
     SendInfo.AfdFlags = 0;
-    SendInfo.TdiConnection.RemoteAddress = TransportAddress;
-    SendInfo.TdiConnection.RemoteAddressLength = TransportAddressLength;
+    SendInfo.TdiConnection.RemoteAddress = (PVOID)Address;
+    SendInfo.TdiConnection.RemoteAddressLength = AddressLength;
 
     Status = NtDeviceIoControlFile(SocketHandle,
                                    Event,
@@ -368,7 +352,6 @@ AfdSendTo(
         Status = IoStatus.Status;
     }
 
-    RtlFreeHeap(RtlGetProcessHeap(), 0, TransportAddress);
     NtClose(Event);
 
     return Status;
