@@ -209,6 +209,31 @@ CheckReload(
     ok(lstrcmpiW(Current, Path) == 0, "after the reload SPI_GETDESKWALLPAPER returned %S, expected %S\n", Current, Path);
 }
 
+static
+VOID
+CheckReloadExpand(
+    _In_ PCWSTR Path)
+{
+    static const WCHAR Desktop[] = L"Control Panel\\Desktop";
+    static const WCHAR Expandable[] = L"%TEMP%\\wp_test.bmp";
+    WCHAR Current[MAX_PATH + 1];
+    LSTATUS Status;
+    BOOL Ret;
+
+    /* the wallpaper value can be REG_EXPAND_SZ; the reload expands it */
+    Status = RegSetKeyValueW(HKEY_CURRENT_USER, Desktop, L"Wallpaper", REG_EXPAND_SZ, Expandable, sizeof(Expandable));
+    ok(Status == ERROR_SUCCESS, "RegSetKeyValueW failed, error %ld\n", Status);
+    Ret = SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, NULL, SPIF_SENDCHANGE);
+    ok(Ret, "SPI_SETDESKWALLPAPER(NULL) failed, error %lu\n", GetLastError());
+
+    Current[0] = UNICODE_NULL;
+    Ret = SystemParametersInfoW(SPI_GETDESKWALLPAPER, ARRAYSIZE(Current), Current, 0);
+    ok(Ret, "SPI_GETDESKWALLPAPER failed, error %lu\n", GetLastError());
+    ok(lstrcmpiW(Current, Path) == 0, "after the expandable reload SPI_GETDESKWALLPAPER returned %S, expected %S\n", Current, Path);
+
+    SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (PVOID)Path, SPIF_UPDATEINIFILE);
+}
+
 START_TEST(DeskWallpaper)
 {
     WCHAR Original[MAX_PATH + 1], Temp[MAX_PATH], Png[MAX_PATH], Jpg[MAX_PATH], Bmp[MAX_PATH], Missing[MAX_PATH], Transcoded[MAX_PATH];
@@ -241,6 +266,7 @@ START_TEST(DeskWallpaper)
     CheckWallpaper(Missing, Transcoded, 0x00FFD8FF, 0x00FFFFFF, __LINE__);
     CheckStyleRoundTrip(Bmp);
     CheckReload(Bmp);
+    CheckReloadExpand(Bmp);
     CountAfter = QueryTranscodedCount();
     printf("TranscodedImageCount went from %lu to %lu\n", CountBefore, CountAfter);
 
