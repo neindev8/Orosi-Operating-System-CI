@@ -61,13 +61,6 @@ HKR, , SilentInstall,  0, 1
 %O2Micro_SD.DeviceDesc%   = sdbus_Inst, PCI\VEN_1217&DEV_8620
 %O2Micro_SD.DeviceDesc%   = sdbus_Inst, PCI\VEN_1217&DEV_8621
 
-; Realtek SD controllers (common in laptops)
-%Realtek_SD.DeviceDesc%   = sdbus_Inst, PCI\VEN_10EC&DEV_5209
-%Realtek_SD.DeviceDesc%   = sdbus_Inst, PCI\VEN_10EC&DEV_5227
-%Realtek_SD.DeviceDesc%   = sdbus_Inst, PCI\VEN_10EC&DEV_5229
-%Realtek_SD.DeviceDesc%   = sdbus_Inst, PCI\VEN_10EC&DEV_522A
-%Realtek_SD.DeviceDesc%   = sdbus_Inst, PCI\VEN_10EC&DEV_525A
-
 ; Genesys Logic SD controllers
 %GL_SD.DeviceDesc%        = sdbus_Msi_Inst, PCI\VEN_17A0&DEV_9750
 %GL_SD.DeviceDesc%        = sdbus_Msi_Inst, PCI\VEN_17A0&DEV_9755
@@ -169,7 +162,6 @@ ServiceDesc             = "SD Bus Driver"
 SD_HOST_STD.DeviceDesc  = "Standard SD Host Controller"
 Ricoh_SD.DeviceDesc     = "Ricoh SD Host Controller"
 O2Micro_SD.DeviceDesc   = "O2Micro SD Host Controller"
-Realtek_SD.DeviceDesc   = "Realtek SD Host Controller"
 GL_SD.DeviceDesc        = "Genesys Logic SD Host Controller"
 Intel_SD.DeviceDesc     = "Intel SD Host Controller"
 QEMU_SD.DeviceDesc      = "QEMU SDHCI Controller"
