@@ -5849,8 +5849,43 @@ static enum fill_status fill_printer( struct table *table, const struct expr *co
 
 static WCHAR *get_cmdline( DWORD process_id )
 {
+#ifdef __REACTOS__
+    PROCESS_BASIC_INFORMATION info;
+    RTL_USER_PROCESS_PARAMETERS params;
+    PEB peb;
+    HANDLE process;
+    SIZE_T size;
+    WCHAR *ret = NULL;
+#endif
+
     if (process_id == GetCurrentProcessId()) return wcsdup( GetCommandLineW() );
+#ifdef __REACTOS__
+    /* another process: its command line through the PEB fields that winternl.h documents */
+    if (!(process = OpenProcess( PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, process_id ))) return NULL;
+    if (!NtQueryInformationProcess( process, ProcessBasicInformation, &info, sizeof(info), NULL ) &&
+        info.PebBaseAddress &&
+        ReadProcessMemory( process, info.PebBaseAddress, &peb, sizeof(peb), &size ) && size == sizeof(peb) &&
+        peb.ProcessParameters &&
+        ReadProcessMemory( process, peb.ProcessParameters, &params, sizeof(params), &size ) && size == sizeof(params) &&
+        params.CommandLine.Buffer && params.CommandLine.Length &&
+        (ret = malloc( params.CommandLine.Length + sizeof(WCHAR) )))
+    {
+        if (ReadProcessMemory( process, params.CommandLine.Buffer, ret, params.CommandLine.Length, &size ) &&
+            size == params.CommandLine.Length)
+        {
+            ret[params.CommandLine.Length / sizeof(WCHAR)] = 0;
+        }
+        else
+        {
+            free( ret );
+            ret = NULL;
+        }
+    }
+    CloseHandle( process );
+    return ret;
+#else
     return NULL; /* FIXME handle different process case */
+#endif
 }
 
 static WCHAR *get_executablepath( DWORD process_id )
