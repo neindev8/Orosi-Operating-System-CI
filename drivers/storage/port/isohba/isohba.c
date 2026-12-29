@@ -31,7 +31,7 @@ typedef struct _ISO_DISC
 typedef struct _ISO_RESPONSE
 {
     ULONG Status;
-    UCHAR Key, Asc, Ascq, Reserved;
+    UCHAR Key, Asc, Ascq, Eject;
     ULONG Len;
     ULONG ReadValid, ReadLba, ReadCount;
 } ISO_RESPONSE;
@@ -287,7 +287,7 @@ IsoHbaWorker(PVOID Context)
             if (!Entry)
                 break;
             SrbExt = CONTAINING_RECORD(Entry, ISOHBA_SRB_EXTENSION, Link);
-            if (SrbExt->Resp.Reserved) /* START STOP UNIT eject: the media goes, the device stays */
+            if (SrbExt->Resp.Eject) /* START STOP UNIT eject: the media goes, the device stays */
             {
                 KeWaitForSingleObject(&Ext->FileLock, Executive, KernelMode, FALSE, NULL);
                 IsoHbaDetachNow(Ext);
@@ -346,7 +346,7 @@ IsoHbaExecuteScsi(PISOHBA_EXTENSION Ext, PSCSI_REQUEST_BLOCK Srb)
         StorPortNotification(RequestComplete, Ext, Srb);
         return;
     }
-    if (SrbExt->Resp.ReadValid || SrbExt->Resp.Reserved)
+    if (SrbExt->Resp.ReadValid || SrbExt->Resp.Eject)
     {
         IsoHbaQueue(Ext, Srb, SrbExt);
         return;
@@ -440,6 +440,7 @@ IsoHbaAdapterControl(PVOID DeviceExtension, SCSI_ADAPTER_CONTROL_TYPE ControlTyp
         KeReleaseMutex(&g_Lock, FALSE);
         KeWaitForSingleObject(&Ext->FileLock, Executive, KernelMode, FALSE, NULL);
         IsoHbaDetachNow(Ext);
+        Ext->Attached = FALSE;
         KeReleaseMutex(&Ext->FileLock, FALSE);
         Ext->Stop = TRUE;
         KeSetEvent(&Ext->Wake, IO_NO_INCREMENT, FALSE);

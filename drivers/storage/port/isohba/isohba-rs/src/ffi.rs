@@ -16,7 +16,7 @@ pub struct IsoResponse {
     pub key: u8,
     pub asc: u8,
     pub ascq: u8,
-    pub reserved: u8,
+    pub eject: u8,
     pub len: u32,
     pub read_valid: u32,
     pub read_lba: u32,
@@ -47,7 +47,7 @@ pub unsafe extern "C" fn IsoHbaExecute(
         Status::Check(s) => (1, s.key, s.asc, s.ascq),
         Status::CheckNoSense => (2, 0, 0, 0),
     };
-    w.reserved = r.eject as u8;
+    w.eject = r.eject as u8;
     w.len = r.len as u32;
     (w.read_valid, w.read_lba, w.read_count) = match r.read {
         Some((l, n)) => (1, l, n),
