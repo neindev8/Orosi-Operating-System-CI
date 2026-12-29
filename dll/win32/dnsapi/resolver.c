@@ -1480,7 +1480,8 @@ DnsIntResolve(LPCWSTR Name, WORD Type, DWORD Options, PDNS_RECORDW *Result)
     {
         if (ResolverIsMdnsName(Name))
             return ResolverMulticastQuery(Name, Type, TRUE, Result);
-        return wcschr(Name, L'.') ? ERROR_INVALID_NAME : ResolverMulticastQuery(Name, Type, FALSE, Result);
+        /* Windows gives a dotted name no multicast form and reports a timeout without asking the link */
+        return wcschr(Name, L'.') ? ERROR_TIMEOUT : ResolverMulticastQuery(Name, Type, FALSE, Result);
     }
 
     /* RFC 6762 section 3: a .local name is asked on the link first; unicast DNS only after that */
@@ -1611,10 +1612,14 @@ DnsExtractRecordsFromMessage_W(PDNS_MESSAGE_BUFFER pDnsBuffer,
                                WORD wMessageLength,
                                PDNS_RECORD *ppRecord)
 {
-    if (ppRecord == NULL)
+    DNS_STATUS Status;
+
+    if (ppRecord == NULL || pDnsBuffer == NULL || wMessageLength < sizeof(DNS_HEADER))
         return ERROR_INVALID_PARAMETER;
 
-    return DnsIntExtractRecordsFromMessage(pDnsBuffer, wMessageLength, (PDNS_RECORDW *)ppRecord);
+    Status = DnsIntExtractRecordsFromMessage(pDnsBuffer, wMessageLength, (PDNS_RECORDW *)ppRecord);
+    /* a reply without any record is a bad packet to this entry point, unlike to the resolver */
+    return Status == DNS_INFO_NO_RECORDS ? DNS_ERROR_BAD_PACKET : Status;
 }
 
 DNS_STATUS WINAPI
@@ -1625,11 +1630,13 @@ DnsExtractRecordsFromMessage_UTF8(PDNS_MESSAGE_BUFFER pDnsBuffer,
     DNS_STATUS Status;
     PDNS_RECORDW Wide = NULL;
 
-    if (ppRecord == NULL)
+    if (ppRecord == NULL || pDnsBuffer == NULL || wMessageLength < sizeof(DNS_HEADER))
         return ERROR_INVALID_PARAMETER;
     *ppRecord = NULL;
 
     Status = DnsIntExtractRecordsFromMessage(pDnsBuffer, wMessageLength, &Wide);
+    if (Status == DNS_INFO_NO_RECORDS)
+        Status = DNS_ERROR_BAD_PACKET;
     if (Status == ERROR_SUCCESS)
     {
         *ppRecord = DnsRecordSetCopyEx((PDNS_RECORD)Wide, DnsCharSetUnicode, DnsCharSetUtf8);
