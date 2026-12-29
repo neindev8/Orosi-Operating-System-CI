@@ -924,8 +924,6 @@ static VOID set_installer_properties(MSIPACKAGE *package)
     msi_set_property( package->db, L"TempFolder", pth, len );
 
     /* in a wine environment the user is always admin and privileged */
-    msi_set_property( package->db, L"AdminUser", L"1", -1 );
-    msi_set_property( package->db, L"Privileged", L"1", -1 );
     msi_set_elevation_properties( package );
 
     /* set the os things */
@@ -1191,8 +1189,6 @@ void msi_adjust_privilege_properties( MSIPACKAGE *package )
         msi_set_property( package->db, L"ALLUSERS", L"1", -1 );
 #endif
     }
-    msi_set_property( package->db, L"AdminUser", L"1", -1 );
-    msi_set_property( package->db, L"Privileged", L"1", -1 );
     msi_set_elevation_properties( package );
 }
 

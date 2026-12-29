@@ -50,7 +50,7 @@ BOOL msi_process_is_administrator(void)
     BOOL member = FALSE;
 
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
-        return TRUE;
+        return FALSE;
     if (!GetTokenInformation(token, TokenElevationType, &type, sizeof(type), &size))
         type = TokenElevationTypeDefault;
     CloseHandle(token);
@@ -81,6 +81,8 @@ void msi_set_elevation_properties(MSIPACKAGE *package)
                   type == TokenElevationTypeLimited;
         CloseHandle(token);
     }
+    msi_set_property(package->db, L"AdminUser", elevated ? L"1" : NULL, -1);
+    msi_set_property(package->db, L"Privileged", elevated ? L"1" : NULL, -1);
     msi_set_property(package->db, L"MsiRunningElevated", elevated ? L"1" : NULL, -1);
     msi_set_property(package->db, L"MsiTrueAdminUser", (elevated || limited) ? L"1" : NULL, -1);
 }
