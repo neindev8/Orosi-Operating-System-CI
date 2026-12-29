@@ -80,6 +80,7 @@ START_TEST(IoI8042MouseHooks)
     INTERNAL_I8042_START_INFORMATION Info;
     UCHAR Rate[2] = { 0xF3, 0x64 };
     UCHAR Bytes[16];
+    INTERNAL_I8042_HOOK_MOUSE Hook;
     PDEVICE_OBJECT Mouse = FindMouse();
 
     if (skip(Mouse != NULL, "no i8042 mouse port device\n"))
@@ -99,6 +100,14 @@ START_TEST(IoI8042MouseHooks)
     /* Set the default sample rate: the device acknowledges both bytes */
     ok_eq_hex(SendInternal(Mouse, IOCTL_INTERNAL_I8042_MOUSE_WRITE_BUFFER, Rate, sizeof(Rate)), STATUS_SUCCESS);
     ok_eq_hex(SendInternal(Mouse, IOCTL_INTERNAL_I8042_MOUSE_WRITE_BUFFER, Rate, sizeof(Rate)), STATUS_SUCCESS);
+
+    /* A filter driver receives the port driver's write and queue callbacks in the hook structure */
+    RtlZeroMemory(&Hook, sizeof(Hook));
+    ok_eq_hex(SendInternal(Mouse, IOCTL_INTERNAL_I8042_HOOK_MOUSE, &Hook, sizeof(Hook)), STATUS_SUCCESS);
+    ok(Hook.IsrWritePort != NULL, "IsrWritePort is NULL\n");
+    ok(Hook.QueueMousePacket != NULL, "QueueMousePacket is NULL\n");
+    ok(Hook.CallContext != NULL, "CallContext is NULL\n");
+    ok_eq_hex(SendInternal(Mouse, IOCTL_INTERNAL_I8042_HOOK_MOUSE, &Hook, sizeof(Hook) - 1), STATUS_INVALID_PARAMETER);
 
     ObDereferenceObject(Mouse);
 }
