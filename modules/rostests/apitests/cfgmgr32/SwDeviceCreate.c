@@ -1,0 +1,308 @@
+/*
+ * PROJECT:     LiberNT api tests
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Test for SwDeviceCreate and SwDeviceClose
+ * COPYRIGHT:   Copyright 2026 LeewayOpenSoftware
+ */
+
+#include <apitest.h>
+
+#define WIN32_NO_STATUS
+#include <windef.h>
+#include <winbase.h>
+#include <winreg.h>
+#include <cfgmgr32.h>
+#include <swdevice.h>
+#include <strsafe.h>
+
+/*
+ * A software device is how a driver with no hardware behind it gets a node in
+ * the device tree: the caller names an enumerator and a hardware ID, and the
+ * PnP manager matches a driver to the node it creates. Code that creates a
+ * virtual network adapter does this and then waits for the callback before it
+ * touches the adapter, so a SwDeviceCreate that does nothing strands the
+ * caller rather than failing it.
+ *
+ * The API is resolved at run time by its callers, so these tests do the same:
+ * the point is what cfgmgr32 exports, not what this binary links against.
+ */
+
+typedef HRESULT (WINAPI *PFN_SW_DEVICE_CREATE)(PCWSTR, PCWSTR,
+    const SW_DEVICE_CREATE_INFO *, ULONG, const DEVPROPERTY *,
+    SW_DEVICE_CREATE_CALLBACK, PVOID, PHSWDEVICE);
+typedef VOID (WINAPI *PFN_SW_DEVICE_CLOSE)(HSWDEVICE);
+
+static PFN_SW_DEVICE_CREATE pSwDeviceCreate;
+static PFN_SW_DEVICE_CLOSE pSwDeviceClose;
+
+/*
+ * An unimplemented entry point raises a noncontinuable exception instead of
+ * returning a status, so calling one bare would end this process rather than
+ * fail a check. These wrappers turn that into an ordinary failure, which is
+ * what makes the red state of this test readable.
+ */
+static
+HRESULT
+SafeCreate(
+    _In_ PCWSTR Enumerator,
+    _In_ PCWSTR Parent,
+    _In_ const SW_DEVICE_CREATE_INFO *CreateInfo,
+    _In_ ULONG PropertyCount,
+    _In_opt_ const DEVPROPERTY *Properties,
+    _In_ SW_DEVICE_CREATE_CALLBACK Callback,
+    _In_opt_ PVOID Context,
+    _Out_opt_ PHSWDEVICE SwDevice)
+{
+    HRESULT hr;
+
+    __try
+    {
+        hr = pSwDeviceCreate(Enumerator, Parent, CreateInfo, PropertyCount,
+                             Properties, Callback, Context, SwDevice);
+    }
+    __except(EXCEPTION_EXECUTE_HANDLER)
+    {
+        ok(0, "SwDeviceCreate raised 0x%08lx instead of returning; it is not "
+              "implemented\n", (DWORD)GetExceptionCode());
+        hr = E_NOTIMPL;
+    }
+
+    return hr;
+}
+
+static
+VOID
+SafeClose(
+    _In_ HSWDEVICE SwDevice)
+{
+    __try
+    {
+        pSwDeviceClose(SwDevice);
+    }
+    __except(EXCEPTION_EXECUTE_HANDLER)
+    {
+        ok(0, "SwDeviceClose raised 0x%08lx instead of returning; it is not "
+              "implemented\n", (DWORD)GetExceptionCode());
+    }
+}
+
+/* A key of this test's own: setting a real one could collide with a property
+ * the system itself maintains. */
+static const DEVPROPKEY TestPropertyKey =
+{
+    { 0x6a2b1c3d, 0x4e5f, 0x4a7b, { 0x8c, 0x9d, 0xa0, 0xb1, 0xc2, 0xd3, 0xe4, 0xf5 } }, 2
+};
+#define TEST_PROPERTY_VALUE L"software device property round trip"
+
+#define TEST_ENUMERATOR L"LiberNTTestSwEnum"
+#define TEST_INSTANCE   L"LiberNTTestSwDevice1"
+#define TEST_HWID       L"LiberNTTestSwHardwareId\0"
+
+static HANDLE CallbackDone;
+static HRESULT CallbackResult = E_UNEXPECTED;
+static WCHAR CallbackInstanceId[MAX_DEVICE_ID_LEN];
+static PVOID CallbackContext;
+static LONG CallbackCount;
+
+static
+VOID
+CALLBACK
+CreationCallback(
+    _In_ HSWDEVICE hSwDevice,
+    _In_ HRESULT CreateResult,
+    _In_opt_ PVOID pContext,
+    _In_opt_ PCWSTR pszDeviceInstanceId)
+{
+    UNREFERENCED_PARAMETER(hSwDevice);
+
+    InterlockedIncrement(&CallbackCount);
+    CallbackResult = CreateResult;
+    CallbackContext = pContext;
+    CallbackInstanceId[0] = UNICODE_NULL;
+    if (pszDeviceInstanceId != NULL)
+    {
+        StringCchCopyW(CallbackInstanceId, MAX_DEVICE_ID_LEN, pszDeviceInstanceId);
+    }
+    SetEvent(CallbackDone);
+}
+
+static
+VOID
+TestParameters(VOID)
+{
+    SW_DEVICE_CREATE_INFO CreateInfo;
+    HSWDEVICE hSwDevice;
+    HRESULT hr;
+
+    ZeroMemory(&CreateInfo, sizeof(CreateInfo));
+    CreateInfo.cbSize = sizeof(CreateInfo);
+    CreateInfo.pszInstanceId = TEST_INSTANCE;
+    CreateInfo.pszzHardwareIds = TEST_HWID;
+    CreateInfo.CapabilityFlags = SWDeviceCapabilitiesSilentInstall;
+
+    /* No handle to write the result into. */
+    hr = SafeCreate(TEST_ENUMERATOR, L"HTREE\\ROOT\\0", &CreateInfo,
+                    0, NULL, CreationCallback, NULL, NULL);
+    ok(hr == E_INVALIDARG, "got 0x%08lx, expected E_INVALIDARG\n", hr);
+
+    /* A cbSize that does not match any known version of the structure. */
+    hSwDevice = NULL;
+    CreateInfo.cbSize = sizeof(CreateInfo) - 1;
+    hr = SafeCreate(TEST_ENUMERATOR, L"HTREE\\ROOT\\0", &CreateInfo,
+                    0, NULL, CreationCallback, NULL, &hSwDevice);
+    ok(hr == E_INVALIDARG, "got 0x%08lx, expected E_INVALIDARG\n", hr);
+    CreateInfo.cbSize = sizeof(CreateInfo);
+
+    /* No instance id. */
+    hSwDevice = NULL;
+    CreateInfo.pszInstanceId = NULL;
+    hr = SafeCreate(TEST_ENUMERATOR, L"HTREE\\ROOT\\0", &CreateInfo,
+                    0, NULL, CreationCallback, NULL, &hSwDevice);
+    ok(hr == E_INVALIDARG, "got 0x%08lx, expected E_INVALIDARG\n", hr);
+}
+
+static
+VOID
+TestCreateAndClose(VOID)
+{
+    SW_DEVICE_CREATE_INFO CreateInfo;
+    HSWDEVICE hSwDevice = NULL;
+    DEVINST DevInst;
+    WCHAR ExpectedId[MAX_DEVICE_ID_LEN];
+    CONFIGRET cr;
+    HRESULT hr;
+    DWORD Waited;
+    int Marker = 0x5a5a;
+    DEVPROPERTY Properties[1];
+    WCHAR ReadBack[128];
+    DEVPROPTYPE ReadType;
+    ULONG ReadSize;
+
+    /*
+     * Properties travel with the creation call, and a caller that asked for
+     * one acts as though the device has it, so this checks that the device
+     * really carries it afterwards rather than that the call tolerated it.
+     */
+    ZeroMemory(Properties, sizeof(Properties));
+    Properties[0].CompKey.Key = TestPropertyKey;
+    Properties[0].Type = DEVPROP_TYPE_STRING;
+    Properties[0].Buffer = (PVOID)TEST_PROPERTY_VALUE;
+    Properties[0].BufferSize = sizeof(TEST_PROPERTY_VALUE);
+
+    ZeroMemory(&CreateInfo, sizeof(CreateInfo));
+    CreateInfo.cbSize = sizeof(CreateInfo);
+    CreateInfo.pszInstanceId = TEST_INSTANCE;
+    CreateInfo.pszzHardwareIds = TEST_HWID;
+    CreateInfo.pszDeviceDescription = L"LiberNT software device test";
+    /* No driver is installed for this hardware id, and the test does not want
+     * an installation dialog for one that will never match. */
+    CreateInfo.CapabilityFlags = SWDeviceCapabilitiesSilentInstall |
+                                 SWDeviceCapabilitiesNoDisplayInUI;
+
+    CallbackCount = 0;
+    CallbackResult = E_UNEXPECTED;
+    ResetEvent(CallbackDone);
+
+    hr = SafeCreate(TEST_ENUMERATOR, L"HTREE\\ROOT\\0", &CreateInfo,
+                    ARRAYSIZE(Properties), Properties, CreationCallback,
+                    &Marker, &hSwDevice);
+    ok(hr == S_OK, "SwDeviceCreate returned 0x%08lx\n", hr);
+    ok(hSwDevice != NULL, "SwDeviceCreate gave no handle\n");
+    if (hr != S_OK || hSwDevice == NULL)
+    {
+        skip("the device was not created\n");
+        return;
+    }
+
+    /* The caller is told through the callback, not the return value, that the
+     * node now exists; everything else here depends on that having happened. */
+    Waited = WaitForSingleObject(CallbackDone, 10000);
+    ok(Waited == WAIT_OBJECT_0, "the creation callback did not run (wait %lu)\n",
+       Waited);
+    if (Waited == WAIT_OBJECT_0)
+    {
+        ok(CallbackCount == 1, "the callback ran %ld times\n", CallbackCount);
+        ok(CallbackResult == S_OK, "the callback reported 0x%08lx\n",
+           CallbackResult);
+        ok(CallbackContext == &Marker, "the callback got context %p, expected %p\n",
+           CallbackContext, &Marker);
+        /* Software devices are enumerated by SWD, so the enumerator name the
+         * caller gave is the device part of the id, not the enumerator. */
+        StringCchPrintfW(ExpectedId, MAX_DEVICE_ID_LEN, L"SWD\\%s\\%s",
+                         TEST_ENUMERATOR, TEST_INSTANCE);
+        ok(_wcsicmp(CallbackInstanceId, ExpectedId) == 0,
+           "the callback named %S, expected %S\n", CallbackInstanceId, ExpectedId);
+
+        /* And the node is really in the tree, not just reported. */
+        DevInst = 0;
+        cr = CM_Locate_DevNodeW(&DevInst, CallbackInstanceId,
+                                CM_LOCATE_DEVNODE_PHANTOM);
+        ok(cr == CR_SUCCESS, "CM_Locate_DevNodeW returned 0x%lx for %S\n",
+           cr, CallbackInstanceId);
+
+        if (cr == CR_SUCCESS)
+        {
+            ReadType = DEVPROP_TYPE_EMPTY;
+            ReadSize = sizeof(ReadBack);
+            ZeroMemory(ReadBack, sizeof(ReadBack));
+            cr = CM_Get_DevNode_PropertyW(DevInst, &TestPropertyKey, &ReadType,
+                                          (PBYTE)ReadBack, &ReadSize, 0);
+            ok(cr == CR_SUCCESS, "reading the property back returned 0x%lx\n", cr);
+            ok(ReadType == DEVPROP_TYPE_STRING, "the property came back as type %#lx\n",
+               ReadType);
+            ok(wcscmp(ReadBack, TEST_PROPERTY_VALUE) == 0,
+               "the property came back as %S, expected %S\n", ReadBack,
+               TEST_PROPERTY_VALUE);
+        }
+    }
+
+    /* Closing the handle takes the device away again: the default lifetime is
+     * the handle's, so nothing should be left behind for the next run. */
+    StringCchCopyW(ExpectedId, MAX_DEVICE_ID_LEN, CallbackInstanceId);
+    SafeClose(hSwDevice);
+
+    if (ExpectedId[0] != UNICODE_NULL)
+    {
+        DevInst = 0;
+        cr = CM_Locate_DevNodeW(&DevInst, ExpectedId, CM_LOCATE_DEVNODE_PHANTOM);
+        ok(cr == CR_NO_SUCH_DEVNODE,
+           "after SwDeviceClose, CM_Locate_DevNodeW returned 0x%lx, expected "
+           "CR_NO_SUCH_DEVNODE\n", cr);
+    }
+}
+
+START_TEST(SwDeviceCreate)
+{
+    HMODULE hCfgMgr;
+
+    hCfgMgr = LoadLibraryW(L"cfgmgr32.dll");
+    if (hCfgMgr == NULL)
+    {
+        skip("cfgmgr32.dll did not load\n");
+        return;
+    }
+
+    pSwDeviceCreate = (PFN_SW_DEVICE_CREATE)GetProcAddress(hCfgMgr, "SwDeviceCreate");
+    pSwDeviceClose = (PFN_SW_DEVICE_CLOSE)GetProcAddress(hCfgMgr, "SwDeviceClose");
+    ok(pSwDeviceCreate != NULL, "cfgmgr32 does not export SwDeviceCreate\n");
+    ok(pSwDeviceClose != NULL, "cfgmgr32 does not export SwDeviceClose\n");
+    if (pSwDeviceCreate == NULL || pSwDeviceClose == NULL)
+    {
+        FreeLibrary(hCfgMgr);
+        return;
+    }
+
+    CallbackDone = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(CallbackDone != NULL, "could not create the callback event\n");
+    if (CallbackDone == NULL)
+    {
+        FreeLibrary(hCfgMgr);
+        return;
+    }
+
+    TestParameters();
+    TestCreateAndClose();
+
+    CloseHandle(CallbackDone);
+    FreeLibrary(hCfgMgr);
+}
