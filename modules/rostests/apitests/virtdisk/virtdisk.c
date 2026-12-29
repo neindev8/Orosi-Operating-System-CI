@@ -10,6 +10,8 @@
 #include <initguid.h>
 #include <virtdisk.h>
 #include <stdio.h>
+#include <winioctl.h>
+#include <reactos/isohba.h>
 
 #define ISO_SECTOR 2048
 #define ISO_SECTORS 22
@@ -169,6 +171,43 @@ static void test_open(const WCHAR *iso, const WCHAR *img, const WCHAR *bad)
     ok(ret == ERROR_PATH_NOT_FOUND || ret == ERROR_FILE_NOT_FOUND, "missing file: %lu\n", ret);
 }
 
+/* A power-down and power-up of the adapter must not unmount the image: it is still readable afterwards. */
+static void test_power_cycle(const WCHAR *phys)
+{
+    HANDLE adapter = CreateFileW(ISOHBA_WIN32_NAME, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE dev;
+    ISOHBA_REQUEST req;
+    BYTE *buf = VirtualAlloc(NULL, 4 * ISO_SECTOR, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    DWORD bytes;
+
+    ok(adapter != INVALID_HANDLE_VALUE, "open the adapter: %lu\n", GetLastError());
+    if (adapter == INVALID_HANDLE_VALUE)
+        return;
+    dev = CreateFileW(phys, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    ok(dev != INVALID_HANDLE_VALUE, "open %ls before the cycle: %lu\n", phys, GetLastError());
+    if (dev != INVALID_HANDLE_VALUE)
+    {
+        SetFilePointer(dev, 16 * ISO_SECTOR, NULL, FILE_BEGIN);
+        ok(ReadFile(dev, buf, ISO_SECTOR, &bytes, NULL) && bytes == ISO_SECTOR, "read before the cycle: %lu\n", GetLastError());
+        CloseHandle(dev);
+    }
+    ZeroMemory(&req, sizeof(req));
+    req.Command = ISOHBA_CMD_CYCLE;
+    ok(DeviceIoControl(adapter, IOCTL_ISOHBA_REQUEST, &req, sizeof(req), &req, sizeof(req), &bytes, NULL),
+       "adapter power cycle: %lu\n", GetLastError());
+    CloseHandle(adapter);
+
+    dev = CreateFileW(phys, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    ok(dev != INVALID_HANDLE_VALUE, "open %ls after the cycle: %lu\n", phys, GetLastError());
+    if (dev == INVALID_HANDLE_VALUE)
+        return;
+    ok(DeviceIoControl(dev, IOCTL_STORAGE_CHECK_VERIFY, NULL, 0, NULL, 0, &bytes, NULL),
+       "media after the cycle: %lu\n", GetLastError());
+    SetFilePointer(dev, 16 * ISO_SECTOR, NULL, FILE_BEGIN);
+    ok(ReadFile(dev, buf, ISO_SECTOR, &bytes, NULL) && bytes == ISO_SECTOR, "read after the cycle: %lu\n", GetLastError());
+    CloseHandle(dev);
+}
+
 static void test_eject(const WCHAR *phys)
 {
     HANDLE dev = CreateFileW(phys, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
@@ -214,6 +253,7 @@ static void test_attach(const WCHAR *iso)
     ok(ret == ERROR_SUCCESS, "physical path: %lu\n", ret);
     ok(!wcsncmp(phys, L"\\\\.\\CDROM", 9), "path %ls\n", phys);
     CloseHandle(h);
+    test_power_cycle(phys);
     test_eject(phys);
 
     ret = open_disk(iso, VIRTUAL_STORAGE_TYPE_DEVICE_ISO, VIRTUAL_DISK_ACCESS_DETACH, &h);

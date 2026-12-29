@@ -15,6 +15,7 @@
 #define ISOHBA_CMD_ATTACH  1
 #define ISOHBA_CMD_DETACH  2
 #define ISOHBA_CMD_QUERY   3
+#define ISOHBA_CMD_CYCLE   4  /* stop and restart the adapter as the port does on a power cycle */
 
 #define ISOHBA_TARGET      0
 #define ISOHBA_LUN         1

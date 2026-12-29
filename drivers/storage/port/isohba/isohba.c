@@ -52,6 +52,10 @@ typedef struct _ISOHBA_EXTENSION
     KMUTEX FileLock;
 } ISOHBA_EXTENSION, *PISOHBA_EXTENSION;
 
+static VOID IsoHbaStop(PISOHBA_EXTENSION Ext);
+static NTSTATUS IsoHbaRestart(PISOHBA_EXTENSION Ext);
+static VOID IsoHbaTakeKept(PISOHBA_EXTENSION Ext);
+
 static PISOHBA_EXTENSION g_Ext;
 static PDEVICE_OBJECT g_Ctl;
 static KMUTEX g_Lock; /* guards g_Ext against adapter stop */
@@ -254,7 +258,18 @@ IsoHbaDispatchDeviceControl(PDEVICE_OBJECT Device, PIRP Irp)
             Status = STATUS_BUFFER_TOO_SMALL;
         else
         {
-            Status = IsoHbaControl(g_Ext, Irp->AssociatedIrp.SystemBuffer);
+            PISOHBA_REQUEST Req = Irp->AssociatedIrp.SystemBuffer;
+
+            if (Req->Command == ISOHBA_CMD_CYCLE)
+            {
+                /* what the port does on a power-down and power-up, for the apitest */
+                PISOHBA_EXTENSION Ext = g_Ext;
+
+                IsoHbaStop(Ext);
+                Status = IsoHbaRestart(Ext);
+            }
+            else
+                Status = IsoHbaControl(g_Ext, Req);
             if (NT_SUCCESS(Status))
                 Irp->IoStatus.Information = sizeof(ISOHBA_REQUEST);
         }
@@ -383,6 +398,7 @@ IsoHbaFindAdapter(
 
     KeInitializeMutex(&Ext->FileLock, 0);
     g_Ext = Ext;
+    IsoHbaTakeKept(Ext);
 
     StorPortSetAdapterBusType(Ext, BusTypeFileBackedVirtual);
     ConfigInfo->MaximumTransferLength = 0x800000;
@@ -408,6 +424,79 @@ static BOOLEAN NTAPI IsoHbaResetBus(PVOID Ext, ULONG PathId)
     return TRUE;
 }
 
+/* The mounted image outlives a stop (a sleep must not unmount it): the stop parks it here and the restart,
+   or a re-added adapter, takes it back. */
+static struct { HANDLE File; ISO_DISC Disc; BOOLEAN Attached; } g_Kept;
+
+static VOID
+IsoHbaTakeKept(PISOHBA_EXTENSION Ext)
+{
+    KeWaitForSingleObject(&Ext->FileLock, Executive, KernelMode, FALSE, NULL);
+    if (g_Kept.Attached && !Ext->Attached)
+    {
+        Ext->File = g_Kept.File;
+        Ext->Disc = g_Kept.Disc;
+        Ext->Attached = TRUE;
+        RtlZeroMemory(&g_Kept, sizeof(g_Kept));
+    }
+    KeReleaseMutex(&Ext->FileLock, FALSE);
+}
+
+static NTSTATUS
+IsoHbaRestart(PISOHBA_EXTENSION Ext)
+{
+    OBJECT_ATTRIBUTES Attr;
+    NTSTATUS Status;
+
+    InitializeObjectAttributes(&Attr, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    Ext->Stop = FALSE;
+    /* no request can be queued while the worker is gone, and a stale wake would only run an empty pass */
+    KeClearEvent(&Ext->Wake);
+    Status = PsCreateSystemThread(&Ext->Thread, THREAD_ALL_ACCESS, &Attr, NULL, NULL, IsoHbaWorker, Ext);
+    if (!NT_SUCCESS(Status))
+    {
+        Ext->Thread = NULL;
+        return Status;
+    }
+    IsoHbaTakeKept(Ext);
+    KeWaitForSingleObject(&g_Lock, Executive, KernelMode, FALSE, NULL);
+    g_Ext = Ext;
+    KeReleaseMutex(&g_Lock, FALSE);
+    return STATUS_SUCCESS;
+}
+
+static VOID
+IsoHbaStop(PISOHBA_EXTENSION Ext)
+{
+    PVOID Thread;
+
+    KeWaitForSingleObject(&g_Lock, Executive, KernelMode, FALSE, NULL);
+    g_Ext = NULL;
+    KeReleaseMutex(&g_Lock, FALSE);
+    KeWaitForSingleObject(&Ext->FileLock, Executive, KernelMode, FALSE, NULL);
+    if (Ext->Attached)
+    {
+        g_Kept.File = Ext->File;
+        g_Kept.Disc = Ext->Disc;
+        g_Kept.Attached = TRUE;
+        Ext->File = NULL;
+        Ext->Disc.Present = 0;
+        Ext->Attached = FALSE;
+    }
+    KeReleaseMutex(&Ext->FileLock, FALSE);
+    if (!Ext->Thread)
+        return;
+    Ext->Stop = TRUE;
+    KeSetEvent(&Ext->Wake, IO_NO_INCREMENT, FALSE);
+    if (NT_SUCCESS(ObReferenceObjectByHandle(Ext->Thread, SYNCHRONIZE, *PsThreadType, KernelMode, &Thread, NULL)))
+    {
+        KeWaitForSingleObject(Thread, Executive, KernelMode, FALSE, NULL);
+        ObDereferenceObject(Thread);
+    }
+    ZwClose(Ext->Thread);
+    Ext->Thread = NULL;
+}
+
 static SCSI_ADAPTER_CONTROL_STATUS
 NTAPI
 IsoHbaAdapterControl(PVOID DeviceExtension, SCSI_ADAPTER_CONTROL_TYPE ControlType, PVOID Parameters)
@@ -416,40 +505,10 @@ IsoHbaAdapterControl(PVOID DeviceExtension, SCSI_ADAPTER_CONTROL_TYPE ControlTyp
 
     /* The port calls stop and restart at PASSIVE_LEVEL from its PnP and power paths, so they may wait. */
     if (ControlType == ScsiRestartAdapter)
-    {
-        PISOHBA_EXTENSION Ext = DeviceExtension;
-        OBJECT_ATTRIBUTES Attr;
-
-        InitializeObjectAttributes(&Attr, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
-        Ext->Stop = FALSE;
-        KeClearEvent(&Ext->Wake);
-        if (!NT_SUCCESS(PsCreateSystemThread(&Ext->Thread, THREAD_ALL_ACCESS, &Attr, NULL, NULL, IsoHbaWorker, Ext)))
-            return ScsiAdapterControlUnsuccessful;
-        KeWaitForSingleObject(&g_Lock, Executive, KernelMode, FALSE, NULL);
-        g_Ext = Ext;
-        KeReleaseMutex(&g_Lock, FALSE);
-        return ScsiAdapterControlSuccess;
-    }
+        return NT_SUCCESS(IsoHbaRestart(DeviceExtension)) ? ScsiAdapterControlSuccess : ScsiAdapterControlUnsuccessful;
     if (ControlType == ScsiStopAdapter)
     {
-        PISOHBA_EXTENSION Ext = DeviceExtension;
-        PVOID Thread;
-
-        KeWaitForSingleObject(&g_Lock, Executive, KernelMode, FALSE, NULL);
-        g_Ext = NULL;
-        KeReleaseMutex(&g_Lock, FALSE);
-        KeWaitForSingleObject(&Ext->FileLock, Executive, KernelMode, FALSE, NULL);
-        IsoHbaDetachNow(Ext);
-        Ext->Attached = FALSE;
-        KeReleaseMutex(&Ext->FileLock, FALSE);
-        Ext->Stop = TRUE;
-        KeSetEvent(&Ext->Wake, IO_NO_INCREMENT, FALSE);
-        if (NT_SUCCESS(ObReferenceObjectByHandle(Ext->Thread, SYNCHRONIZE, *PsThreadType, KernelMode, &Thread, NULL)))
-        {
-            KeWaitForSingleObject(Thread, Executive, KernelMode, FALSE, NULL);
-            ObDereferenceObject(Thread);
-        }
-        ZwClose(Ext->Thread);
+        IsoHbaStop(DeviceExtension);
         return ScsiAdapterControlSuccess;
     }
     if (ControlType != ScsiQuerySupportedControlTypes)
