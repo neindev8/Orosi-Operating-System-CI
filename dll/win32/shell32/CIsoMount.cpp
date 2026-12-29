@@ -142,8 +142,7 @@ HRESULT CIsoMount::MountAll(IShellItemArray *psia, BOOL bShowUI)
                     IUnknown_GetWindow(m_pSite, &owner);
                 ShowMountError(owner, err);
             }
-            if (hrResult == S_OK)
-                hrResult = HRESULT_FROM_WIN32(err);
+            /* Windows reports the failure in its box only: Execute still returns S_OK. */
             continue;
         }
         if (bShowUI)

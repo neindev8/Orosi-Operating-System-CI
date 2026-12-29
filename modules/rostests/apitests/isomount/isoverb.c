@@ -83,7 +83,7 @@ static void test_corrupt(void)
             sel->lpVtbl->SetSelection(sel, array);
             exec->lpVtbl->SetNoShowUI(exec, TRUE);
             hr = exec->lpVtbl->Execute(exec);
-            ok(hr == HRESULT_FROM_WIN32(ERROR_FILE_CORRUPT), "Execute on a corrupt image: 0x%08lx\n", hr);
+            ok(hr == S_OK, "Execute on a corrupt image: 0x%08lx\n", hr);
         }
         if (sel)
             sel->lpVtbl->Release(sel);
