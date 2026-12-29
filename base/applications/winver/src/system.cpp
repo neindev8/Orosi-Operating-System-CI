@@ -223,7 +223,8 @@ Identity read() {
     i.lbi = reg(key.h, L"LeewayBuildId");
     if (i.lbi.empty())
         i.lbi = kernel.get(L"LeewayBuildId");
-    auto lab = reg(key.h, L"BuildLabEx");
+    // BuildLabEx is NT-shaped (Orosi version, lab, stamp); the ledger label is BuildLabLbi.
+    auto lab = reg(key.h, L"BuildLabLbi");
     if (i.orosi && i.lbi.empty() && isLeewayLabel(lab))
         i.lbi = lab;
     if (i.orosi) {
