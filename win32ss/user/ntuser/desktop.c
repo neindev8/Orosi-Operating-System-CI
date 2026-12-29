@@ -512,17 +512,13 @@ GetSystemVersionString(OUT PWSTR pwszzVersion,
     }
     else
     {
-        /* Multi-string for Normal Mode */
+        /* Multi-string for Normal Mode: two lines, as Windows 11 paints them */
         Status = RtlStringCchPrintfW(pwszzVersion,
                                      cchDest,
-                                     L"Orosi \u00b7 Development Preview\n"
-                                     L"Target: Windows 11 24H2 %u.%u%s\n"
-                                     L"%wZ%sBuild %s\n",
-                                     (VerInfo.dwBuildNumber & 0xFFFF),
-                                     (ULONG)VER_PRODUCTBUILD_QFE,
-                                     VersionBuffer,
-                                     &StageString,
+                                     L"Orosi " OROSI_VERSION_SHORT_WSTR L"%s%wZ\n"
+                                     L"Build %s\n",
                                      StageString.Length ? L" " : L"",
+                                     &StageString,
                                      BuildText);
     }
 
