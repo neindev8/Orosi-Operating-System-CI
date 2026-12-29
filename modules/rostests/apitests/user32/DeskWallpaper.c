@@ -187,6 +187,28 @@ CheckStyleRoundTrip(
         RegDeleteKeyValueW(HKEY_CURRENT_USER, DesktopKey, L"WallpaperStyle");
 }
 
+static
+VOID
+CheckReload(
+    _In_ PCWSTR Path)
+{
+    WCHAR Current[MAX_PATH + 1];
+    BOOL Ret;
+
+    Ret = SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (PVOID)Path, SPIF_UPDATEINIFILE);
+    ok(Ret, "SPI_SETDESKWALLPAPER(%S) failed, error %lu\n", Path, GetLastError());
+
+    /* a NULL path reloads the wallpaper named in the registry, it does not remove it */
+    SetLastError(0xdeadbeef);
+    Ret = SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, NULL, SPIF_SENDCHANGE);
+    ok(Ret, "SPI_SETDESKWALLPAPER(NULL) failed, error %lu\n", GetLastError());
+
+    Current[0] = UNICODE_NULL;
+    Ret = SystemParametersInfoW(SPI_GETDESKWALLPAPER, ARRAYSIZE(Current), Current, 0);
+    ok(Ret, "SPI_GETDESKWALLPAPER failed, error %lu\n", GetLastError());
+    ok(lstrcmpiW(Current, Path) == 0, "after the reload SPI_GETDESKWALLPAPER returned %S, expected %S\n", Current, Path);
+}
+
 START_TEST(DeskWallpaper)
 {
     WCHAR Original[MAX_PATH + 1], Temp[MAX_PATH], Png[MAX_PATH], Jpg[MAX_PATH], Bmp[MAX_PATH], Missing[MAX_PATH], Transcoded[MAX_PATH];
@@ -218,6 +240,7 @@ START_TEST(DeskWallpaper)
     CheckWallpaper(Bmp, Transcoded, 0x00FFD8FF, 0x00FFFFFF, __LINE__);
     CheckWallpaper(Missing, Transcoded, 0x00FFD8FF, 0x00FFFFFF, __LINE__);
     CheckStyleRoundTrip(Bmp);
+    CheckReload(Bmp);
     CountAfter = QueryTranscodedCount();
     printf("TranscodedImageCount went from %lu to %lu\n", CountBefore, CountAfter);
 
