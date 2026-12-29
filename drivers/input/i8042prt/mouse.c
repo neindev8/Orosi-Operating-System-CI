@@ -523,6 +523,10 @@ cleanup:
 			if (MouseHook->IsrRoutine)
 				DeviceExtension->MouseHook.IsrRoutine = MouseHook->IsrRoutine;
 
+			MouseHook->IsrWritePort = i8042MouIsrWritePort;
+			MouseHook->QueueMousePacket = i8042MouQueuePacket;
+			MouseHook->CallContext = DeviceExtension;
+
 			Status = STATUS_SUCCESS;
 			break;
 		}
