@@ -528,18 +528,9 @@ cleanup:
 		}
 		case IOCTL_INTERNAL_I8042_MOUSE_WRITE_BUFFER:
 		{
-			TRACE_(I8042PRT, "IRP_MJ_INTERNAL_DEVICE_CONTROL / IOCTL_INTERNAL_I8042_MOUSE_WRITE_BUFFER\n");
-			if (!Stack->Parameters.DeviceIoControl.Type3InputBuffer ||
-			    Stack->Parameters.DeviceIoControl.InputBufferLength == 0)
-			{
-				Status = STATUS_INVALID_PARAMETER;
-				break;
-			}
-
-			/* The bytes go out one by one through the packet engine, each one acknowledged by the device */
-			IoMarkIrpPending(Irp);
-			IoStartPacket(DeviceObject, Irp, NULL, NULL);
-			return STATUS_PENDING;
+			DPRINT1("IOCTL_INTERNAL_I8042_MOUSE_WRITE_BUFFER not implemented\n");
+			Status = STATUS_NOT_IMPLEMENTED;
+			break;
 		}
 		case IOCTL_INTERNAL_I8042_MOUSE_START_INFORMATION:
 		{
