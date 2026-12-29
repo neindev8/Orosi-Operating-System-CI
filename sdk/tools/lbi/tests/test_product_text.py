@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""
+PROJECT:     LiberNT - Leeway Development Works
+LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+PURPOSE:     User-visible and debug product text names the system Orosi.
+COPYRIGHT:   Copyright 2026 Leeway Open Software
+
+Run:  python3 -I sdk/tools/lbi/tests/test_product_text.py
+"""
+import os
+import unittest
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
+
+STALE = (
+    ("base/applications/mstsc/win32.c", "LiberNT Remote Desktop"),
+    ("base/applications/charmap_new/MainWindow.cpp", "LiberNT Character Map"),
+    ("dll/win32/devmgr/devmgmt/MainWindow.cpp", "LiberNT Device Manager"),
+    ("base/applications/screensavers/3dtext/settings.c", "LiberNT Rocks"),
+    ("base/applications/wordpad/host/include/reactos/version.rc", "LiberNT WordPad (standalone"),
+    ("drivers/network/nwifi/nwifi.c", "LiberNT Native WiFi Filter"),
+    ("drivers/usb/usbrndis/usbrndis.c", "USBRNDIS: LiberNT USB RNDIS"),
+    ("sdk/lib/rtl/acl.c", "LiberNT: Object ACE"),
+    ("base/system/services/services.c", "LiberNT Setup currently"),
+    ("bootloader/gui/bmui.c", "startup option for LiberNT"),
+    ("drivers/bluetooth/bthmini/hci.c", 'BTH_MAX_NAME_SIZE, "LiberNT"'),
+    ("drivers/bluetooth/vbthhci/vbthhci.c", "LiberNT Headphones"),
+)
+
+
+class ProductText(unittest.TestCase):
+    def test_text_names_orosi(self):
+        for rel, literal in STALE:
+            with open(os.path.join(ROOT, rel), encoding="utf-8", errors="replace") as f:
+                self.assertNotIn(literal, f.read(), rel)
+
+
+if __name__ == "__main__":
+    unittest.main()
