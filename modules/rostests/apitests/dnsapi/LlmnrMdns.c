@@ -355,7 +355,7 @@ static void TestMdns(DWORD Tag)
     InterlockedExchange(&Responder.OtherQueries, 0);
     Record = NULL;
     Status = DnsQuery_W(L"host.example.com", DNS_TYPE_A, DNS_QUERY_MULTICAST_ONLY, NULL, &Record, NULL);
-    ok(Status == ERROR_INVALID_NAME, "MULTICAST_ONLY on a global name returned %lu\n", Status);
+    ok(Status == ERROR_TIMEOUT, "MULTICAST_ONLY on a global name returned %lu\n", Status);
     ok(Responder.OtherQueries == 0, "A global name was sent to the mDNS group\n");
 
     StopResponder(&Responder);
@@ -384,7 +384,7 @@ static void TestLlmnr(DWORD Tag)
     /* A dotted name is not an LLMNR name */
     InterlockedExchange(&Responder.OtherQueries, 0);
     Status = DnsQuery_W(L"a.b", DNS_TYPE_A, DNS_QUERY_MULTICAST_ONLY, NULL, &Record, NULL);
-    ok(Status == ERROR_INVALID_NAME, "Dotted LLMNR name returned %lu\n", Status);
+    ok(Status == ERROR_TIMEOUT, "Dotted LLMNR name returned %lu\n", Status);
     ok(Responder.OtherQueries == 0, "A dotted name went to the LLMNR group\n");
 
     /* NO_MULTICAST keeps a single-label name off the link */

@@ -150,7 +150,8 @@ START_TEST(HostsFile)
     ok(Ip4 == IP4(10, 77, 0, 1), "hosta: address 0x%08lx\n", Ip4);
 
     Status = QueryA(L"alias1.apitest", &Ip4);
-    ok(Status == ERROR_SUCCESS && Ip4 == IP4(10, 77, 0, 1), "alias: status %lu address 0x%08lx\n", Status, Ip4);
+    /* Windows maps only the first name of a hosts line; the aliases after it are not resolved from the file */
+    ok(!(Status == ERROR_SUCCESS && Ip4 == IP4(10, 77, 0, 1)), "alias resolved from the hosts line: address 0x%08lx\n", Ip4);
 
     Status = QueryA(L"HOSTA.ApiTest", &Ip4);
     ok(Status == ERROR_SUCCESS && Ip4 == IP4(10, 77, 0, 1), "case: status %lu address 0x%08lx\n", Status, Ip4);
@@ -234,7 +235,8 @@ START_TEST(HostsFile)
             /* DnsQuery_W: the name is wide whatever the UNICODE setting of this test says */
             PCWSTR Name = (PCWSTR)Record->pName;
 
-            ok(lstrcmpW(Name, L"mixed.apitest") == 0, "answer name %ls, expected mixed.apitest\n", Name);
+            /* the record carries the spelling of the hosts line, not of the query */
+            ok(lstrcmpW(Name, L"Mixed.apitest") == 0, "answer name %ls, expected Mixed.apitest\n", Name);
             DnsRecordListFree(Record, DnsFreeRecordList);
         }
     }
