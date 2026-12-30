@@ -1208,6 +1208,16 @@ IopFixupResourceListWithRequirements(IN PIO_RESOURCE_REQUIREMENTS_LIST Requireme
                                       sizeof(NewDesc.u.DevicePrivate.Data));
                         break;
 
+                    case CmResourceTypeConnection:
+                        /* A connection names an object owned by another driver: nothing to arbitrate */
+                        NewDesc.u.Connection.Class = IoDesc->u.Connection.Class;
+                        NewDesc.u.Connection.Type = IoDesc->u.Connection.Type;
+                        NewDesc.u.Connection.Reserved1 = IoDesc->u.Connection.Reserved1;
+                        NewDesc.u.Connection.Reserved2 = IoDesc->u.Connection.Reserved2;
+                        NewDesc.u.Connection.IdLowPart = IoDesc->u.Connection.IdLowPart;
+                        NewDesc.u.Connection.IdHighPart = IoDesc->u.Connection.IdHighPart;
+                        break;
+
                     default:
                         DPRINT1("Unsupported resource type: %x\n", IoDesc->Type);
                         FoundResource = FALSE;
