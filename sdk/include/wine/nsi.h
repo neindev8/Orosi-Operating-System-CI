@@ -519,6 +519,12 @@ struct nsiproxy_request_notification
    asked at the start of nearly every iphlpapi call. */
 #define NSI_NDIS_COMPARTMENT_TABLE         8
 
+struct nsi_ndis_cmpt_rw
+{
+    UINT compartment_id;
+    UINT reserved;  /* reads zero on Windows 11 26100 */
+};
+
 #define NSI_PARAM_TYPE_RW      0
 #define NSI_PARAM_TYPE_DYNAMIC 1
 #define NSI_PARAM_TYPE_STATIC  2
