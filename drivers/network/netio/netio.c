@@ -441,6 +441,9 @@ WfpInitializeBoot(VOID);
 VOID
 NsiInitialize(VOID);
 
+VOID
+WfpFlowStartup(VOID);
+
 NTSTATUS NTAPI
 DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING RegistryPath)
 {
@@ -456,6 +459,7 @@ DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING RegistryPath)
     WfpInitializeEvents();
     WfpInitializeMode();
     WfpInitializeBoot();
+    WfpFlowStartup();
 
     return WskNameCreateDevice(DriverObject);
 }

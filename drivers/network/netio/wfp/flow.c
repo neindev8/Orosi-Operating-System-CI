@@ -63,6 +63,9 @@ typedef struct _WFP_STREAM_DATA
     PWFP_PACKET Packet;
 } WFP_STREAM_DATA, *PWFP_STREAM_DATA;
 
+static LIST_ENTRY WfpPendingOptions = { &WfpPendingOptions, &WfpPendingOptions };
+static KTIMER WfpSweepTimer;
+static KDPC WfpSweepDpc;
 static LIST_ENTRY WfpFlows = { &WfpFlows, &WfpFlows };
 static UINT64 WfpNextFlowId;
 
@@ -242,13 +245,158 @@ FwpsFlowRemoveContext0(
     return Status;
 }
 
+/* How long the state of a connectionless endpoint lives after it was last used, and how often the
+   sweep that ends such a state runs, in seconds. MEASURED on Windows 11 26100 with a probe driver:
+   entries idle for roughly sixty seconds for a peer, and thirty for a group, are taken away by a
+   sweep of about twenty-one seconds, so an entry lives somewhere between its own threshold and one
+   sweep longer. The sweep here is shorter than the one measured, which only makes the slack around
+   the threshold smaller. */
+#define WFP_UNICAST_LIFETIME  60
+#define WFP_MCAST_LIFETIME    30
+#define WFP_SWEEP_SECONDS     15
+
+static
+BOOLEAN
+WfpFlowToGroup(
+    _In_ const WFP_FLOW *Flow)
+{
+    /* A group or a broadcast of this subnet is not distinguished from a directed broadcast here,
+       because the mask of the sending interface is not part of what the shim hands over. */
+    return (Flow->RemoteAddress & 0xf0000000) == 0xe0000000 ||
+           Flow->RemoteAddress == 0xffffffff;
+}
+
+static
+ULONG64
+WfpFlowLifetime(
+    _In_ const WFP_FLOW *Flow)
+{
+    BOOLEAN Group = WfpFlowToGroup(Flow);
+    ULONG Seconds = Group ? WFP_MCAST_LIFETIME : WFP_UNICAST_LIFETIME;
+    ULONG Asked = Group ? Flow->McastBcastLifetime : Flow->UnicastLifetime;
+
+    /* MEASURED in the same runs: a callout asking for an hour at the authorisation keeps its state
+       over a silence that would otherwise end it, and one asking for ten seconds loses it after
+       about seventeen, where the stack's own sixty would have kept it. So what a callout asks for
+       is obeyed either way, and it is read in seconds. A request of zero is not a request. */
+    if (Asked != 0)
+    {
+        Seconds = Asked;
+    }
+    return (ULONG64)Seconds * 10000000;
+}
+
+static
+VOID
+WfpUnlinkFlowLocked(
+    _In_ PWFP_FLOW Flow,
+    _Inout_ PLIST_ENTRY FreeList,
+    _Inout_ PWFP_FLOW_CONTEXT *Removed)
+{
+    PWFP_FLOW_CONTEXT FlowContext;
+    PLIST_ENTRY ContextEntry;
+
+    while (!IsListEmpty(&Flow->Contexts))
+    {
+        ContextEntry = RemoveHeadList(&Flow->Contexts);
+        FlowContext = CONTAINING_RECORD(ContextEntry, WFP_FLOW_CONTEXT, Link);
+        if (FlowContext->Active != 0)
+        {
+            FlowContext->Removed = TRUE;
+        }
+        else
+        {
+            FlowContext->Next = *Removed;
+            *Removed = FlowContext;
+        }
+    }
+    RemoveEntryList(&Flow->Link);
+    InsertTailList(FreeList, &Flow->Link);
+}
+
+static
+VOID
+WfpReleaseFlows(
+    _Inout_ PLIST_ENTRY FreeList,
+    _Inout_opt_ PWFP_FLOW_CONTEXT Removed)
+{
+    PWFP_FLOW_CONTEXT FlowContext;
+
+    while (Removed != NULL)
+    {
+        FlowContext = Removed;
+        Removed = FlowContext->Next;
+        WfpDeleteFlowContext(FlowContext);
+    }
+
+    while (!IsListEmpty(FreeList))
+    {
+        ExFreePoolWithTag(RemoveHeadList(FreeList), WFP_TAG);
+    }
+}
+
+/* Every state whose life is over goes here, on the stack's own account and with no traffic needed,
+   which is how Windows ends them: the callouts holding a context on such a state are told through
+   their flow delete function at the sweep. */
+static KDEFERRED_ROUTINE WfpSweepFlows;
+
+static
+VOID
+NTAPI
+WfpSweepFlows(
+    _In_ PKDPC Dpc,
+    _In_opt_ PVOID Context,
+    _In_opt_ PVOID Argument1,
+    _In_opt_ PVOID Argument2)
+{
+    PWFP_FLOW_CONTEXT Removed = NULL;
+    PLIST_ENTRY Entry, NextEntry;
+    LIST_ENTRY FreeList;
+    ULONG64 Now;
+    PWFP_FLOW Flow;
+    KIRQL OldIrql;
+
+    UNREFERENCED_PARAMETER(Dpc);
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+
+    InitializeListHead(&FreeList);
+    Now = KeQueryInterruptTime();
+
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    for (Entry = WfpFlows.Flink; Entry != &WfpFlows; Entry = NextEntry)
+    {
+        NextEntry = Entry->Flink;
+        Flow = CONTAINING_RECORD(Entry, WFP_FLOW, Link);
+        if (Now - Flow->LastActivity >= WfpFlowLifetime(Flow))
+        {
+            WfpUnlinkFlowLocked(Flow, &FreeList, &Removed);
+        }
+    }
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+
+    WfpReleaseFlows(&FreeList, Removed);
+}
+
+VOID
+WfpFlowStartup(VOID)
+{
+    LARGE_INTEGER Due;
+
+    KeInitializeDpc(&WfpSweepDpc, WfpSweepFlows, NULL);
+    KeInitializeTimerEx(&WfpSweepTimer, SynchronizationTimer);
+    Due.QuadPart = -(LONGLONG)WFP_SWEEP_SECONDS * 10000000;
+    KeSetTimerEx(&WfpSweepTimer, Due, WFP_SWEEP_SECONDS * 1000, &WfpSweepDpc);
+}
+
 static
 VOID
 WfpDeleteFlows(
     _In_ ULONG64 EndpointId)
 {
-    PWFP_FLOW_CONTEXT FlowContext, Removed = NULL;
-    PLIST_ENTRY Entry, NextEntry, ContextEntry;
+    PWFP_FLOW_CONTEXT Removed = NULL;
+    PLIST_ENTRY Entry, NextEntry;
     LIST_ENTRY FreeList;
     PWFP_FLOW Flow;
     KIRQL OldIrql;
@@ -265,31 +413,39 @@ WfpDeleteFlows(
             continue;
         }
 
-        while (!IsListEmpty(&Flow->Contexts))
-        {
-            ContextEntry = RemoveHeadList(&Flow->Contexts);
-            FlowContext = CONTAINING_RECORD(ContextEntry, WFP_FLOW_CONTEXT, Link);
-            if (FlowContext->Active != 0)
-            {
-                FlowContext->Removed = TRUE;
-            }
-            else
-            {
-                FlowContext->Next = Removed;
-                Removed = FlowContext;
-            }
-        }
-        RemoveEntryList(&Flow->Link);
-        InsertTailList(&FreeList, &Flow->Link);
+        WfpUnlinkFlowLocked(Flow, &FreeList, &Removed);
     }
     KeReleaseSpinLock(&WfpLock, OldIrql);
 
-    while (Removed != NULL)
+    WfpReleaseFlows(&FreeList, Removed);
+}
+
+/* What a callout asked for at an authorisation that never made a state goes when the endpoint
+   does, so that nothing of a closed endpoint is kept. */
+static
+VOID
+WfpDropPendingOptions(
+    _In_ ULONG64 EndpointId)
+{
+    PWFP_PENDING_OPTIONS Pending;
+    PLIST_ENTRY Entry, NextEntry;
+    LIST_ENTRY FreeList;
+    KIRQL OldIrql;
+
+    InitializeListHead(&FreeList);
+
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    for (Entry = WfpPendingOptions.Flink; Entry != &WfpPendingOptions; Entry = NextEntry)
     {
-        FlowContext = Removed;
-        Removed = FlowContext->Next;
-        WfpDeleteFlowContext(FlowContext);
+        NextEntry = Entry->Flink;
+        Pending = CONTAINING_RECORD(Entry, WFP_PENDING_OPTIONS, Link);
+        if (Pending->EndpointId == EndpointId)
+        {
+            RemoveEntryList(&Pending->Link);
+            InsertTailList(&FreeList, &Pending->Link);
+        }
     }
+    KeReleaseSpinLock(&WfpLock, OldIrql);
 
     while (!IsListEmpty(&FreeList))
     {
@@ -303,6 +459,7 @@ WfpShimEndpointClosed(
     _In_ ULONG64 EndpointId)
 {
     WfpPendCancelEndpoint(EndpointId);
+    WfpDropPendingOptions(EndpointId);
     WfpRedirectRecordsClose(EndpointId);
     WfpRedirectDropEndpoint(EndpointId);
     if (!IsListEmpty(&WfpFlows))
@@ -324,15 +481,19 @@ WfpShimDatagramActive(VOID)
 static
 UINT64
 WfpFindFlowLocked(
-    _In_ const WFP_SHIM_FLOW *Datagram)
+    _In_ const WFP_SHIM_FLOW *Datagram,
+    _Inout_ PLIST_ENTRY FreeList,
+    _Inout_ PWFP_FLOW_CONTEXT *Removed)
 {
+    ULONG64 Now = KeQueryInterruptTime();
+    PLIST_ENTRY Entry, NextEntry;
     PWFP_FLOW Flow;
-    PLIST_ENTRY Entry;
 
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
 
-    for (Entry = WfpFlows.Flink; Entry != &WfpFlows; Entry = Entry->Flink)
+    for (Entry = WfpFlows.Flink; Entry != &WfpFlows; Entry = NextEntry)
     {
+        NextEntry = Entry->Flink;
         Flow = CONTAINING_RECORD(Entry, WFP_FLOW, Link);
         if (Flow->EndpointId == Datagram->EndpointId &&
             Flow->RemoteAddress == Datagram->RemoteAddress &&
@@ -341,6 +502,16 @@ WfpFindFlowLocked(
             Flow->LocalPort == Datagram->LocalPort &&
             Flow->Protocol == Datagram->Protocol)
         {
+            /* A state that has gone unused for its whole life is over: it is taken away here, so
+               that the datagram which found it is authorised afresh and gets a new one. Windows
+               ends such a state on the next send rather than on a timer, which is what this is. */
+            if (Now - Flow->LastActivity >= WfpFlowLifetime(Flow))
+            {
+                WfpUnlinkFlowLocked(Flow, FreeList, Removed);
+                return 0;
+            }
+
+            Flow->LastActivity = Now;
             return Flow->Id;
         }
     }
@@ -352,12 +523,18 @@ BOOLEAN
 WfpFlowExists(
     _In_ const WFP_SHIM_FLOW *Datagram)
 {
+    PWFP_FLOW_CONTEXT Removed = NULL;
+    LIST_ENTRY FreeList;
     UINT64 FlowId;
     KIRQL OldIrql;
 
+    InitializeListHead(&FreeList);
+
     KeAcquireSpinLock(&WfpLock, &OldIrql);
-    FlowId = WfpFindFlowLocked(Datagram);
+    FlowId = WfpFindFlowLocked(Datagram, &FreeList, &Removed);
     KeReleaseSpinLock(&WfpLock, OldIrql);
+
+    WfpReleaseFlows(&FreeList, Removed);
     return FlowId != 0;
 }
 
@@ -367,15 +544,20 @@ WfpGetFlow(
     _In_ const WFP_SHIM_FLOW *Datagram,
     _Out_ PBOOLEAN Created)
 {
+    PWFP_PENDING_OPTIONS Pending, Taken = NULL;
+    PWFP_FLOW_CONTEXT Removed = NULL;
+    LIST_ENTRY FreeList;
+    PLIST_ENTRY Entry;
     PWFP_FLOW New;
     UINT64 FlowId;
     KIRQL OldIrql;
 
     *Created = FALSE;
+    InitializeListHead(&FreeList);
     New = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*New), WFP_TAG);
 
     KeAcquireSpinLock(&WfpLock, &OldIrql);
-    FlowId = WfpFindFlowLocked(Datagram);
+    FlowId = WfpFindFlowLocked(Datagram, &FreeList, &Removed);
 
     if (FlowId == 0 && New != NULL)
     {
@@ -389,13 +571,38 @@ WfpGetFlow(
         New->Protocol = Datagram->Protocol;
         New->Outbound = Datagram->Outbound;
         New->Loopback = Datagram->Loopback;
+        New->LastActivity = KeQueryInterruptTime();
         InitializeListHead(&New->Contexts);
+
+        /* MEASURED on Windows 11 26100: what a callout asks for at the authorisation applies to the
+           state that authorisation creates, and does not carry over to a state made later for the
+           same endpoint - a request is taken once, by the state it was made for. */
+        for (Entry = WfpPendingOptions.Flink; Entry != &WfpPendingOptions; Entry = Entry->Flink)
+        {
+            Pending = CONTAINING_RECORD(Entry, WFP_PENDING_OPTIONS, Link);
+            if (Pending->EndpointId == Datagram->EndpointId)
+            {
+                New->MulticastStateSet = Pending->MulticastStateSet;
+                New->MulticastState = Pending->MulticastState;
+                New->LooseSourceMapping = Pending->LooseSourceMapping;
+                New->UnicastLifetime = Pending->UnicastLifetime;
+                New->McastBcastLifetime = Pending->McastBcastLifetime;
+                RemoveEntryList(&Pending->Link);
+                Taken = Pending;
+                break;
+            }
+        }
         InsertTailList(&WfpFlows, &New->Link);
         New = NULL;
         *Created = TRUE;
     }
     KeReleaseSpinLock(&WfpLock, OldIrql);
 
+    WfpReleaseFlows(&FreeList, Removed);
+    if (Taken != NULL)
+    {
+        ExFreePoolWithTag(Taken, WFP_TAG);
+    }
     if (New != NULL)
     {
         ExFreePoolWithTag(New, WFP_TAG);
@@ -1878,6 +2085,8 @@ WfpRecordClassifyOption(
     _In_ ULONG Option,
     _In_ ULONG Value)
 {
+    PWFP_PENDING_OPTIONS Spare, Waiting = NULL;
+    BOOLEAN Found = FALSE;
     PLIST_ENTRY Entry;
     PWFP_FLOW Flow;
     KIRQL OldIrql;
@@ -1887,6 +2096,8 @@ WfpRecordClassifyOption(
         return;
     }
 
+    Spare = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Spare), WFP_TAG);
+
     KeAcquireSpinLock(&WfpLock, &OldIrql);
     for (Entry = WfpFlows.Flink; Entry != &WfpFlows; Entry = Entry->Flink)
     {
@@ -1895,6 +2106,7 @@ WfpRecordClassifyOption(
         {
             continue;
         }
+        Found = TRUE;
         switch (Option)
         {
             case FWP_CLASSIFY_OPTION_MULTICAST_STATE:
@@ -1914,7 +2126,53 @@ WfpRecordClassifyOption(
                 break;
         }
     }
+
+    /* Nothing of that endpoint exists yet: the authorisation that is asking has not created its
+       state, so what it asked for waits here for that state to be made. */
+    if (!Found && Spare != NULL)
+    {
+        for (Entry = WfpPendingOptions.Flink; Entry != &WfpPendingOptions; Entry = Entry->Flink)
+        {
+            Waiting = CONTAINING_RECORD(Entry, WFP_PENDING_OPTIONS, Link);
+            if (Waiting->EndpointId == EndpointId)
+            {
+                break;
+            }
+            Waiting = NULL;
+        }
+        if (Waiting == NULL)
+        {
+            RtlZeroMemory(Spare, sizeof(*Spare));
+            Spare->EndpointId = EndpointId;
+            InsertTailList(&WfpPendingOptions, &Spare->Link);
+            Waiting = Spare;
+            Spare = NULL;
+        }
+        switch (Option)
+        {
+            case FWP_CLASSIFY_OPTION_MULTICAST_STATE:
+                Waiting->MulticastState = Value;
+                Waiting->MulticastStateSet = TRUE;
+                break;
+            case FWP_CLASSIFY_OPTION_LOOSE_SOURCE_MAPPING:
+                Waiting->LooseSourceMapping = (BOOLEAN)(Value != 0);
+                break;
+            case FWP_CLASSIFY_OPTION_UNICAST_LIFETIME:
+                Waiting->UnicastLifetime = Value;
+                break;
+            case FWP_CLASSIFY_OPTION_MCAST_BCAST_LIFETIME:
+                Waiting->McastBcastLifetime = Value;
+                break;
+            default:
+                break;
+        }
+    }
     KeReleaseSpinLock(&WfpLock, OldIrql);
+
+    if (Spare != NULL)
+    {
+        ExFreePoolWithTag(Spare, WFP_TAG);
+    }
 }
 
 /* Mark the TCP flow a handle names as aborted, and return its endpoint: from then on the stream

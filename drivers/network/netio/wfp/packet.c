@@ -375,11 +375,12 @@ FwpsInjectionHandleDestroy0(
 /* What a callout may tell the engine about the traffic it has just classified. Measured on Windows
    11 26100: all four options are accepted at every layer that was tried, the two ALE layers and the
    outbound transport layer included, so the option is not checked against the layer being
-   classified. What each one then changes is not measured. A loose source mapping asks for what this
-   engine already does, since datagram state here is found for a datagram from any source. The other
-   three would need state to expire on a timer, which this engine does not have: they are recorded
-   with the endpoint's flows for the work that will, and none of them is reported as having taken
-   effect. A caller asking for something this stack would have to lie about - an option it does not
+   classified. A loose source mapping asks for what this engine already does, since datagram state
+   here is found for a datagram from any source, and a multicast state is recorded with the state of
+   the endpoint and acted upon by nothing. The two lifetimes ARE acted upon: WfpRecordClassifyOption
+   keeps them with the state of the endpoint, and WfpFlowLifetime decides from them how long that
+   state lives, against the measurement recorded beside those constants. None of the three is
+   reported back to the caller as having taken effect. A caller asking for something this stack would have to lie about - an option it does not
    know, or no value at all - is refused rather than accepted. */
 NTSTATUS
 NTAPI

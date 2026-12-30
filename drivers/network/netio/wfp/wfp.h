@@ -124,6 +124,19 @@ typedef struct _WFP_FLOW_CONTEXT
     BOOLEAN Removed;
 } WFP_FLOW_CONTEXT, *PWFP_FLOW_CONTEXT;
 
+/* What a callout asked for at an authorisation, kept until the state that authorisation creates
+   exists to carry it. One per endpoint, and taken by the first state made for that endpoint. */
+typedef struct _WFP_PENDING_OPTIONS
+{
+    LIST_ENTRY Link;
+    ULONG64 EndpointId;
+    BOOLEAN MulticastStateSet;
+    BOOLEAN LooseSourceMapping;
+    ULONG MulticastState;
+    ULONG UnicastLifetime;
+    ULONG McastBcastLifetime;
+} WFP_PENDING_OPTIONS, *PWFP_PENDING_OPTIONS;
+
 typedef struct _WFP_FLOW
 {
     LIST_ENTRY Link;
@@ -144,6 +157,8 @@ typedef struct _WFP_FLOW
     ULONG MulticastState;
     ULONG UnicastLifetime;
     ULONG McastBcastLifetime;
+    /* when this state was last used, in interrupt time, so that a silence can end it */
+    ULONG64 LastActivity;
     LIST_ENTRY Contexts;
 } WFP_FLOW, *PWFP_FLOW;
 
