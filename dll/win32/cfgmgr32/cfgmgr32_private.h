@@ -106,3 +106,13 @@ extern LSTATUS init_device_interface( struct device_interface *iface, const WCHA
 extern LSTATUS open_device_interface_key( const struct device_interface *iface, REGSAM access, BOOL open, HKEY *hkey );
 extern LSTATUS enum_device_interface_property_keys( HKEY hkey, const struct device_interface *iface, DEVPROPKEY *buffer, ULONG *size );
 extern LSTATUS query_device_interface_property( HKEY hkey, const struct device_interface *iface, struct property *prop );
+
+#ifdef __REACTOS__
+/*
+ * Takes a devnode out of the root bus's list without touching its registry
+ * keys, which is what ends a software device's presence while leaving the
+ * record its next creation needs. Deliberately not exported: nothing outside
+ * this dll has business ending a device's presence without uninstalling it.
+ */
+extern CONFIGRET WINAPI CmpDeregisterDevNode( DEVINST dnDevInst );
+#endif
