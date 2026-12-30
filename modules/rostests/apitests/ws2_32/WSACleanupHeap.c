@@ -90,9 +90,17 @@ SendUnread(SOCKET Socket)
 
 static HANDLE ReceiveThread;
 
-/* What the parked receive was answered with, for the case that asks */
-static volatile LONG ReceiveResult = -2;
-static volatile LONG ReceiveError = -2;
+/* What the parked call was answered with, for the cases that ask */
+static volatile LONG ParkedResult = -2;
+static volatile LONG ParkedError = -2;
+
+/* Says what a parked call was answered with, in the one form every case prints */
+static VOID
+SayWhatItWasTold(PCSTR What)
+{
+    printf("the parked %s returned %ld, error %ld\n",
+           What, (long)ParkedResult, (long)ParkedError);
+}
 
 static DWORD WINAPI
 ReceiveForever(LPVOID Context)
@@ -101,8 +109,8 @@ ReceiveForever(LPVOID Context)
     int Result;
 
     Result = recv((SOCKET)(ULONG_PTR)Context, Buffer, sizeof(Buffer), 0);
-    ReceiveError = (Result == SOCKET_ERROR) ? WSAGetLastError() : 0;
-    ReceiveResult = Result;
+    ParkedError = (Result == SOCKET_ERROR) ? WSAGetLastError() : 0;
+    ParkedResult = Result;
     return 0;
 }
 
@@ -125,6 +133,74 @@ SendAfterADelay(LPVOID Context)
     Sleep(SenderDelay);
     send((SOCKET)(ULONG_PTR)Context, &Byte, 1, 0);
     return 0;
+}
+
+/* The same wait, in the three other shapes a call can be parked in */
+static DWORD WINAPI
+ReceiveFromForever(LPVOID Context)
+{
+    CHAR Buffer[64];
+    SOCKADDR_IN From;
+    int Length = sizeof(From);
+    int Result;
+
+    Result = recvfrom((SOCKET)(ULONG_PTR)Context, Buffer, sizeof(Buffer), 0,
+                      (SOCKADDR *)&From, &Length);
+    ParkedError = (Result == SOCKET_ERROR) ? WSAGetLastError() : 0;
+    ParkedResult = Result;
+    return 0;
+}
+
+static DWORD WINAPI
+AcceptForever(LPVOID Context)
+{
+    SOCKET Accepted;
+
+    Accepted = accept((SOCKET)(ULONG_PTR)Context, NULL, NULL);
+    ParkedError = (Accepted == INVALID_SOCKET) ? WSAGetLastError() : 0;
+    ParkedResult = (Accepted == INVALID_SOCKET) ? SOCKET_ERROR : 0;
+    if (Accepted != INVALID_SOCKET)
+        closesocket(Accepted);
+    return 0;
+}
+
+/* Somewhere that will not answer and will not refuse, so the connect is still on its way */
+static DWORD WINAPI
+ConnectForever(LPVOID Context)
+{
+    SOCKADDR_IN Address;
+    int Result;
+
+    ZeroMemory(&Address, sizeof(Address));
+    Address.sin_family = AF_INET;
+    Address.sin_addr.s_addr = inet_addr("10.255.255.1");
+    Address.sin_port = htons(9);
+    Result = connect((SOCKET)(ULONG_PTR)Context, (SOCKADDR *)&Address, sizeof(Address));
+    ParkedError = (Result == SOCKET_ERROR) ? WSAGetLastError() : 0;
+    ParkedResult = Result;
+    return 0;
+}
+
+/* Parks one call of the given shape and gives it time to settle into the provider */
+static HANDLE
+ParkACall(LPTHREAD_START_ROUTINE What, SOCKET Socket)
+{
+    HANDLE Thread = CreateThread(NULL, 0, What, (LPVOID)(ULONG_PTR)Socket, 0, NULL);
+
+    if (Thread)
+        Sleep(500);
+    return Thread;
+}
+
+/* Waits for the parked call to come out; says so and fails the case when it never does */
+static VOID
+WaitForTheParkedCall(HANDLE Thread, PCSTR What)
+{
+    if (WaitForSingleObject(Thread, 10000) != WAIT_OBJECT_0)
+    {
+        printf("the parked %s never came back\n", What);
+        ExitProcess(7);
+    }
 }
 
 static DWORD WINAPI
@@ -353,14 +429,104 @@ RunCase(ULONG Case)
             }
 
             /* Printed whatever it says, so that a run shows the answer and not only a verdict */
-            printf("the parked receive returned %ld, error %ld\n",
-                   (long)ReceiveResult, (long)ReceiveError);
+            SayWhatItWasTold("receive");
 
             /* Windows 11 26100 answers such a call -1 with WSAECONNRESET: the connection is
              * gone with the provider that was holding it, and the caller is told so. */
-            if (ReceiveResult != SOCKET_ERROR || ReceiveError != WSAECONNRESET)
+            if (ParkedResult != SOCKET_ERROR || ParkedError != WSAECONNRESET)
                 ExitProcess(8);
 
+            closesocket(Client);
+            break;
+        }
+
+        case 13: /* the same question of a datagram socket, which has no connection to lose */
+        {
+            SOCKADDR_IN Address;
+            HANDLE Parked;
+
+            Peer = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            if (Peer == INVALID_SOCKET)
+                break;
+            ZeroMemory(&Address, sizeof(Address));
+            Address.sin_family = AF_INET;
+            Address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            if (bind(Peer, (SOCKADDR *)&Address, sizeof(Address)) != 0)
+                break;
+
+            Parked = ParkACall(ReceiveFromForever, Peer);
+            if (!Parked)
+                break;
+
+            WSACleanup();
+
+            WaitForTheParkedCall(Parked, "receive-from");
+            SayWhatItWasTold("receive-from");
+            break;
+        }
+
+        case 14: /* and of a socket that is listening, where there is no connection yet */
+        {
+            SOCKADDR_IN Address;
+            HANDLE Parked;
+
+            Peer = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+            if (Peer == INVALID_SOCKET)
+                break;
+            ZeroMemory(&Address, sizeof(Address));
+            Address.sin_family = AF_INET;
+            Address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            if (bind(Peer, (SOCKADDR *)&Address, sizeof(Address)) != 0 ||
+                listen(Peer, 1) != 0)
+                break;
+
+            Parked = ParkACall(AcceptForever, Peer);
+            if (!Parked)
+                break;
+
+            WSACleanup();
+
+            WaitForTheParkedCall(Parked, "accept");
+            SayWhatItWasTold("accept");
+            break;
+        }
+
+        case 15: /* and of a connection that is still on its way out */
+        {
+            HANDLE Parked;
+
+            Peer = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+            if (Peer == INVALID_SOCKET)
+                break;
+
+            Parked = ParkACall(ConnectForever, Peer);
+            if (!Parked)
+                break;
+
+            WSACleanup();
+
+            WaitForTheParkedCall(Parked, "connect");
+            SayWhatItWasTold("connect");
+            break;
+        }
+
+        case 16: /* the control: the same receive, ended by a close and not by a shutdown */
+        {
+            HANDLE Parked;
+
+            Client = MakePair(&Peer);
+            if (Client == INVALID_SOCKET)
+                break;
+
+            Parked = ParkACall(ReceiveForever, Peer);
+            if (!Parked)
+                break;
+
+            /* No stop anywhere: this is what the close path answers, and it has an owner */
+            closesocket(Peer);
+
+            WaitForTheParkedCall(Parked, "receive under a close");
+            SayWhatItWasTold("receive under a close");
             closesocket(Client);
             break;
         }
@@ -441,6 +607,10 @@ static PCSTR CaseNames[] =
     "a receive that comes back after the shutdown and finishes it",
     "fifty rounds of a receive coming back at the moment of the shutdown",
     "what a receive parked over the shutdown is answered with",
+    "what a receive-from parked over the shutdown is answered with",
+    "what an accept parked over the shutdown is answered with",
+    "what a connect parked over the shutdown is answered with",
+    "what a receive parked under a close is answered with",
 };
 
 START_TEST(WSACleanupHeap)
