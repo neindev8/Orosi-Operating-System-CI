@@ -1,0 +1,561 @@
+/*
+ * PROJECT:     LiberNT kernel-mode tests
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     NDIS 6 protocol that sends IPv4 TCP and UDP frames with a transmit
+ *              checksum request, so the bytes on the wire can be checked
+ * COPYRIGHT:   Copyright 2026 Leeway Open Software <281492504+LeewayOpenSoftware@users.noreply.github.com>
+ */
+
+#define NDIS60 1
+#include <ntddk.h>
+#include <ndis.h>
+#include "txcsum_sender.h"
+
+#define TXS_TAG         'sCxT'
+#define TXS_MAX_BIND    8
+#define TXS_MAX_FRAMES  64
+#define TXS_FRAME_MAX   1514
+#define TXS_ETH_HDR     14
+#define TXS_IP_HDR      20
+#define TXS_L4_OFFSET   (TXS_ETH_HDR + TXS_IP_HDR)
+
+typedef struct _TXS_BINDING
+{
+    NDIS_HANDLE Handle;
+    volatile LONG Running;
+    BOOLEAN Open;
+} TXS_BINDING;
+
+static NDIS_HANDLE TxsProtocol;
+static PDEVICE_OBJECT TxsDevice;
+static NDIS_HANDLE TxsNblPool;
+static TXS_BINDING TxsBindings[TXS_MAX_BIND];
+static ULONG TxsBindingCount;
+static FAST_MUTEX TxsLock;
+
+/* One send request in flight; completion handler counts frames back */
+static KEVENT TxsDone;
+static volatile LONG TxsOutstanding;
+static volatile LONG TxsCompleted;
+static volatile LONG TxsFailed;
+static volatile LONG TxsFirstStatus;
+
+static
+USHORT
+TxsFold(
+    _In_ ULONG Sum)
+{
+    while (Sum >> 16)
+        Sum = (Sum & 0xFFFF) + (Sum >> 16);
+    return (USHORT)Sum;
+}
+
+static
+ULONG
+TxsSum(
+    _In_reads_bytes_(Length) const UCHAR *Data,
+    _In_ ULONG Length)
+{
+    ULONG Sum = 0;
+    ULONG i;
+
+    for (i = 0; i + 1 < Length; i += 2)
+        Sum += ((ULONG)Data[i] << 8) | Data[i + 1];
+    if (Length & 1)
+        Sum += (ULONG)Data[Length - 1] << 8;
+    return Sum;
+}
+
+static
+VOID
+TxsPut16(
+    _Out_writes_bytes_(2) UCHAR *Where,
+    _In_ USHORT Value)
+{
+    Where[0] = (UCHAR)(Value >> 8);
+    Where[1] = (UCHAR)Value;
+}
+
+static
+ULONG
+TxsBuildFrame(
+    _In_ const TXCSUM_SEND_REQUEST *Request,
+    _In_ ULONG Index,
+    _Out_writes_bytes_(TXS_FRAME_MAX) UCHAR *Frame)
+{
+    static const UCHAR Dst[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+    static const UCHAR Src[6] = { 0x02, 0x00, 0x00, 0x00, 0xC5, 0x01 };
+    const ULONG L4Header = (Request->Protocol == TXCSUM_PROTO_TCP) ? 20 : 8;
+    const ULONG L4Length = L4Header + Request->PayloadLength;
+    UCHAR *Ip = Frame + TXS_ETH_HDR;
+    UCHAR *L4 = Frame + TXS_L4_OFFSET;
+    ULONG Sum, i;
+    USHORT Field = 0;
+
+    RtlZeroMemory(Frame, TXS_L4_OFFSET + L4Length);
+    RtlCopyMemory(Frame, Dst, 6);
+    RtlCopyMemory(Frame + 6, Src, 6);
+    TxsPut16(Frame + 12, 0x0800);
+
+    Ip[0] = 0x45;
+    TxsPut16(Ip + 2, (USHORT)(TXS_IP_HDR + L4Length));
+    TxsPut16(Ip + 4, (USHORT)(Request->Tag + Index));
+    Ip[8] = 64;
+    Ip[9] = (UCHAR)Request->Protocol;
+    Ip[12] = 10; Ip[13] = 0; Ip[14] = 2; Ip[15] = 15;
+    Ip[16] = 10; Ip[17] = 0; Ip[18] = 2; Ip[19] = 2;
+    TxsPut16(Ip + 10, (USHORT)~TxsFold(TxsSum(Ip, TXS_IP_HDR)));
+
+    TxsPut16(L4, (USHORT)(40000 + Request->Tag));
+    TxsPut16(L4 + 2, 9);
+    if (Request->Protocol == TXCSUM_PROTO_TCP)
+    {
+        L4[4] = 0x12; L4[5] = 0x34; L4[6] = 0x56; L4[7] = (UCHAR)Index;
+        L4[12] = 0x50;
+        L4[13] = 0x18;
+        TxsPut16(L4 + 14, 8192);
+    }
+    else
+    {
+        TxsPut16(L4 + 4, (USHORT)L4Length);
+    }
+    for (i = 0; i < Request->PayloadLength; i++)
+        L4[L4Header + i] = (UCHAR)(i * 7 + Index);
+
+    /* Pseudo header: addresses, zero, protocol, L4 length */
+    Sum = TxsSum(Ip + 12, 8) + Request->Protocol + L4Length;
+    if (Request->FieldMode == TXCSUM_FIELD_PSEUDO)
+    {
+        Field = TxsFold(Sum);
+    }
+    else if (Request->FieldMode == TXCSUM_FIELD_FINAL)
+    {
+        Field = (USHORT)~TxsFold(Sum + TxsSum(L4, L4Length));
+        if (Request->Protocol == TXCSUM_PROTO_UDP && Field == 0)
+            Field = 0xFFFF;
+    }
+    TxsPut16(L4 + ((Request->Protocol == TXCSUM_PROTO_TCP) ? 16 : 6), Field);
+    return TXS_L4_OFFSET + L4Length;
+}
+
+static
+VOID
+NTAPI
+TxsSendComplete(
+    _In_ NDIS_HANDLE ProtocolBindingContext,
+    _In_ PNET_BUFFER_LIST NetBufferLists,
+    _In_ ULONG SendCompleteFlags)
+{
+    PNET_BUFFER_LIST List, Next;
+
+    UNREFERENCED_PARAMETER(ProtocolBindingContext);
+    UNREFERENCED_PARAMETER(SendCompleteFlags);
+
+    for (List = NetBufferLists; List; List = Next)
+    {
+        PNET_BUFFER Buffer = NET_BUFFER_LIST_FIRST_NB(List);
+        PMDL Mdl = Buffer ? NET_BUFFER_FIRST_MDL(Buffer) : NULL;
+        NDIS_STATUS Status = NET_BUFFER_LIST_STATUS(List);
+
+        Next = NET_BUFFER_LIST_NEXT_NBL(List);
+        NET_BUFFER_LIST_NEXT_NBL(List) = NULL;
+        if (Status != NDIS_STATUS_SUCCESS)
+        {
+            InterlockedCompareExchange(&TxsFirstStatus, Status, 0);
+            InterlockedIncrement(&TxsFailed);
+        }
+        else
+        {
+            InterlockedIncrement(&TxsCompleted);
+        }
+        if (Mdl)
+        {
+            PVOID Va = Mdl->MappedSystemVa;
+            NdisFreeMdl(Mdl);
+            ExFreePoolWithTag(Va, TXS_TAG);
+        }
+        NdisFreeNetBufferList(List);
+        if (InterlockedDecrement(&TxsOutstanding) == 0)
+            KeSetEvent(&TxsDone, IO_NO_INCREMENT, FALSE);
+    }
+}
+
+static
+NDIS_STATUS
+TxsSend(
+    _In_ TXS_BINDING *Binding,
+    _In_ const TXCSUM_SEND_REQUEST *Request,
+    _Out_ ULONG *InfoValue)
+{
+    PNET_BUFFER_LIST Chain = NULL, Tail = NULL;
+    NDIS_TCP_IP_CHECKSUM_NET_BUFFER_LIST_INFO Info;
+    ULONG Index;
+
+    Info.Value = NULL;
+    if (!(Request->Flags & TXCSUM_FLAG_NO_OFFLOAD))
+    {
+        Info.Transmit.IsIPv4 = 1;
+        Info.Transmit.IpHeaderChecksum = 0;
+        if (Request->Protocol == TXCSUM_PROTO_TCP)
+            Info.Transmit.TcpChecksum = 1;
+        else
+            Info.Transmit.UdpChecksum = 1;
+        Info.Transmit.TcpHeaderOffset = (Request->Flags & TXCSUM_FLAG_OFFSET_ZERO) ? 0 : TXS_L4_OFFSET;
+    }
+    *InfoValue = (ULONG)(ULONG_PTR)Info.Value;
+
+    KeClearEvent(&TxsDone);
+    TxsOutstanding = (LONG)Request->Count;
+    TxsCompleted = 0;
+    TxsFailed = 0;
+    TxsFirstStatus = 0;
+
+    for (Index = 0; Index < Request->Count; Index++)
+    {
+        PUCHAR Frame = ExAllocatePoolWithTag(NonPagedPoolNx, TXS_FRAME_MAX, TXS_TAG);
+        PMDL Mdl;
+        PNET_BUFFER_LIST Nbl;
+        ULONG Length;
+
+        if (!Frame)
+            break;
+        Length = TxsBuildFrame(Request, Index, Frame);
+        Mdl = NdisAllocateMdl(Binding->Handle, Frame, Length);
+        if (!Mdl)
+        {
+            ExFreePoolWithTag(Frame, TXS_TAG);
+            break;
+        }
+        Nbl = NdisAllocateNetBufferAndNetBufferList(TxsNblPool, 0, 0, Mdl, 0, Length);
+        if (!Nbl)
+        {
+            NdisFreeMdl(Mdl);
+            ExFreePoolWithTag(Frame, TXS_TAG);
+            break;
+        }
+        NET_BUFFER_LIST_INFO(Nbl, TcpIpChecksumNetBufferListInfo) = Info.Value;
+        if (Tail)
+            NET_BUFFER_LIST_NEXT_NBL(Tail) = Nbl;
+        else
+            Chain = Nbl;
+        Tail = Nbl;
+    }
+
+    if (Index != Request->Count)
+    {
+        /* Allocation failed: account for the frames that were never built */
+        LONG Missing = (LONG)(Request->Count - Index);
+
+        InterlockedCompareExchange(&TxsFirstStatus, NDIS_STATUS_RESOURCES, 0);
+        InterlockedAdd(&TxsFailed, Missing);
+        if (InterlockedAdd(&TxsOutstanding, -Missing) == 0 && !Chain)
+        {
+            KeSetEvent(&TxsDone, IO_NO_INCREMENT, FALSE);
+            return NDIS_STATUS_RESOURCES;
+        }
+    }
+    if (Chain)
+        NdisSendNetBufferLists(Binding->Handle, Chain, NDIS_DEFAULT_PORT_NUMBER, 0);
+    return NDIS_STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+NTAPI
+TxsDispatchCreateClose(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp)
+{
+    UNREFERENCED_PARAMETER(DeviceObject);
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    Irp->IoStatus.Information = 0;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+NTAPI
+TxsDispatchControl(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp)
+{
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    PTXCSUM_SEND_REQUEST Request = Irp->AssociatedIrp.SystemBuffer;
+    PTXCSUM_SEND_RESULT Result = Irp->AssociatedIrp.SystemBuffer;
+    TXCSUM_SEND_REQUEST Copy;
+    NTSTATUS Status = STATUS_INVALID_PARAMETER;
+    ULONG Info = 0;
+    LARGE_INTEGER Timeout;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    if (Stack->Parameters.DeviceIoControl.IoControlCode != IOCTL_TXCSUM_SEND ||
+        Stack->Parameters.DeviceIoControl.InputBufferLength < sizeof(Copy) ||
+        Stack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(*Result))
+        goto Done;
+    Copy = *Request;
+    if ((Copy.Protocol != TXCSUM_PROTO_TCP && Copy.Protocol != TXCSUM_PROTO_UDP) ||
+        Copy.FieldMode > TXCSUM_FIELD_FINAL ||
+        Copy.PayloadLength > 1400 ||
+        Copy.Count == 0 || Copy.Count > TXS_MAX_FRAMES)
+        goto Done;
+
+    ExAcquireFastMutex(&TxsLock);
+    RtlZeroMemory(Result, sizeof(*Result));
+    Result->BoundAdapters = TxsBindingCount;
+    if (Copy.AdapterIndex >= TxsBindingCount || !TxsBindings[Copy.AdapterIndex].Open ||
+        !InterlockedCompareExchange(&TxsBindings[Copy.AdapterIndex].Running, 1, 1))
+    {
+        Result->FirstStatus = NDIS_STATUS_ADAPTER_NOT_READY;
+        Status = STATUS_SUCCESS;
+        Info = sizeof(*Result);
+    }
+    else
+    {
+        NDIS_STATUS Sent = TxsSend(&TxsBindings[Copy.AdapterIndex], &Copy, &Result->InfoValue);
+
+        Timeout.QuadPart = -10000000LL * 10;
+        if (Sent == NDIS_STATUS_SUCCESS &&
+            KeWaitForSingleObject(&TxsDone, Executive, KernelMode, FALSE, &Timeout) == STATUS_TIMEOUT)
+            InterlockedCompareExchange(&TxsFirstStatus, NDIS_STATUS_REQUEST_ABORTED, 0);
+        Result->Completed = (ULONG)TxsCompleted;
+        Result->Failed = (ULONG)TxsFailed;
+        Result->FirstStatus = TxsFirstStatus;
+        Result->BoundAdapters = TxsBindingCount;
+        Status = STATUS_SUCCESS;
+        Info = sizeof(*Result);
+    }
+    ExReleaseFastMutex(&TxsLock);
+
+Done:
+    Irp->IoStatus.Status = Status;
+    Irp->IoStatus.Information = Info;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return Status;
+}
+
+static
+NDIS_STATUS
+NTAPI
+TxsBind(
+    _In_ NDIS_HANDLE ProtocolDriverContext,
+    _In_ NDIS_HANDLE BindContext,
+    _In_ PNDIS_BIND_PARAMETERS BindParameters)
+{
+    NDIS_OPEN_PARAMETERS Open;
+    NDIS_MEDIUM Media[] = { NdisMedium802_3 };
+    UINT Selected = 0;
+    NDIS_STATUS Status;
+    TXS_BINDING *Binding;
+
+    UNREFERENCED_PARAMETER(ProtocolDriverContext);
+
+    if (BindParameters->MediaType != NdisMedium802_3 || TxsBindingCount >= TXS_MAX_BIND)
+        return NDIS_STATUS_NOT_SUPPORTED;
+    Binding = &TxsBindings[TxsBindingCount];
+    RtlZeroMemory(&Open, sizeof(Open));
+    Open.Header.Type = NDIS_OBJECT_TYPE_OPEN_PARAMETERS;
+    Open.Header.Revision = NDIS_OPEN_PARAMETERS_REVISION_1;
+    Open.Header.Size = NDIS_SIZEOF_OPEN_PARAMETERS_REVISION_1;
+    Open.AdapterName = BindParameters->AdapterName;
+    Open.MediumArray = Media;
+    Open.MediumArraySize = RTL_NUMBER_OF(Media);
+    Open.SelectedMediumIndex = &Selected;
+    Open.FrameTypeArray = NULL;
+    Open.FrameTypeArraySize = 0;
+    Status = NdisOpenAdapterEx(TxsProtocol, Binding, &Open, BindContext, &Binding->Handle);
+    if (Status == NDIS_STATUS_SUCCESS)
+    {
+        Binding->Open = TRUE;
+        TxsBindingCount++;
+    }
+    return Status;
+}
+
+static
+VOID
+NTAPI
+TxsOpenComplete(
+    _In_ NDIS_HANDLE ProtocolBindingContext,
+    _In_ NDIS_STATUS Status)
+{
+    UNREFERENCED_PARAMETER(ProtocolBindingContext);
+    UNREFERENCED_PARAMETER(Status);
+}
+
+static
+VOID
+NTAPI
+TxsCloseComplete(
+    _In_ NDIS_HANDLE ProtocolBindingContext)
+{
+    UNREFERENCED_PARAMETER(ProtocolBindingContext);
+}
+
+static
+NDIS_STATUS
+NTAPI
+TxsUnbind(
+    _In_ NDIS_HANDLE UnbindContext,
+    _In_ NDIS_HANDLE ProtocolBindingContext)
+{
+    TXS_BINDING *Binding = ProtocolBindingContext;
+
+    UNREFERENCED_PARAMETER(UnbindContext);
+    ExAcquireFastMutex(&TxsLock);
+    Binding->Running = 0;
+    Binding->Open = FALSE;
+    ExReleaseFastMutex(&TxsLock);
+    return NdisCloseAdapterEx(Binding->Handle);
+}
+
+static
+NDIS_STATUS
+NTAPI
+TxsPnPEvent(
+    _In_ NDIS_HANDLE ProtocolBindingContext,
+    _In_ PNET_PNP_EVENT_NOTIFICATION Event)
+{
+    TXS_BINDING *Binding = ProtocolBindingContext;
+
+    if (Binding && Event->NetPnPEvent.NetEvent == NetEventRestart)
+        InterlockedExchange(&Binding->Running, 1);
+    else if (Binding && Event->NetPnPEvent.NetEvent == NetEventPause)
+        InterlockedExchange(&Binding->Running, 0);
+    return NDIS_STATUS_SUCCESS;
+}
+
+static
+VOID
+NTAPI
+TxsOidComplete(
+    _In_ NDIS_HANDLE ProtocolBindingContext,
+    _In_ PNDIS_OID_REQUEST OidRequest,
+    _In_ NDIS_STATUS Status)
+{
+    UNREFERENCED_PARAMETER(ProtocolBindingContext);
+    UNREFERENCED_PARAMETER(OidRequest);
+    UNREFERENCED_PARAMETER(Status);
+}
+
+static
+VOID
+NTAPI
+TxsStatus(
+    _In_ NDIS_HANDLE ProtocolBindingContext,
+    _In_ PNDIS_STATUS_INDICATION StatusIndication)
+{
+    UNREFERENCED_PARAMETER(ProtocolBindingContext);
+    UNREFERENCED_PARAMETER(StatusIndication);
+}
+
+static
+VOID
+NTAPI
+TxsReceive(
+    _In_ NDIS_HANDLE ProtocolBindingContext,
+    _In_ PNET_BUFFER_LIST NetBufferLists,
+    _In_ NDIS_PORT_NUMBER PortNumber,
+    _In_ ULONG NumberOfNetBufferLists,
+    _In_ ULONG ReceiveFlags)
+{
+    UNREFERENCED_PARAMETER(ProtocolBindingContext);
+    UNREFERENCED_PARAMETER(PortNumber);
+    UNREFERENCED_PARAMETER(NumberOfNetBufferLists);
+
+    if (!(ReceiveFlags & NDIS_RECEIVE_FLAGS_RESOURCES))
+        NdisReturnNetBufferLists(ProtocolBindingContext ? ((TXS_BINDING *)ProtocolBindingContext)->Handle : NULL,
+                                 NetBufferLists,
+                                 (ReceiveFlags & NDIS_RECEIVE_FLAGS_DISPATCH_LEVEL) ? NDIS_RETURN_FLAGS_DISPATCH_LEVEL : 0);
+}
+
+static
+VOID
+NTAPI
+TxsUnload(
+    _In_ PDRIVER_OBJECT DriverObject)
+{
+    UNICODE_STRING Link = RTL_CONSTANT_STRING(TXCSUM_LINK_NAME);
+
+    UNREFERENCED_PARAMETER(DriverObject);
+    IoDeleteSymbolicLink(&Link);
+    if (TxsDevice)
+        IoDeleteDevice(TxsDevice);
+    if (TxsProtocol)
+        NdisDeregisterProtocolDriver(TxsProtocol);
+    if (TxsNblPool)
+        NdisFreeNetBufferListPool(TxsNblPool);
+}
+
+NTSTATUS
+NTAPI
+DriverEntry(
+    _In_ PDRIVER_OBJECT DriverObject,
+    _In_ PUNICODE_STRING RegistryPath)
+{
+    NDIS_PROTOCOL_DRIVER_CHARACTERISTICS Chars;
+    NET_BUFFER_LIST_POOL_PARAMETERS Pool;
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(TXCSUM_DEVICE_NAME);
+    UNICODE_STRING Link = RTL_CONSTANT_STRING(TXCSUM_LINK_NAME);
+    UNICODE_STRING Protocol = RTL_CONSTANT_STRING(L"TxCsumSender");
+    NDIS_STATUS NdisStatus;
+    NTSTATUS Status;
+
+    UNREFERENCED_PARAMETER(RegistryPath);
+
+    ExInitializeFastMutex(&TxsLock);
+    KeInitializeEvent(&TxsDone, NotificationEvent, FALSE);
+
+    RtlZeroMemory(&Pool, sizeof(Pool));
+    Pool.Header.Type = NDIS_OBJECT_TYPE_DEFAULT;
+    Pool.Header.Revision = NET_BUFFER_LIST_POOL_PARAMETERS_REVISION_1;
+    Pool.Header.Size = NDIS_SIZEOF_NET_BUFFER_LIST_POOL_PARAMETERS_REVISION_1;
+    Pool.ProtocolId = NDIS_PROTOCOL_ID_TCP_IP;
+    Pool.fAllocateNetBuffer = TRUE;
+    Pool.PoolTag = TXS_TAG;
+    TxsNblPool = NdisAllocateNetBufferListPool(NULL, &Pool);
+    if (!TxsNblPool)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    DriverObject->MajorFunction[IRP_MJ_CREATE] = TxsDispatchCreateClose;
+    DriverObject->MajorFunction[IRP_MJ_CLOSE] = TxsDispatchCreateClose;
+    DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = TxsDispatchControl;
+    DriverObject->DriverUnload = TxsUnload;
+    Status = IoCreateDevice(DriverObject, 0, &Name, FILE_DEVICE_NETWORK, FILE_DEVICE_SECURE_OPEN, FALSE, &TxsDevice);
+    if (NT_SUCCESS(Status))
+        Status = IoCreateSymbolicLink(&Link, &Name);
+    if (!NT_SUCCESS(Status))
+    {
+        if (TxsDevice)
+            IoDeleteDevice(TxsDevice);
+        TxsDevice = NULL;
+        NdisFreeNetBufferListPool(TxsNblPool);
+        TxsNblPool = NULL;
+        return Status;
+    }
+
+    RtlZeroMemory(&Chars, sizeof(Chars));
+    Chars.Header.Type = NDIS_OBJECT_TYPE_PROTOCOL_DRIVER_CHARACTERISTICS;
+    Chars.Header.Revision = NDIS_PROTOCOL_DRIVER_CHARACTERISTICS_REVISION_1;
+    Chars.Header.Size = NDIS_SIZEOF_PROTOCOL_DRIVER_CHARACTERISTICS_REVISION_1;
+    Chars.MajorNdisVersion = 6;
+    Chars.MinorNdisVersion = 0;
+    Chars.Name = Protocol;
+    Chars.BindAdapterHandlerEx = TxsBind;
+    Chars.UnbindAdapterHandlerEx = TxsUnbind;
+    Chars.OpenAdapterCompleteHandlerEx = TxsOpenComplete;
+    Chars.CloseAdapterCompleteHandlerEx = TxsCloseComplete;
+    Chars.NetPnPEventHandler = TxsPnPEvent;
+    Chars.OidRequestCompleteHandler = TxsOidComplete;
+    Chars.StatusHandlerEx = TxsStatus;
+    Chars.ReceiveNetBufferListsHandler = TxsReceive;
+    Chars.SendNetBufferListsCompleteHandler = TxsSendComplete;
+    NdisStatus = NdisRegisterProtocolDriver(NULL, &Chars, &TxsProtocol);
+    if (NdisStatus != NDIS_STATUS_SUCCESS)
+    {
+        TxsUnload(DriverObject);
+        return STATUS_UNSUCCESSFUL;
+    }
+    return STATUS_SUCCESS;
+}
