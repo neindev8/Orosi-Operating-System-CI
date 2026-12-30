@@ -27,3 +27,6 @@ feeds.conf
 # Python bytecode caches
 __pycache__/
 *.pyc
+
+# Cargo build output, for every crate in the tree
+target/
