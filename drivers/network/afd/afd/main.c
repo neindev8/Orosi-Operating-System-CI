@@ -33,6 +33,16 @@ static FAST_MUTEX AfdAddressListChangeLock;
 static UNICODE_STRING AfdTdiClientName = RTL_CONSTANT_STRING(L"AFD");
 static HANDLE AfdTdiBindingHandle;
 
+/* Endpoints that outlived their handle while a graceful disconnect
+   finishes. See the bounds in afd.h: these are ours, not Windows. */
+static LIST_ENTRY AfdOrphanList;
+static KSPIN_LOCK AfdOrphanLock;
+static ULONG AfdOrphanCount;
+ULONG AfdMaxOrphanedEndpoints = AFD_MAX_ORPHANED_ENDPOINTS;
+ULONG AfdOrphanLifetimeSeconds = AFD_ORPHAN_LIFETIME_SECONDS;
+ULONG AfdOrphanCountCapHits;
+ULONG AfdOrphanLifetimeCapHits;
+
 void OskitDumpBuffer( PCHAR Data, UINT Len ) {
     unsigned int i;
 
@@ -540,7 +550,10 @@ AfdRundownTdi(PAFD_FCB FCB, PFILE_OBJECT FileObject)
         }
     }
 
-    KillSelectsForFCB( FCB->DeviceExt, FileObject, FALSE );
+    /* An endpoint that outlived its handle has no file object and no
+       selects left: they were all finished when the handle went. */
+    if( FileObject )
+        KillSelectsForFCB( FCB->DeviceExt, FileObject, FALSE );
 
     ASSERT(IsListEmpty(&FCB->PendingIrpList[FUNCTION_CONNECT]));
     ASSERT(IsListEmpty(&FCB->PendingIrpList[FUNCTION_CONNECTEX]));
@@ -673,27 +686,214 @@ AfdCleanupSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS NTAPI
-AfdCloseSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
-               PIO_STACK_LOCATION IrpSp)
+static VOID
+AfdDestroyEndpoint(PAFD_FCB FCB, PFILE_OBJECT FileObject);
+
+static NTSTATUS DoDisconnect(PAFD_FCB FCB);
+
+static IO_WORKITEM_ROUTINE AfdOrphanTeardown;
+static VOID
+NTAPI
+AfdOrphanTeardown(PDEVICE_OBJECT DeviceObject, PVOID Context)
 {
-    PFILE_OBJECT FileObject = IrpSp->FileObject;
-    PAFD_FCB FCB = FileObject->FsContext;
+    PAFD_FCB FCB = Context;
+    KIRQL OldIrql;
 
+    UNREFERENCED_PARAMETER(DeviceObject);
 
-    AFD_DbgPrint(MID_TRACE,("AfdClose(DeviceObject %p Irp %p)\n",
-                            DeviceObject, Irp));
+    /* A timer that has already expired has its routine queued, and
+       cancelling it then does nothing: it would run on freed memory.
+       Waiting for the queues to drain is what makes the endpoint safe to
+       free, and it costs nothing in the ordinary case where the timer was
+       still pending and the cancel took. */
+    if (!KeCancelTimer(&FCB->OrphanTimer))
+        KeFlushQueuedDpcs();
 
-    if (FCB)
+    KeAcquireSpinLock(&AfdOrphanLock, &OldIrql);
+    RemoveEntryList(&FCB->OrphanEntry);
+    AfdOrphanCount--;
+    KeReleaseSpinLock(&AfdOrphanLock, OldIrql);
+
+    if (FCB->OrphanExpired)
     {
-        ExAcquireFastMutex(&AfdAddressListChangeLock);
-        if (!IsListEmpty(&FCB->AddressListChangeEntry))
-            RemoveEntryList(&FCB->AddressListChangeEntry);
-        ExReleaseFastMutex(&AfdAddressListChangeLock);
+        /* It has waited longer than this driver holds an endpoint for.
+           Turn it abortive: the peer is reset and what is still queued is
+           dropped, which is where the transport's own retransmission
+           limit would have left it in any case. */
+        InterlockedIncrement((PLONG)&AfdOrphanLifetimeCapHits);
+
+        if (SocketAcquireStateLock(FCB))
+        {
+            FCB->DisconnectFlags = TDI_DISCONNECT_ABORT;
+            if (FCB->DisconnectPending && !FCB->DisconnectIrp.InFlightRequest)
+                (void)DoDisconnect(FCB);
+            SocketStateUnlock(FCB);
+        }
     }
 
-    if( !FCB ) return STATUS_FILE_CLOSED;
+    IoFreeWorkItem(FCB->OrphanWorkItem);
+    FCB->OrphanWorkItem = NULL;
 
+    AfdDestroyEndpoint(FCB, NULL);
+}
+
+/* The disconnect finishing and the endpoint running out of time can happen
+   at once, and only one of them may tear the endpoint down. Whoever claims
+   it owns the endpoint from that moment: the other must touch nothing
+   afterwards, because the owner is about to free it. */
+static BOOLEAN
+AfdClaimOrphanTeardown(PAFD_FCB FCB)
+{
+    return FCB->Orphaned &&
+           InterlockedCompareExchange(&FCB->OrphanTeardownQueued, 1, 0) == 0;
+}
+
+static KDEFERRED_ROUTINE AfdOrphanExpired;
+static VOID
+NTAPI
+AfdOrphanExpired(PKDPC Dpc, PVOID Context, PVOID Argument1, PVOID Argument2)
+{
+    PAFD_FCB FCB = Context;
+
+    UNREFERENCED_PARAMETER(Dpc);
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+
+    /* Nothing here may take the endpoint lock, so the work it needs is
+       done where it can be: this only says what happened and claims the
+       teardown. The endpoint cannot be freed underneath this routine,
+       because whoever tears it down waits for the timer queues to drain
+       before doing so. */
+    FCB->OrphanExpired = TRUE;
+    if (AfdClaimOrphanTeardown(FCB))
+        IoQueueWorkItem(FCB->OrphanWorkItem, AfdOrphanTeardown, DelayedWorkQueue, FCB);
+}
+
+BOOLEAN
+AfdOrphanEndpoint(PAFD_FCB FCB, PFILE_OBJECT FileObject)
+{
+    LARGE_INTEGER Expiry;
+    KIRQL OldIrql;
+
+    if (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
+        return FALSE;
+
+    if (!SocketAcquireStateLock(FCB))
+        return FALSE;
+
+    /* Only an unfinished graceful disconnect is worth waiting for. An
+       abortive one has nothing left to deliver, and one that has already
+       finished has nothing left to wait for. */
+    if (!FCB->DisconnectPending ||
+        (FCB->DisconnectFlags & TDI_DISCONNECT_ABORT) ||
+        !FCB->Connection.Object)
+    {
+        SocketStateUnlock(FCB);
+        return FALSE;
+    }
+
+    FCB->OrphanWorkItem = IoAllocateWorkItem(FCB->DeviceExt->DeviceObject);
+    if (!FCB->OrphanWorkItem)
+    {
+        SocketStateUnlock(FCB);
+        return FALSE;
+    }
+
+    KeAcquireSpinLock(&AfdOrphanLock, &OldIrql);
+    if (AfdOrphanCount >= AfdMaxOrphanedEndpoints)
+    {
+        /* At the bound, so this one does not get to wait. It ends the
+           way an endpoint that runs out of time does, abortively: the
+           peer is told the connection is gone rather than being left to
+           read a stream that stops short of what was sent and looks like
+           an orderly end. */
+        AfdOrphanCountCapHits++;
+        KeReleaseSpinLock(&AfdOrphanLock, OldIrql);
+        FCB->DisconnectFlags = TDI_DISCONNECT_ABORT;
+        if (FCB->DisconnectPending && !FCB->DisconnectIrp.InFlightRequest)
+            (void)DoDisconnect(FCB);
+        IoFreeWorkItem(FCB->OrphanWorkItem);
+        FCB->OrphanWorkItem = NULL;
+        SocketStateUnlock(FCB);
+        return FALSE;
+    }
+    InsertTailList(&AfdOrphanList, &FCB->OrphanEntry);
+    AfdOrphanCount++;
+    KeReleaseSpinLock(&AfdOrphanLock, OldIrql);
+
+    FCB->Orphaned = TRUE;
+    FCB->FileObject = NULL;
+    FileObject->FsContext = NULL;
+
+    /* The receive side is not freed here, however dead its weight looks.
+       A connected endpoint normally still has a receive posted, and that
+       request owns the window until it completes: freeing it now would
+       hand the transport a buffer to write into that no longer exists,
+       for as long as the endpoint waits. It is freed where the receive
+       has been cancelled and waited for, with everything else.
+
+       What the endpoint does stop doing is posting another one, so the
+       window is not held open on behalf of a reader that cannot come
+       back. */
+
+    KeInitializeTimer(&FCB->OrphanTimer);
+    KeInitializeDpc(&FCB->OrphanDpc, AfdOrphanExpired, FCB);
+    Expiry.QuadPart = -((LONGLONG)AfdOrphanLifetimeSeconds * 10000000LL);
+    KeSetTimer(&FCB->OrphanTimer, Expiry, &FCB->OrphanDpc);
+
+    SocketStateUnlock(FCB);
+
+    return TRUE;
+}
+
+VOID
+AfdReadOrphanParameters(VOID)
+{
+    RTL_QUERY_REGISTRY_TABLE Table[3];
+
+    RtlZeroMemory(Table, sizeof(Table));
+
+    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
+    Table[0].Name = L"MaxOrphanedEndpoints";
+    Table[0].EntryContext = &AfdMaxOrphanedEndpoints;
+    Table[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
+    Table[0].DefaultData = &AfdMaxOrphanedEndpoints;
+    Table[0].DefaultLength = sizeof(ULONG);
+
+    Table[1].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
+    Table[1].Name = L"OrphanLifetimeSeconds";
+    Table[1].EntryContext = &AfdOrphanLifetimeSeconds;
+    Table[1].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
+    Table[1].DefaultData = &AfdOrphanLifetimeSeconds;
+    Table[1].DefaultLength = sizeof(ULONG);
+
+    (void)RtlQueryRegistryValues(RTL_REGISTRY_SERVICES | RTL_REGISTRY_OPTIONAL,
+                                 L"Afd\\Parameters", Table, NULL, NULL);
+
+    /* Zero endpoints is a legitimate thing to ask for: every endpoint is
+       then aborted when its handle goes, rather than being given time to
+       finish. It is not what happened before endpoints outlived their
+       handles at all, which was that the close never returned. Zero
+       seconds is not legitimate, because it would abort every endpoint
+       the instant its handle went while still calling it a wait. */
+    if (AfdOrphanLifetimeSeconds == 0)
+        AfdOrphanLifetimeSeconds = AFD_ORPHAN_LIFETIME_SECONDS;
+}
+
+/* Endpoints still waiting at driver unload are not torn down here. The
+   driver does not unload in practice, and an endpoint that outlives it
+   would need the transport to still be there to tear down against. */
+VOID
+AfdInitializeOrphans(VOID)
+{
+    InitializeListHead(&AfdOrphanList);
+    KeInitializeSpinLock(&AfdOrphanLock);
+    AfdOrphanCount = 0;
+}
+
+static VOID
+AfdDestroyEndpoint(PAFD_FCB FCB, PFILE_OBJECT FileObject)
+{
     AfdRundownTdi(FCB, FileObject);
 
     if( FCB->EventSelect )
@@ -753,6 +953,35 @@ AfdCloseSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         IoFreeWorkItem(FCB->ReceiveWorkItem);
 
     ExFreePoolWithTag(FCB, TAG_AFD_FCB);
+}
+
+NTSTATUS
+NTAPI
+AfdCloseSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
+               PIO_STACK_LOCATION IrpSp)
+{
+    PFILE_OBJECT FileObject = IrpSp->FileObject;
+    PAFD_FCB FCB = FileObject->FsContext;
+
+    AFD_DbgPrint(MID_TRACE,("AfdClose(DeviceObject %p Irp %p)\n",
+                            DeviceObject, Irp));
+
+    if (FCB)
+    {
+        ExAcquireFastMutex(&AfdAddressListChangeLock);
+        if (!IsListEmpty(&FCB->AddressListChangeEntry))
+            RemoveEntryList(&FCB->AddressListChangeEntry);
+        ExReleaseFastMutex(&AfdAddressListChangeLock);
+    }
+
+    if( !FCB ) return STATUS_FILE_CLOSED;
+
+    /* An endpoint still finishing a graceful disconnect outlives the
+       handle, so that what the caller already handed over still reaches
+       the peer. It tears itself down when the disconnect finishes, or
+       when one of the bounds in afd.h stops it waiting. */
+    if (!AfdOrphanEndpoint(FCB, FileObject))
+        AfdDestroyEndpoint(FCB, FileObject);
 
     Irp->IoStatus.Status = STATUS_SUCCESS;
     Irp->IoStatus.Information = 0;
@@ -774,6 +1003,7 @@ DisconnectComplete(PDEVICE_OBJECT DeviceObject,
     PAFD_FCB FCB = Context;
     PIRP CurrentIrp;
     PLIST_ENTRY CurrentEntry;
+    PIO_WORKITEM WorkItem;
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
@@ -829,7 +1059,20 @@ DisconnectComplete(PDEVICE_OBJECT DeviceObject,
     }
 
     if (FCB->TdiRundownEvent) AfdSignalTdiRundown(FCB);
+
+    /* Claim the teardown while the lock is still held. The endpoint is
+       marked an orphan under the same lock, so one that finished its
+       disconnect before being orphaned is simply never orphaned; and
+       claiming here rather than after the unlock is what keeps a
+       completion that loses the claim from touching an endpoint the
+       winner has already freed. */
+    WorkItem = AfdClaimOrphanTeardown(FCB) ? FCB->OrphanWorkItem : NULL;
+
     SocketStateUnlock(FCB);
+
+    /* Past this point the endpoint may only be touched by the claimant. */
+    if (WorkItem != NULL)
+        IoQueueWorkItem(WorkItem, AfdOrphanTeardown, DelayedWorkQueue, FCB);
 
     return Irp->IoStatus.Status;
 }
@@ -1694,6 +1937,9 @@ DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
 
     InitializeListHead(&AfdAddressListChangeSockets);
     ExInitializeFastMutex(&AfdAddressListChangeLock);
+
+    AfdInitializeOrphans();
+    AfdReadOrphanParameters();
 
     RtlZeroMemory(&TdiClientInfo, sizeof(TdiClientInfo));
     TdiClientInfo.TdiVersion = TDI_CURRENT_VERSION;
