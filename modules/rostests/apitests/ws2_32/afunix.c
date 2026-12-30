@@ -370,6 +370,112 @@ TestBytesAfterThePath(void)
     DeleteFileA(Path);
 }
 
+/* How long a name is reported to be, for each of the three lengths a caller may give for the
+ * same path: the path without its terminator, the path with it, and the whole address. The
+ * numbers Windows 11 26100 answers with are being measured; until they are here, what this
+ * stack answers is traced and only what must hold either way is asserted. */
+static void
+TestTheLengthOfAName(void)
+{
+    static const struct { const char *What; int Extra; } Cases[] =
+    {
+        { "the path without its terminator", -1 },
+        { "the path and its terminator",      0 },
+        { "the whole address",                1 },
+    };
+    CHAR Temp[MAX_PATH], Path[MAX_PATH];
+    SOCKADDR_UN Address, Name;
+    SOCKET Listener, Client, Server;
+    int Length, Given, Index;
+    size_t Characters;
+
+    Length = GetTempPathA(sizeof(Temp), Temp);
+    ok(Length > 0, "GetTempPathA failed, error %lu\n", GetLastError());
+    if (Length <= 0 || Length + 32 >= UNIX_PATH_MAX)
+    {
+        skip("the temporary directory leaves no room for a %d byte path\n", 32);
+        return;
+    }
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Cases); Index++)
+    {
+        _snprintf(Path, sizeof(Path), "%safunix_%lu_len%d.sock",
+                  Temp, GetCurrentProcessId(), Index);
+        DeleteFileA(Path);
+        Characters = strlen(Path);
+
+        ZeroMemory(&Address, sizeof(Address));
+        Address.sun_family = AF_UNIX;
+        memcpy(Address.sun_path, Path, Characters + 1);
+
+        if (Cases[Index].Extra < 0)
+            Given = (int)(FIELD_OFFSET(SOCKADDR_UN, sun_path) + Characters);
+        else if (Cases[Index].Extra == 0)
+            Given = (int)(FIELD_OFFSET(SOCKADDR_UN, sun_path) + Characters + 1);
+        else
+            Given = sizeof(Address);
+
+        Listener = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (Listener == INVALID_SOCKET)
+        {
+            skip("no AF_UNIX socket, error %d\n", WSAGetLastError());
+            return;
+        }
+
+        if (bind(Listener, (SOCKADDR *)&Address, Given) != 0)
+        {
+            trace("%s: bind was refused, error %d\n", Cases[Index].What, WSAGetLastError());
+            closesocket(Listener);
+            continue;
+        }
+        ok(listen(Listener, 1) == 0, "listen failed, error %d\n", WSAGetLastError());
+
+        Length = sizeof(Name);
+        ZeroMemory(&Name, sizeof(Name));
+        ok(getsockname(Listener, (SOCKADDR *)&Name, &Length) == 0,
+           "getsockname failed, error %d\n", WSAGetLastError());
+        trace("%s: bound at %d, getsockname says %d\n", Cases[Index].What, Given, Length);
+
+        Client = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (Client == INVALID_SOCKET)
+        {
+            closesocket(Listener);
+            DeleteFileA(Path);
+            continue;
+        }
+
+        if (connect(Client, (SOCKADDR *)&Address, Given) != 0)
+        {
+            trace("%s: connect was refused, error %d\n", Cases[Index].What, WSAGetLastError());
+            closesocket(Client);
+            closesocket(Listener);
+            DeleteFileA(Path);
+            continue;
+        }
+
+        Server = accept(Listener, NULL, NULL);
+        ok(Server != INVALID_SOCKET, "accept failed, error %d\n", WSAGetLastError());
+
+        Length = sizeof(Name);
+        ZeroMemory(&Name, sizeof(Name));
+        ok(getpeername(Client, (SOCKADDR *)&Name, &Length) == 0,
+           "getpeername failed, error %d\n", WSAGetLastError());
+        trace("%s: connected at %d, getpeername says %d\n", Cases[Index].What, Given, Length);
+
+        /* Whatever the length is reported as, the name has to be the path that was given and
+         * has to stay inside what the caller asked for */
+        ok(Length <= (int)sizeof(Name), "getpeername length %d past the address\n", Length);
+        ok(!memcmp(Name.sun_path, Path, Characters),
+           "getpeername gave the path %.*s\n", (int)Characters, Name.sun_path);
+
+        if (Server != INVALID_SOCKET)
+            closesocket(Server);
+        closesocket(Client);
+        closesocket(Listener);
+        DeleteFileA(Path);
+    }
+}
+
 START_TEST(afunix)
 {
     WSAPROTOCOL_INFOW Provider;
@@ -381,6 +487,7 @@ START_TEST(afunix)
         TestStream(&Provider);
         TestShortPathAfterLongPath();
         TestBytesAfterThePath();
+        TestTheLengthOfAName();
     }
     WSACleanup();
 }
