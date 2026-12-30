@@ -90,12 +90,19 @@ SendUnread(SOCKET Socket)
 
 static HANDLE ReceiveThread;
 
+/* What the parked receive was answered with, for the case that asks */
+static volatile LONG ReceiveResult = -2;
+static volatile LONG ReceiveError = -2;
+
 static DWORD WINAPI
 ReceiveForever(LPVOID Context)
 {
     CHAR Buffer[64];
+    int Result;
 
-    recv((SOCKET)(ULONG_PTR)Context, Buffer, sizeof(Buffer), 0);
+    Result = recv((SOCKET)(ULONG_PTR)Context, Buffer, sizeof(Buffer), 0);
+    ReceiveError = (Result == SOCKET_ERROR) ? WSAGetLastError() : 0;
+    ReceiveResult = Result;
     return 0;
 }
 
@@ -329,6 +336,35 @@ RunCase(ULONG Case)
             return;
         }
 
+        case 12: /* what the parked call is answered with when Winsock is stopped under it */
+        {
+            Client = MakePair(&Peer);
+            if (Client == INVALID_SOCKET)
+                break;
+            ReceiveOnItsOwnThread(Peer);
+            Sleep(500);
+
+            WSACleanup();
+
+            if (WaitForSingleObject(ReceiveThread, 10000) != WAIT_OBJECT_0)
+            {
+                printf("the parked receive never came back\n");
+                ExitProcess(7);
+            }
+
+            /* Printed whatever it says, so that a run shows the answer and not only a verdict */
+            printf("the parked receive returned %ld, error %ld\n",
+                   (long)ReceiveResult, (long)ReceiveError);
+
+            /* Windows 11 26100 answers such a call -1 with WSAECONNRESET: the connection is
+             * gone with the provider that was holding it, and the caller is told so. */
+            if (ReceiveResult != SOCKET_ERROR || ReceiveError != WSAECONNRESET)
+                ExitProcess(8);
+
+            closesocket(Client);
+            break;
+        }
+
         case 6: /* four of them at once, which is what the close tests do */
             for (Index = 0; Index < 4; Index++)
             {
@@ -404,6 +440,7 @@ static PCSTR CaseNames[] =
     "the same, with the receive ended first",
     "a receive that comes back after the shutdown and finishes it",
     "fifty rounds of a receive coming back at the moment of the shutdown",
+    "what a receive parked over the shutdown is answered with",
 };
 
 START_TEST(WSACleanupHeap)
