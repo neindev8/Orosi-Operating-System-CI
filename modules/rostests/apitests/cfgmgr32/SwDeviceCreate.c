@@ -348,11 +348,13 @@ TestCreateAndClose(VOID)
             }
 
             /*
-             * And the call WireGuard's adapter creation fails on, 0x490 on
-             * this tree. Traced rather than asserted: whether Windows creates
-             * the software key for a device with no driver bound is being
-             * measured on Windows 11, and until that is in, an assertion here
-             * would only be a guess with an ok() around it.
+             * The call a tunnel's adapter creation fails on. A device with no
+             * driver bound has no class key to name, so both dispositions
+             * refuse: Windows 11 26100 answers CR_NO_SUCH_REGISTRY_KEY to
+             * OpenAlways and to OpenExisting alike, creates nothing, and
+             * leaves the node without a Driver value, so the refusal is
+             * correct and only the code has to match. Measured there, not
+             * assumed: the create disposition does not create this key.
              */
             {
                 HKEY SoftwareKey = NULL;
@@ -362,8 +364,9 @@ TestCreateAndClose(VOID)
                                             RegDisposition_OpenAlways,
                                             &SoftwareKey,
                                             CM_REGISTRY_SOFTWARE);
-                trace("the software key with OpenAlways returned 0x%lx\n",
-                      crKey);
+                ok(crKey == CR_NO_SUCH_REGISTRY_KEY,
+                   "the software key with OpenAlways returned 0x%lx, "
+                   "expected 0x%x\n", crKey, CR_NO_SUCH_REGISTRY_KEY);
                 if (crKey == CR_SUCCESS && SoftwareKey != NULL)
                     RegCloseKey(SoftwareKey);
 
@@ -372,7 +375,9 @@ TestCreateAndClose(VOID)
                                             RegDisposition_OpenExisting,
                                             &SoftwareKey,
                                             CM_REGISTRY_SOFTWARE);
-                trace("and with OpenExisting, 0x%lx\n", crKey);
+                ok(crKey == CR_NO_SUCH_REGISTRY_KEY,
+                   "the software key with OpenExisting returned 0x%lx, "
+                   "expected 0x%x\n", crKey, CR_NO_SUCH_REGISTRY_KEY);
                 if (crKey == CR_SUCCESS && SoftwareKey != NULL)
                     RegCloseKey(SoftwareKey);
             }
@@ -439,6 +444,16 @@ TestDriverRequiredWithNoDriver(VOID)
 
     hr = SafeCreate(TEST_ENUMERATOR, L"HTREE\\ROOT\\0", &CreateInfo,
                     0, NULL, CreationCallback, NULL, &hSwDevice);
+
+    /* Wait for the callback before reading what it carried. It runs after the
+     * call returns, so reading straight away reports the value this test set
+     * up rather than the callback's, which is how this case came to be quoted
+     * with a result nobody had measured. */
+    if (hr == S_OK)
+    {
+        ok(WaitForSingleObject(CallbackDone, 10000) == WAIT_OBJECT_0,
+           "the callback did not run for a device with no driver\n");
+    }
 
     /* Reported for comparison with the same test on Windows: which of the two
      * carries the failure is what that run settles. */
