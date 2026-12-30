@@ -614,6 +614,31 @@ Done:
     return Status;
 }
 
+/*
+ * A name starting with $KERNEL. belongs to the kernel: only a request the
+ * kernel marks as its own, which FsRtlSetKernelEaFile does with
+ * IRP_MN_KERNEL_CALL, may change one.
+ */
+static
+BOOLEAN
+NtfsIsKernelEaName(
+    _In_ const FILE_FULL_EA_INFORMATION *Entry)
+{
+    static const CHAR Prefix[] = "$KERNEL.";
+    ULONG Index;
+
+    if (Entry->EaNameLength < sizeof(Prefix) - 1)
+        return FALSE;
+
+    for (Index = 0; Index < sizeof(Prefix) - 1; Index++)
+    {
+        if (RtlUpperChar(Entry->EaName[Index]) != Prefix[Index])
+            return FALSE;
+    }
+
+    return TRUE;
+}
+
 _Function_class_(IRP_MJ_SET_EA)
 _Function_class_(DRIVER_DISPATCH)
 NTSTATUS
@@ -637,6 +662,8 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     PUCHAR Input;
     ULONG EntryCount = 0;
     ULONG EntryIndex;
+    ULONG UpdateCount = 0;
+    BOOLEAN KernelCall;
     ULONG ErrorOffset = 0;
     ULONG InputLength;
     ULONG NameIndex;
@@ -722,6 +749,8 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         goto Done;
     }
 
+    KernelCall = (IrpSp->MinorFunction == IRP_MN_KERNEL_CALL);
+
     Offset = 0;
     for (EntryIndex = 0;
          EntryIndex < EntryCount;
@@ -756,23 +785,34 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             }
         }
 
-        Updates[EntryIndex].Operation =
+        if (Entry->NextEntryOffset != 0)
+            Offset += Entry->NextEntryOffset;
+
+        /* A kernel EA in an ordinary request is accepted and left as it is. */
+        if (!KernelCall && NtfsIsKernelEaName(Entry))
+            continue;
+
+        Updates[UpdateCount].Operation =
             Entry->EaValueLength == 0
                 ? NTFS_EA_UPDATE_REMOVE
                 : NTFS_EA_UPDATE_SET;
-        Updates[EntryIndex].Flags = Entry->Flags;
-        Updates[EntryIndex].NameLength =
+        Updates[UpdateCount].Flags = Entry->Flags;
+        Updates[UpdateCount].NameLength =
             Entry->EaNameLength;
-        Updates[EntryIndex].ValueLength =
+        Updates[UpdateCount].ValueLength =
             Entry->EaValueLength;
-        Updates[EntryIndex].Name =
+        Updates[UpdateCount].Name =
             (const UCHAR*)Entry->EaName;
-        Updates[EntryIndex].Value =
+        Updates[UpdateCount].Value =
             (const UCHAR*)Entry->EaName +
             Entry->EaNameLength + 1;
+        UpdateCount++;
+    }
 
-        if (Entry->NextEntryOffset != 0)
-            Offset += Entry->NextEntryOffset;
+    if (UpdateCount == 0)
+    {
+        Status = STATUS_SUCCESS;
+        goto Done;
     }
 
     KeEnterCriticalRegion();
@@ -786,7 +826,7 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     Status = NtfsFileRecordUpdateExtendedAttributes(
         FileCB->FileRec,
         Updates,
-        EntryCount);
+        UpdateCount);
     if (NT_SUCCESS(Status))
     {
         if (NtfsFileRecordGetHeader(FileCB->FileRec)->Flags & FR_IS_DIRECTORY)
