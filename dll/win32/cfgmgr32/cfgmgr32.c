@@ -2893,6 +2893,63 @@ CONFIGRET WINAPI CM_Get_Device_IDA( DEVINST node, char *buffer, ULONG len, ULONG
     return CM_Get_Device_ID_ExA( node, buffer, len, flags, NULL );
 }
 
+/* The software key of a device that has a class and no driver does not exist
+ * until something asks to create it, and then it is made rather than found.
+ * Measured on Windows 11 26100, on a software device with no driver bound:
+ * the create disposition answers CR_SUCCESS with a new key, empty, at
+ * Control\Class\{class}\NNNN, where NNNN is the first free four-digit index
+ * under the device's own class; the node is given Driver = "{class}\NNNN",
+ * having had none before; and the open disposition, which refused a moment
+ * earlier, now returns that same key. A device with no class gets none of
+ * this and is refused either way, so it is the class and not the disposition
+ * alone that decides. Nothing is bound by any of it: the device stays
+ * unstarted, with the same problem it had.
+ *
+ * Returns the allocated key's path in driver, for the caller to open. */
+static LSTATUS allocate_software_key( HKEY root, HKEY dev_key, WCHAR *driver, SIZE_T driver_len )
+{
+    WCHAR class_guid[39];
+    DWORD type = REG_NONE, size = sizeof(class_guid);
+    HKEY class_key;
+    LSTATUS err;
+    UINT index;
+
+    /* No class on the node names no class key to allocate under, which is
+     * the case Windows refuses. */
+    if (RegQueryValueExW( dev_key, L"ClassGuid", NULL, &type, (BYTE *)class_guid, &size )
+        || type != REG_SZ)
+        return ERROR_FILE_NOT_FOUND;
+    class_guid[ARRAY_SIZE(class_guid) - 1] = 0;
+
+    if ((err = open_class_key( root, class_guid, KEY_ENUMERATE_SUB_KEYS | KEY_CREATE_SUB_KEY,
+                               FALSE, &class_key )))
+        return err;
+
+    /* The first index no key holds. Enumerating would be fewer calls, but the
+     * indices are not required to be contiguous and the first free one is
+     * what Windows hands out. */
+    for (index = 0; index < 10000; index++)
+    {
+        WCHAR name[5];
+        HKEY existing;
+
+        swprintf( name, ARRAY_SIZE(name), L"%04u", index );
+        if (RegOpenKeyExW( class_key, name, 0, KEY_READ, &existing ))
+        {
+            swprintf( driver, driver_len, L"%s\\%s", class_guid, name );
+            break;
+        }
+        RegCloseKey( existing );
+    }
+    RegCloseKey( class_key );
+    if (index == 10000) return ERROR_NO_MORE_ITEMS;
+
+    /* The node records which key it was given, which is what makes the next
+     * open find it. The key itself is created by the caller opening it. */
+    return RegSetValueExW( dev_key, L"Driver", 0, REG_SZ, (const BYTE *)driver,
+                           (DWORD)((wcslen( driver ) + 1) * sizeof(WCHAR)) );
+}
+
 /***********************************************************************
  *           CM_Open_DevNode_Key_Ex (cfgmgr32.@)
  */
@@ -2921,12 +2978,19 @@ CONFIGRET WINAPI CM_Open_DevNode_Key_Ex( DEVINST node, REGSAM access, ULONG prof
         WCHAR driver[MAX_PATH];
         DWORD len = sizeof(driver);
 
-        if ((err = open_device_key( HKEY_LOCAL_MACHINE, &dev, access, open, &dev_key ))) return map_error( err );
-        /* No Driver value names no class key, so there is no software key to
-         * open and none to create either: Windows refuses this with
-         * CR_NO_SUCH_REGISTRY_KEY whichever disposition is asked for, and a
-         * caller reads that as the key being absent rather than a value. */
-        if (RegQueryValueExW( dev_key, L"Driver", NULL, NULL, (BYTE *)driver, &len )) err = ERROR_FILE_NOT_FOUND;
+        if ((err = open_device_key( HKEY_LOCAL_MACHINE, &dev, open ? access : access | KEY_SET_VALUE,
+                                    open, &dev_key )))
+            return map_error( err );
+        /* The Driver value names the software key. Without one there is
+         * nothing to open, and the create disposition allocates it; a device
+         * with no class has none to allocate either, and is refused with
+         * CR_NO_SUCH_REGISTRY_KEY, which a caller reads as the key being
+         * absent rather than a value. */
+        if (RegQueryValueExW( dev_key, L"Driver", NULL, NULL, (BYTE *)driver, &len ))
+        {
+            if (open) err = ERROR_FILE_NOT_FOUND;
+            else err = allocate_software_key( root, dev_key, driver, ARRAY_SIZE(driver) );
+        }
         RegCloseKey( dev_key );
 
         if (!err) err = open_class_key( root, driver, access, open, hkey );
