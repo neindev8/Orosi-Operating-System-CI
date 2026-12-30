@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Leeway Open Software
 # Orosi-Mesa WGL ICD: orosi_mesa_wgl.dll, upstream Mesa built with the LevBE toolchain from
-# LeewayOpenSoftware/Orosi-Mesa branch orosi/26.3 (source commit c27329073f1b3412a172018aeaf4b8b4a1ab0739 =
-# upstream mesa-26.3.1 + the orosi/ build recipe; release wgl-26.3.1-1), llvmpipe + softpipe, static LLVM.
+# LeewayOpenSoftware/Orosi-Mesa branch orosi/26.3 (source commit 27d7c3f511a332555517113d129e14bb92dcc218 =
+# upstream mesa-26.3.1 + two Orosi changes + the orosi/ build recipe; release wgl-26.3.1-2), llvmpipe + softpipe, static LLVM.
 # Registered as the MSOGL software OpenGL driver in place of the mesa_gallium.dll feed build; hardware ICD
 # discovery keeps priority. The Lavapipe Vulkan payload (ENABLE_MESA_LLVMPIPE) is independent of this ICD.
 # On amd64 with WoW64 the i386 payload provides the 32-bit ICD in SysWOW64 (Wow6432Node registration).
@@ -13,10 +13,10 @@ endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/payload-download.cmake")
 
-set(OROSI_MESA_PAYLOAD_VERSION "26.3.1-1")
+set(OROSI_MESA_PAYLOAD_VERSION "26.3.1-2")
 set(OROSI_MESA_PAYLOAD_RELEASE "wgl-${OROSI_MESA_PAYLOAD_VERSION}")
-set(OROSI_MESA_PAYLOAD_SHA256_amd64 "cd6172bd52a2656ff17fdd5506a4f0dce7051114cd8150dc8428733521b4cb15")
-set(OROSI_MESA_PAYLOAD_SHA256_i386 "948578e83cff9999b6b581390ed71e777eadd428d565bfc033cb5a5e96158bbe")
+set(OROSI_MESA_PAYLOAD_SHA256_amd64 "0b74ff8da9e4d3510f8befccd17a7224a400e53b5f7f51d69d258df3b764292c")
+set(OROSI_MESA_PAYLOAD_SHA256_i386 "05e1b8b7693120f64c09e7fb2d7eb52f64301de749fb6e640ea6fec30fbb25b1")
 set(OROSI_MESA_PAYLOAD "" CACHE FILEPATH "Local Orosi-Mesa payload .zip for the native architecture, used instead of downloading the release asset")
 set(OROSI_MESA_PAYLOAD_I386 "" CACHE FILEPATH "Local i386 Orosi-Mesa payload .zip for the WoW64 ICD on amd64, used instead of downloading the release asset")
 
