@@ -89,6 +89,8 @@ SafeClose(
 /* DEVPKEY_Device_ClassGuid, spelled out rather than pulled in with
  * devpkey.h and INITGUID, which would define every key in that header in
  * this object for the sake of one. */
+#define TEST_NET_CLASS_STRING L"{4D36E972-E325-11CE-BFC1-08002BE10318}\\"
+
 static const DEVPROPKEY TestClassGuidKey =
 {
     { 0xa45c254e, 0xdf1c, 0x4efd, { 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0 } }, 10
@@ -391,36 +393,104 @@ TestCreateAndClose(VOID)
             }
 
             /*
-             * The call a tunnel's adapter creation fails on. A device with no
-             * driver bound has no class key to name, so both dispositions
-             * refuse: Windows 11 26100 answers CR_NO_SUCH_REGISTRY_KEY to
-             * OpenAlways and to OpenExisting alike, creates nothing, and
-             * leaves the node without a Driver value, so the refusal is
-             * correct and only the code has to match. Measured there, not
-             * assumed: the create disposition does not create this key.
+             * The call a tunnel's adapter creation stops at. The device now
+             * has a class and no driver, and Windows 11 26100 treats that as
+             * the case where the software key is allocated on demand: the
+             * open disposition still refuses, the create disposition makes a
+             * new empty key under the node's class, hands it back, and
+             * records it on the node as Driver = "{class}\NNNN". Afterwards
+             * the open disposition finds that same key. Nothing binds a
+             * driver: the device stays at problem 28. All of that is
+             * measured, not reasoned.
              */
             {
+                WCHAR DriverValue[MAX_PATH] = { 0 };
+                WCHAR ClassPath[MAX_PATH];
+                ULONG DriverSize = sizeof(DriverValue);
+                ULONG DriverType = 0;
                 HKEY SoftwareKey = NULL;
+                HKEY ClassKey = NULL;
                 CONFIGRET crKey;
 
-                crKey = CM_Open_DevNode_Key(DevInst, KEY_ALL_ACCESS, 0,
-                                            RegDisposition_OpenAlways,
-                                            &SoftwareKey,
-                                            CM_REGISTRY_SOFTWARE);
-                ok(crKey == CR_NO_SUCH_REGISTRY_KEY,
-                   "the software key with OpenAlways returned 0x%lx, "
-                   "expected 0x%x\n", crKey, CR_NO_SUCH_REGISTRY_KEY);
-                if (crKey == CR_SUCCESS && SoftwareKey != NULL)
-                    RegCloseKey(SoftwareKey);
-
-                SoftwareKey = NULL;
                 crKey = CM_Open_DevNode_Key(DevInst, KEY_ALL_ACCESS, 0,
                                             RegDisposition_OpenExisting,
                                             &SoftwareKey,
                                             CM_REGISTRY_SOFTWARE);
                 ok(crKey == CR_NO_SUCH_REGISTRY_KEY,
-                   "the software key with OpenExisting returned 0x%lx, "
-                   "expected 0x%x\n", crKey, CR_NO_SUCH_REGISTRY_KEY);
+                   "before anything was allocated, OpenExisting returned "
+                   "0x%lx, expected 0x%x\n", crKey, CR_NO_SUCH_REGISTRY_KEY);
+                if (crKey == CR_SUCCESS && SoftwareKey != NULL)
+                    RegCloseKey(SoftwareKey);
+
+                SoftwareKey = NULL;
+                crKey = CM_Open_DevNode_Key(DevInst, KEY_ALL_ACCESS, 0,
+                                            RegDisposition_OpenAlways,
+                                            &SoftwareKey,
+                                            CM_REGISTRY_SOFTWARE);
+                ok(crKey == CR_SUCCESS,
+                   "OpenAlways on a device with a class returned 0x%lx\n",
+                   crKey);
+                if (crKey == CR_SUCCESS && SoftwareKey != NULL)
+                    RegCloseKey(SoftwareKey);
+
+                /* The node records which key it was given. */
+                crKey = CM_Get_DevNode_Registry_PropertyW(DevInst,
+                                                          CM_DRP_DRIVER,
+                                                          &DriverType,
+                                                          DriverValue,
+                                                          &DriverSize, 0);
+                ok(crKey == CR_SUCCESS,
+                   "the node has no Driver value afterwards: 0x%lx\n", crKey);
+                if (crKey == CR_SUCCESS)
+                {
+                    trace("the node was given Driver '%S'\n", DriverValue);
+                    ok(!wcsnicmp(DriverValue, TEST_NET_CLASS_STRING,
+                                 wcslen(TEST_NET_CLASS_STRING)),
+                       "Driver '%S' does not name the device's class\n",
+                       DriverValue);
+                    ok(wcslen(DriverValue) == wcslen(TEST_NET_CLASS_STRING) + 4,
+                       "Driver '%S' is not a class followed by four digits\n",
+                       DriverValue);
+
+                    /* And the key it names exists. */
+                    StringCchPrintfW(ClassPath, ARRAYSIZE(ClassPath),
+                                     L"SYSTEM\\CurrentControlSet\\Control\\Class\\%s",
+                                     DriverValue);
+                    ok(RegOpenKeyExW(HKEY_LOCAL_MACHINE, ClassPath, 0,
+                                     KEY_READ, &ClassKey) == ERROR_SUCCESS,
+                       "the key named by Driver does not exist: %S\n",
+                       ClassPath);
+                    if (ClassKey != NULL)
+                        RegCloseKey(ClassKey);
+                }
+
+                /*
+                 * The access asked for is the access wanted on the key that
+                 * comes back. It does not say what this call may read while
+                 * working out which key that is: a caller asking only to
+                 * write is still asking for the same key. A tunnel adapter
+                 * asks for write access here, so this is the shape that
+                 * matters and not an invented one.
+                 */
+                SoftwareKey = NULL;
+                crKey = CM_Open_DevNode_Key(DevInst, KEY_WRITE, 0,
+                                            RegDisposition_OpenAlways,
+                                            &SoftwareKey,
+                                            CM_REGISTRY_SOFTWARE);
+                ok(crKey == CR_SUCCESS,
+                   "asking for write access alone returned 0x%lx\n", crKey);
+                if (crKey == CR_SUCCESS && SoftwareKey != NULL)
+                    RegCloseKey(SoftwareKey);
+
+                /* Having been allocated, it is now there to be opened. */
+                SoftwareKey = NULL;
+                crKey = CM_Open_DevNode_Key(DevInst, KEY_ALL_ACCESS, 0,
+                                            RegDisposition_OpenExisting,
+                                            &SoftwareKey,
+                                            CM_REGISTRY_SOFTWARE);
+                ok(crKey == CR_SUCCESS,
+                   "after the allocation, OpenExisting returned 0x%lx\n",
+                   crKey);
                 if (crKey == CR_SUCCESS && SoftwareKey != NULL)
                     RegCloseKey(SoftwareKey);
             }
@@ -487,6 +557,32 @@ TestDriverRequiredWithNoDriver(VOID)
 
     hr = SafeCreate(TEST_ENUMERATOR, L"HTREE\\ROOT\\0", &CreateInfo,
                     0, NULL, CreationCallback, NULL, &hSwDevice);
+
+    /*
+     * No class on this device, so there is no class key to allocate under,
+     * and Windows 11 26100 refuses both dispositions and creates nothing.
+     * That is the contrast to the allocation above: it is the class, not the
+     * disposition alone, that decides.
+     */
+    if (hSwDevice != NULL)
+    {
+        DEVINST NoClassInst = 0;
+        HKEY SoftwareKey = NULL;
+        CONFIGRET crKey;
+
+        if (CM_Locate_DevNodeW(&NoClassInst, ExpectedId,
+                               CM_LOCATE_DEVNODE_NORMAL) == CR_SUCCESS)
+        {
+            crKey = CM_Open_DevNode_Key(NoClassInst, KEY_ALL_ACCESS, 0,
+                                        RegDisposition_OpenAlways,
+                                        &SoftwareKey, CM_REGISTRY_SOFTWARE);
+            ok(crKey == CR_NO_SUCH_REGISTRY_KEY,
+               "OpenAlways on a device with no class returned 0x%lx, "
+               "expected 0x%x\n", crKey, CR_NO_SUCH_REGISTRY_KEY);
+            if (crKey == CR_SUCCESS && SoftwareKey != NULL)
+                RegCloseKey(SoftwareKey);
+        }
+    }
 
     /* Wait for the callback before reading what it carried. It runs after the
      * call returns, so reading straight away reports the value this test set
