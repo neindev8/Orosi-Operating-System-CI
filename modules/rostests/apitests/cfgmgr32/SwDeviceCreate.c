@@ -288,20 +288,56 @@ TestCreateAndClose(VOID)
          * phantom lookup after the handle is closed, so a phantom lookup is
          * not what this asserts.
          */
+        /*
+          * The three checks marked below are blocked by one defect outside
+          * this API, measured in TestPresentWithoutDriverRequired and traced
+          * on every run: CM_Query_And_Remove_SubTreeW answers CR_SUCCESS with
+          * no veto and leaves the device present. Closing the handle makes
+          * that call, as Windows does, so the device stays in the live tree,
+          * and the id cannot be created again while it is there. Windows 11
+          * 26100 gives locate CR 13 with phantom CR 0 after closing, and
+          * recreates the same id happily. When the removal path stops
+          * reporting a success it did not perform, these pass.
+          */
         DevInst = 0;
         cr = CM_Locate_DevNodeW(&DevInst, ExpectedId, CM_LOCATE_DEVNODE_NORMAL);
+        todo_ros
         ok(cr == CR_NO_SUCH_DEVNODE,
            "after SwDeviceClose the device is still present: "
            "CM_Locate_DevNodeW returned 0x%lx\n", cr);
 
         /* The registration outlives the handle: Windows 11 26100 still finds
          * the node with a phantom lookup after closing, with and without
-         * RemoveOnRelease, and creating the same id again then works. */
+         * RemoveOnRelease. */
         DevInst = 0;
         cr = CM_Locate_DevNodeW(&DevInst, ExpectedId, CM_LOCATE_DEVNODE_PHANTOM);
         ok(cr == CR_SUCCESS,
            "after SwDeviceClose the registration is gone too: "
            "a phantom lookup returned 0x%lx\n", cr);
+
+        /*
+         * And the id can be used again, which is the point of keeping the
+         * registration: a caller that closes a device and creates it again
+         * under the same name must not be refused for the first one.
+         * Windows 11 26100 does this (probe P3b) and reports S_OK.
+         */
+        CallbackCount = 0;
+        ResetEvent(CallbackDone);
+        hSwDevice = NULL;
+        hr = SafeCreate(TEST_ENUMERATOR, L"HTREE\\ROOT\\0", &CreateInfo,
+                        0, NULL, CreationCallback, NULL, &hSwDevice);
+        todo_ros
+        ok(hr == S_OK, "creating %S again returned 0x%08lx\n", ExpectedId, hr);
+        if (hr == S_OK && hSwDevice != NULL)
+        {
+            ok(WaitForSingleObject(CallbackDone, 10000) == WAIT_OBJECT_0,
+               "the callback did not run for the second creation\n");
+            SafeClose(hSwDevice);
+        }
+        else
+        {
+            skip("the id could not be created again\n");
+        }
     }
 }
 
@@ -377,16 +413,13 @@ TestDriverRequiredWithNoDriver(VOID)
         SafeClose(hSwDevice);
     }
 
-    /* Either way, nothing is left in the tree once this test is done. */
+    /* Closing takes it out of the live tree; the registration stays, as it
+     * does on Windows, so the next run creates the same id over it. */
     DevInst = 0;
-    cr = CM_Locate_DevNodeW(&DevInst, ExpectedId, CM_LOCATE_DEVNODE_PHANTOM);
-    ok(cr == CR_NO_SUCH_DEVNODE, "%S is still in the tree (0x%lx)\n",
+    cr = CM_Locate_DevNodeW(&DevInst, ExpectedId, CM_LOCATE_DEVNODE_NORMAL);
+    todo_ros
+    ok(cr == CR_NO_SUCH_DEVNODE, "%S is still present (0x%lx)\n",
        ExpectedId, cr);
-    if (cr == CR_SUCCESS)
-    {
-        /* Do not leave it behind for the next run. */
-        CM_Uninstall_DevNode(DevInst, 0);
-    }
 }
 
 static
@@ -439,18 +472,28 @@ TestPresentWithoutDriverRequired(VOID)
      */
     DevInst = 0;
     cr = CM_Locate_DevNodeW(&DevInst, ExpectedId, CM_LOCATE_DEVNODE_NORMAL);
-    /*
-     * Marked as a known failure here, and only here: creating the device now
-     * starts the node whatever the caller asked for, but this tree's plug
-     * and play manager does not bring a root device up as present when no
-     * driver matches its hardware id, so the node stays a phantom. Windows
-     * 11 26100 locates the same case normally. Closing that gap is the
-     * manager's work rather than this API's; when it is closed, this check
-     * passes and the todo marking is what says so.
-     */
-    todo_ros
     ok(cr == CR_SUCCESS, "the device is not present: CM_Locate_DevNodeW "
        "returned 0x%lx for %S\n", cr, ExpectedId);
+
+    if (cr == CR_SUCCESS)
+    {
+        PNP_VETO_TYPE VetoType = PNP_VetoTypeUnknown;
+        WCHAR VetoName[MAX_PATH] = { 0 };
+        CONFIGRET crRemove;
+
+        /* Reported, not asserted: this is the call closing the handle makes,
+         * and what it answers here decides whether a device that stays
+         * present after closing is this API's doing or the manager's. */
+        crRemove = CM_Query_And_Remove_SubTreeW(DevInst, &VetoType, VetoName,
+                                                ARRAYSIZE(VetoName), 0);
+        trace("CM_Query_And_Remove_SubTreeW returned 0x%lx, veto type %u, "
+              "veto name '%S'\n", crRemove, VetoType, VetoName);
+
+        DevInst = 0;
+        crRemove = CM_Locate_DevNodeW(&DevInst, ExpectedId,
+                                      CM_LOCATE_DEVNODE_NORMAL);
+        trace("and a normal lookup then returned 0x%lx\n", crRemove);
+    }
 
     SafeClose(hSwDevice);
 }
