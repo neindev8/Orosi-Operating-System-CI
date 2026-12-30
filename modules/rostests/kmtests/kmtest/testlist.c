@@ -117,6 +117,7 @@ KMT_TESTFUNC Test_WfpValues;
 KMT_TESTFUNC Test_WfpMode;
 KMT_TESTFUNC Test_WfpOwner;
 KMT_TESTFUNC Test_WskEcho;
+KMT_TESTFUNC Test_WmiProviderStart;
 
 /* tests with a leading '-' will not be listed */
 const KMT_TEST TestList[] =
@@ -227,6 +228,7 @@ const KMT_TEST TestList[] =
     { "WfpMode",                      Test_WfpMode },
     { "WfpOwner",                     Test_WfpOwner },
     { "WskEcho",                      Test_WskEcho },
+    { "WmiProviderStart",             Test_WmiProviderStart },
 #ifdef _M_AMD64
     { "KeContextSegments",            Test_KeContextSegments },
     { "KeNonCanonicalReturn",         Test_KeNonCanonicalReturn },
