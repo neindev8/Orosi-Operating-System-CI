@@ -167,6 +167,9 @@ WsAddrInfoExDeliver(IN PWS_ADDRINFOEX_REQUEST Request)
 
     Overlapped->InternalHigh = 0;
     Overlapped->Internal = (ULONG_PTR)(LONG_PTR)Request->Error;
+    /* Where the answer was put: the caller is given back the pointer it passed, so a completion
+     * routine that is told about several requests at once can tell them apart */
+    Overlapped->Pointer = (PVOID)Request->ppResult;
 
     if (Request->CompletionRoutine)
         Request->CompletionRoutine(Request->Error, 0, Overlapped);
