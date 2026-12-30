@@ -22,6 +22,7 @@ add_subdirectory(ntos_io)
 add_subdirectory(ntos_mm)
 add_subdirectory(ntos_po)
 add_subdirectory(ntos_ps)
+add_subdirectory(ntos_wmi)
 add_subdirectory(tcpip)
 add_subdirectory(netio)
 add_subdirectory(wfp)
@@ -728,6 +729,7 @@ list(APPEND KMTEST_SOURCE
     ntos_cc/CcSetFileSizes_user.c
     ntos_io/IoAddDeviceUnload_user.c
     ntos_io/IoFilterRequirements_user.c
+    ntos_wmi/WmiProviderStart_user.c
     ntos_io/IoRemoveChild_user.c
     ntos_io/IoCreateFile_user.c
     ntos_io/IoDeviceObject_user.c
@@ -822,6 +824,8 @@ configure_file(ntos_io/kmtest_filterreq.inf kmtest_filterreq.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_filterreq.inf")
 configure_file(ntos_io/kmtest_remchild.inf kmtest_remchild.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_remchild.inf")
+configure_file(ntos_wmi/kmtest_wmistart.inf kmtest_wmistart.inf COPYONLY)
+add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_wmistart.inf")
 
 #
 # Group targets
@@ -845,6 +849,7 @@ add_dependencies(kmtest_drivers
     iohelper_drv
     ioreadwrite_drv
     ioremovechild_drv
+    wmiproviderstart_drv
     kernel32_drv
     nsistore_drv
     mmmaplockedpagesspecifycache_drv
