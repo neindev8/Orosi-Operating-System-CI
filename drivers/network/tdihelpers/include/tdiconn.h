@@ -9,6 +9,9 @@ UINT TaLengthOfTransportAddress(PTRANSPORT_ADDRESS Addr);
 UINT TaLengthOfTransportAddressByType(UINT AddressType);
 VOID TaCopyTransportAddressInPlace(PTRANSPORT_ADDRESS Target, PTRANSPORT_ADDRESS Source);
 UINT TdiAddressSizeFromType(UINT Type);
+/* TRUE for a type whose address is as long as what it names, so that an address of it may
+ * arrive shorter than the size of its type. */
+BOOLEAN TdiAddressIsVariableLength(UINT Type);
 UINT TdiAddressSizeFromName(PTRANSPORT_ADDRESS Name);
 NTSTATUS TdiBuildConnectionInfoInPlace(PTDI_CONNECTION_INFORMATION ConnInfo, PTRANSPORT_ADDRESS Name);
 NTSTATUS TdiBuildConnectionInfo(PTDI_CONNECTION_INFORMATION * ConnectionInfo, PTRANSPORT_ADDRESS Name);

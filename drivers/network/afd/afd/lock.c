@@ -110,8 +110,10 @@ AfdTransferRequestSize(ULONG Code, BOOLEAN Is32Bit)
 /* TRUE when the transport address entries of Available bytes all fit inside
  * the buffer: one or two entries, each header and address inside the buffer,
  * and the first entry a real address of its type, since the connection-info
- * helpers copy it by the canonical type size. Callers such as msafd pad the
- * request past the address, so trailing bytes are not an error. */
+ * helpers copy it by the canonical type size. An address of a variable-length
+ * type is the exception: it says what it carries and is stored padded to the
+ * size of its type. Callers such as msafd pad the request past the address, so
+ * trailing bytes are not an error. */
 BOOLEAN
 AfdTransportAddressFits(PTRANSPORT_ADDRESS Address, ULONG Available)
 {
@@ -131,7 +133,13 @@ AfdTransportAddressFits(PTRANSPORT_ADDRESS Address, ULONG Available)
         if (Available - Offset < FIELD_OFFSET(TA_ADDRESS, Address))
             return FALSE;
         TypeSize = TdiAddressSizeFromType(Entry->AddressType);
-        if (i == 0 && (!TypeSize || Entry->AddressLength < TypeSize))
+        if (i == 0 && !TypeSize)
+            return FALSE;
+        /* An address of a variable-length type carries what the caller named and no more, so it
+         * may be shorter than the size of its type; it is stored padded to that size, which is
+         * what keeps the readers that copy by type in bounds. */
+        if (i == 0 && Entry->AddressLength < TypeSize &&
+            !TdiAddressIsVariableLength(Entry->AddressType))
             return FALSE;
         if (Available - Offset - FIELD_OFFSET(TA_ADDRESS, Address) < Entry->AddressLength)
             return FALSE;
