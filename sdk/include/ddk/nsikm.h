@@ -142,6 +142,10 @@ typedef struct _NSI_PROVIDER_DISPATCH
     PNSI_PROVIDER_GET_PARAMETER GetParameter;
     PNSI_PROVIDER_SET_ALL SetAll;        /* optional; only read when Size covers it */
     ULONG Flags;                         /* NSI_PROVIDER_FLAG_*; only read when Size covers it */
+    NTSTATUS AbsentSectionStatus;        /* what a section this table does not serve is
+                                            refused with; zero selects the default,
+                                            STATUS_INVALID_PARAMETER. Only read when
+                                            Size covers it */
 } NSI_PROVIDER_DISPATCH, *PNSI_PROVIDER_DISPATCH;
 
 /* The table has no change notification: NsiRequestChangeNotification fails with
