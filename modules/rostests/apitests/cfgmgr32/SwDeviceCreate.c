@@ -263,8 +263,103 @@ TestCloseFromCallback(VOID)
         skip("the callback thread is stuck, so its device is left as it is\n");
         return;
     }
+    /*
+     * The callback thread lets go of the handle after the close inside it
+     * returns, and whichever of the two is last is the one that frees. Both
+     * orders are exercised here and neither may free twice or free early:
+     * one would write into a block the other still reads, and nothing in a
+     * check of return values would notice. The heap itself is the witness.
+     *
+     * The short sleep is for the thread to get out of the callback and
+     * release; HeapValidate over the whole heap then walks every block and
+     * reports a damaged one.
+     */
+    Sleep(500);
+    ok(HeapValidate(GetProcessHeap(), 0, NULL),
+       "the process heap is damaged after closing from the creation "
+       "callback: the handle was freed while its other holder still had "
+       "it\n");
+
     CloseHandle(ClosedInCallback);
     ClosedInCallback = NULL;
+}
+
+/*
+ * The other order: the caller closes before the callback has run at all,
+ * which is what a caller does when something it needed failed right after
+ * the create returned. The callback thread then comes to a handle the
+ * caller has let go of, and must still find it there - it reads the
+ * callback pointer, the result and the instance id out of it, and calls
+ * through that pointer.
+ */
+static HANDLE ClosedBeforeCallback;
+static BOOLEAN CallbackRanAfterClose;
+
+static VOID WINAPI
+AfterCloseCallback(
+    _In_ HSWDEVICE hSwDevice,
+    _In_ HRESULT CreateResult,
+    _In_opt_ PVOID pContext,
+    _In_opt_ PCWSTR pszDeviceInstanceId)
+{
+    UNREFERENCED_PARAMETER(hSwDevice);
+    UNREFERENCED_PARAMETER(CreateResult);
+    UNREFERENCED_PARAMETER(pContext);
+
+    /* Reading this is the point: it lives in the handle the caller closed. */
+    CallbackRanAfterClose = (BOOLEAN)(pszDeviceInstanceId != NULL &&
+                                      pszDeviceInstanceId[0] != L'\0');
+    SetEvent(ClosedBeforeCallback);
+}
+
+static
+VOID
+TestCloseBeforeCallback(VOID)
+{
+    SW_DEVICE_CREATE_INFO CreateInfo;
+    HSWDEVICE hSwDevice = NULL;
+    HRESULT hr;
+
+    ClosedBeforeCallback = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (ClosedBeforeCallback == NULL)
+    {
+        skip("could not create the event for the close-before-callback case\n");
+        return;
+    }
+    CallbackRanAfterClose = FALSE;
+
+    ZeroMemory(&CreateInfo, sizeof(CreateInfo));
+    CreateInfo.cbSize = sizeof(CreateInfo);
+    CreateInfo.pszInstanceId = L"NrgCloseBeforeCb";
+    CreateInfo.pszzHardwareIds = TEST_HWID;
+    CreateInfo.CapabilityFlags = SWDeviceCapabilitiesNone;
+    CreateInfo.pszDeviceDescription = L"close before the callback";
+
+    hr = pSwDeviceCreate(TEST_ENUMERATOR, L"HTREE\\ROOT\\0", &CreateInfo,
+                         0, NULL, AfterCloseCallback, NULL, &hSwDevice);
+    ok(hr == S_OK, "creating the device to close before its callback "
+       "returned 0x%08lx\n", hr);
+    if (hr != S_OK)
+    {
+        CloseHandle(ClosedBeforeCallback);
+        return;
+    }
+
+    /* No wait: closing before the callback has run is the whole case. */
+    pSwDeviceClose(hSwDevice);
+
+    ok(WaitForSingleObject(ClosedBeforeCallback, 10000) == WAIT_OBJECT_0,
+       "the creation callback did not run after the handle was closed\n");
+    ok(CallbackRanAfterClose,
+       "the callback read an empty instance id out of the closed handle\n");
+
+    Sleep(500);
+    ok(HeapValidate(GetProcessHeap(), 0, NULL),
+       "the process heap is damaged after closing before the callback ran: "
+       "the handle was freed while the callback thread still had it\n");
+
+    CloseHandle(ClosedBeforeCallback);
+    ClosedBeforeCallback = NULL;
 }
 
 static
@@ -883,6 +978,7 @@ START_TEST(SwDeviceCreate)
     TestDriverRequiredWithNoDriver();
     TestPresentWithoutDriverRequired();
     TestCloseFromCallback();
+    TestCloseBeforeCallback();
 
     CloseHandle(CallbackDone);
     FreeLibrary(hCfgMgr);
