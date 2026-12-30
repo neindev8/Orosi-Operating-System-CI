@@ -51,8 +51,6 @@ typedef struct _SW_DEVICE_HANDLE
  * with the properties the last creation set. Uninstalling deletes that,
  * where taking the node out of the tree leaves it - so a creation that fails
  * half way does not cost the caller what an earlier one wrote.
- *
- * Raised by nr-netadaptercx5's review of the same pattern on their series.
  */
 static
 VOID
@@ -77,10 +75,7 @@ SwpReleaseDevice(
     _In_ PSW_DEVICE_HANDLE Device)
 {
     if (InterlockedDecrement(&Device->ReferenceCount) == 0)
-        /* If the callback thread is still running, its own count keeps the
-     * handle alive until it returns - including when this close is that
-     * callback. */
-    SwpReleaseDevice(Device);
+        HeapFree(GetProcessHeap(), 0, Device);
 }
 
 static
@@ -447,7 +442,12 @@ SwDeviceClose(
                  debugstr_w(Device->InstanceId), cr);
     }
 
-    HeapFree(GetProcessHeap(), 0, Device);
+    /*
+     * If the callback thread is still running, its own count keeps the
+     * handle alive until it returns - including when this close is being
+     * made from inside that callback.
+     */
+    SwpReleaseDevice(Device);
 }
 
 /*
