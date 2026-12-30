@@ -285,7 +285,7 @@ static VOID CheckSurpriseRemoval(DEVINST Bus)
 }
 
 /* An uninstalled child its bus still reports is set up and installed again when user mode rescans the devices,
- * as Windows 11 does; the wait only bounds the installation */
+ * (modelled on Windows 11; not yet confirmed there); the wait only bounds the installation */
 static VOID CheckReinstall(DEVINST Bus, PCWSTR InfPath)
 {
     SP_DEVINFO_DATA Device = { sizeof(Device) };
@@ -325,8 +325,9 @@ static VOID CheckReinstall(DEVINST Bus, PCWSTR InfPath)
         ok(InstallChild(InfPath), "Installing the child again failed\n");
 }
 
-/* A child plugged in again while its old stack still has an open handle starts at once under its instance ID, as
- * Windows 11 does; the old stack gets its remove request after the close. The waits only bound a lost request */
+/* A child plugged in again while its old stack still has an open handle starts at once under its instance ID
+ * (modelled on Windows 11; not yet confirmed there); the old stack gets its remove request after the close. The waits
+ * only bound a lost request */
 static VOID CheckReplug(DEVINST Bus)
 {
     WCHAR Before[MAX_DEVICE_ID_LEN] = L"", After[MAX_DEVICE_ID_LEN] = L"";
@@ -392,7 +393,7 @@ static VOID CheckRemoveTwice(DEVINST Bus)
     ok_once(CM_Query_And_Remove_SubTreeW(Child, &VetoType, VetoName, RTL_NUMBER_OF(VetoName), CM_REMOVE_UI_NOT_OK),
             (ULONG)CR_SUCCESS);
     ok(ReadValue(L"ChildPdoRemoves", &Removes), "The child got no remove request\n");
-    /* The PnP manager retires the interface its driver left enabled, link included (Windows 11) */
+    /* The PnP manager retires the interface its driver left enabled, link included (modelled on Windows 11, unconfirmed) */
     ok_once(OpenInterface(Interface), (ULONG)ERROR_FILE_NOT_FOUND);
     ok(ReadValue(L"ChildPdoQueryRemoves", &Queries), "The child was not asked whether it can be removed\n");
 
