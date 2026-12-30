@@ -1658,6 +1658,11 @@ DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
     }
 
     DeviceExt = DeviceObject->DeviceExtension;
+    /* Declared since the extension was introduced and never filled in.
+       Nothing had asked for it until an endpoint needed a work item of
+       its own, and a work item allocated against nothing faults when it
+       is queued. */
+    DeviceExt->DeviceObject = DeviceObject;
     KeInitializeSpinLock( &DeviceExt->Lock );
     InitializeListHead( &DeviceExt->Polls );
 
