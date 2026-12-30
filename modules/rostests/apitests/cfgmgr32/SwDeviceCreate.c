@@ -293,6 +293,15 @@ TestCreateAndClose(VOID)
         ok(cr == CR_NO_SUCH_DEVNODE,
            "after SwDeviceClose the device is still present: "
            "CM_Locate_DevNodeW returned 0x%lx\n", cr);
+
+        /* The registration outlives the handle: Windows 11 26100 still finds
+         * the node with a phantom lookup after closing, with and without
+         * RemoveOnRelease, and creating the same id again then works. */
+        DevInst = 0;
+        cr = CM_Locate_DevNodeW(&DevInst, ExpectedId, CM_LOCATE_DEVNODE_PHANTOM);
+        ok(cr == CR_SUCCESS,
+           "after SwDeviceClose the registration is gone too: "
+           "a phantom lookup returned 0x%lx\n", cr);
     }
 }
 
