@@ -364,10 +364,18 @@ SwDeviceClose(
      */
     if (Device->Lifetime == SWDeviceLifetimeHandle)
     {
-        CONFIGRET cr = CM_Uninstall_DevNode(Device->DevInst, 0);
+        /*
+         * Closing takes the device out of the live tree and leaves its key
+         * behind, so it is still findable as a phantom afterwards. That is
+         * what Windows does, with and without RemoveOnRelease, and it is
+         * what lets the same instance id be created again: uninstalling the
+         * node outright would delete properties the next creation is
+         * entitled to find.
+         */
+        CONFIGRET cr = CM_Query_And_Remove_SubTreeW(Device->DevInst, NULL, NULL, 0, 0);
 
         if (cr != CR_SUCCESS)
-            WARN("could not remove %s: 0x%lx\n",
+            WARN("could not remove %s from the tree: 0x%lx\n",
                  debugstr_w(Device->InstanceId), cr);
     }
 
