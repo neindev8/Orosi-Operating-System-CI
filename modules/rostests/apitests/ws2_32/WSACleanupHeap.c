@@ -531,6 +531,34 @@ RunCase(ULONG Case)
             break;
         }
 
+        case 17: /* and ended by an abortive close, which is the shape the stop could borrow */
+        {
+            HANDLE Parked;
+
+            Client = MakePair(&Peer);
+            if (Client == INVALID_SOCKET)
+                break;
+
+            Parked = ParkACall(ReceiveForever, Peer);
+            if (!Parked)
+                break;
+
+            /* Linger with no time to linger in is what makes a close abortive, and an abortive
+             * close is the one thing a program can already ask for that takes the connection
+             * down rather than cancelling the call waiting on it. What the parked receive is
+             * told here is therefore what a stop would be able to tell it without any new
+             * answer having to be invented in the driver. */
+            Linger.l_onoff = 1;
+            Linger.l_linger = 0;
+            setsockopt(Peer, SOL_SOCKET, SO_LINGER, (PCSTR)&Linger, sizeof(Linger));
+            closesocket(Peer);
+
+            WaitForTheParkedCall(Parked, "receive under an abortive close");
+            SayWhatItWasTold("receive under an abortive close");
+            closesocket(Client);
+            break;
+        }
+
         case 6: /* four of them at once, which is what the close tests do */
             for (Index = 0; Index < 4; Index++)
             {
@@ -611,6 +639,7 @@ static PCSTR CaseNames[] =
     "what an accept parked over the shutdown is answered with",
     "what a connect parked over the shutdown is answered with",
     "what a receive parked under a close is answered with",
+    "what a receive parked under an abortive close is answered with",
 };
 
 START_TEST(WSACleanupHeap)
