@@ -55,6 +55,7 @@ HKR,Ndi\Interfaces,LowerRange,0,"nolower"
 HKR,,TestMtuSize,0x10001,1500
 HKR,,TestReportFrameType,0x10001,1
 HKR,,TestFailLookahead,0x10001,0
+HKR,,TestTxChecksum,0x10001,1
 
 [MiniportService]
 DisplayName=%Device%

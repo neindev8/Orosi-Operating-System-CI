@@ -543,6 +543,149 @@ TestReceiveDelivery(void)
     closesocket(Sock);
 }
 
+/* What the protocol does with an adapter that has declared it will compute
+   the transmit checksums. The adapter declares TCP and UDP but not the IP
+   header checksum, so the two halves of the answer can be told apart: the
+   protocol is expected to hand the TCP checksum over and keep computing the
+   IP one. Everything here is read from what the miniport was handed, never
+   from what the protocol says it did. */
+static
+void
+TestTransmitChecksumOffload(void)
+{
+    static const USHORT Port = 7778;
+    IPMEDIUM_SEND_RECORD Records[IPMEDIUM_MAX_SEND_RECORDS];
+    IPMEDIUM_STATE State;
+    struct sockaddr_in Local, Peer;
+    DWORD Returned;
+    SOCKET Sock;
+    ULONG Mode = 1;
+    ULONG Count, i, Found = 0;
+    PUCHAR Frame;
+    ULONG HeaderLength;
+
+    RtlZeroMemory(&State, sizeof(State));
+    if (!IpMediumControl(IOCTL_IPMEDIUM_GET_STATE, NULL, 0, &State, sizeof(State), &Returned))
+    {
+        ok(FALSE, "IOCTL_IPMEDIUM_GET_STATE failed, error %lu\n", GetLastError());
+        return;
+    }
+
+    /* Read back rather than assumed. A case that ran against an adapter
+       which never declared the offload would otherwise report the protocol
+       as broken for doing exactly the right thing. */
+    if (!State.RegisteredTxChecksumDeclared)
+    {
+        ok(FALSE, "the adapter was installed with TestTxChecksum 0, so this "
+                  "says nothing about transmit checksum offload\n");
+        return;
+    }
+    /* NDIS_STATUS_SUCCESS, written as the value: this half cannot include
+       ndis.h. */
+    ok_eq_ulong(State.RegisteredOffloadStatus, 0UL);
+
+    if (!IpMediumControl(IOCTL_IPMEDIUM_RESET, NULL, 0, NULL, 0, &Returned))
+    {
+        ok(FALSE, "IOCTL_IPMEDIUM_RESET failed, error %lu\n", GetLastError());
+        return;
+    }
+
+    /* A SYN is the one TCP segment this adapter can produce: nothing answers
+       on the medium, so the connection never opens, but the segment is
+       framed, checksummed and handed down exactly like any other. */
+    Sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (Sock == INVALID_SOCKET)
+    {
+        ok(FALSE, "socket failed, error %d\n", WSAGetLastError());
+        return;
+    }
+    ioctlsocket(Sock, FIONBIO, &Mode);
+
+    RtlZeroMemory(&Local, sizeof(Local));
+    Local.sin_family = AF_INET;
+    Local.sin_addr = IpMediumLocal;
+    if (bind(Sock, (struct sockaddr *)&Local, sizeof(Local)) != 0)
+    {
+        ok(FALSE, "bind to the adapter's own address failed, error %d\n", WSAGetLastError());
+        closesocket(Sock);
+        return;
+    }
+
+    RtlZeroMemory(&Peer, sizeof(Peer));
+    Peer.sin_family = AF_INET;
+    Peer.sin_addr.S_un.S_addr = IpMediumLocal.S_un.S_addr &
+                                htonl(0xFFFFFF00);
+    Peer.sin_addr.S_un.S_un_b.s_b4 = TEST_PEER_OCTET;
+    Peer.sin_port = htons(Port);
+    connect(Sock, (struct sockaddr *)&Peer, sizeof(Peer));
+    Sleep(500);
+    closesocket(Sock);
+
+    RtlZeroMemory(&State, sizeof(State));
+    if (!IpMediumControl(IOCTL_IPMEDIUM_GET_STATE, NULL, 0, &State, sizeof(State), &Returned))
+        return;
+    Count = State.SendRecordCount;
+    if (Count == 0)
+    {
+        ok(FALSE, "the connect attempt put no frame on the adapter, so there "
+                  "is nothing to say about its checksum\n");
+        return;
+    }
+    if (Count > IPMEDIUM_MAX_SEND_RECORDS)
+        Count = IPMEDIUM_MAX_SEND_RECORDS;
+
+    RtlZeroMemory(Records, sizeof(Records));
+    if (!IpMediumControl(IOCTL_IPMEDIUM_GET_SENDS, NULL, 0, Records,
+                         Count * sizeof(Records[0]), &Returned))
+    {
+        ok(FALSE, "IOCTL_IPMEDIUM_GET_SENDS failed, error %lu\n", GetLastError());
+        return;
+    }
+
+    for (i = 0; i < Count; ++i)
+    {
+        Frame = Records[i].Snapshot;
+        if (Records[i].SnapshotLength < 40 || (Frame[0] >> 4) != 4)
+            continue;
+        HeaderLength = (ULONG)(Frame[0] & 0x0F) * 4;
+        if (HeaderLength < 20 || Records[i].SnapshotLength < HeaderLength + 20)
+            continue;
+        if (Frame[9] != IPPROTO_TCP)
+            continue;
+
+        ++Found;
+        trace("TCP frame %lu: checksum info %08lx, header length %lu\n",
+              i, (ULONG)Records[i].ChecksumInfo, HeaderLength);
+
+        /* The protocol was told the NIC computes the TCP checksum, so it
+           must say which frame to compute it for and where the header is. */
+        ok_eq_ulong(Records[i].CsumIsIPv4, 1UL);
+        ok_eq_ulong(Records[i].CsumIsIPv6, 0UL);
+        ok_eq_ulong(Records[i].CsumTcp, 1UL);
+        ok_eq_ulong(Records[i].CsumTcpHeaderOffset, HeaderLength);
+
+        /* The IP header checksum was not offered, so asking for it would be
+           asking a NIC to do what it said it cannot. */
+        ok_eq_ulong(Records[i].CsumIpHeader, 0UL);
+
+        /* Nothing declared large send offload, and a stale value in that
+           slot is a frame the NIC would try to segment. */
+        ok_eq_ulonglong(Records[i].LsoInfo, 0ULL);
+
+        /* The field itself: handing the work over means leaving it, not
+           computing it and asking for it to be computed again. */
+        ok_eq_uint(*(PUSHORT)&Frame[HeaderLength + 16], (USHORT)0);
+
+        /* And the half that was not offloaded is still done: a zero here
+           would be a protocol that offloaded everything the moment it was
+           offered anything. */
+        ok(*(PUSHORT)&Frame[10] != 0,
+           "the IP header checksum was left to a NIC that declared it cannot compute it\n");
+    }
+
+    ok(Found != 0, "the connect attempt framed no IPv4 TCP segment on the adapter\n");
+}
+
 /* What the protocol asked the adapter for. Which OIDs are asked is itself a
    result: a divergence between Orosi and Windows here is worth having. */
 static
@@ -634,6 +777,7 @@ START_TEST(IpMediumBind)
         if (TestAddressAssignment())
         {
             TestTransmitFraming();
+            TestTransmitChecksumOffload();
             TestReceiveDelivery();
         }
     }
