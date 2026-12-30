@@ -260,6 +260,17 @@ static BOOLEAN DxgkTrackedWorkTestTryAcquireReservation(_Inout_ volatile LONG *A
     return Result;
 }
 
+static BOOLEAN DxgkTrackedWorkTestIsDrained(_In_ volatile const LONG *ActiveReservations)
+{
+    KIRQL OldIrql;
+    BOOLEAN Result;
+
+    KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+    Result = DxgkSubmitReservationCoreIsDrainedLocked(ActiveReservations);
+    KeLowerIrql(OldIrql);
+    return Result;
+}
+
 static BOOLEAN DxgkTrackedWorkTestReleaseReservation(_Inout_ volatile LONG *ActiveReservations, _Out_ PBOOLEAN SetDrainedEvent)
 {
     KIRQL OldIrql;
@@ -298,11 +309,11 @@ static VOID DxgkTrackedWorkTestReservationDrainInvariant(VOID)
     LONG ActiveReservations = 0;
     BOOLEAN ChangeEvent;
 
-    ok_bool_true(DxgkSubmitReservationCoreIsDrainedLocked(&ActiveReservations), "zero reservations begin drained");
+    ok_bool_true(DxgkTrackedWorkTestIsDrained(&ActiveReservations), "zero reservations begin drained");
     ok_bool_true(DxgkTrackedWorkTestTryAcquireReservation(&ActiveReservations, FALSE, &ChangeEvent), "first reservation is admitted");
     ok_bool_true(ChangeEvent, "zero-to-one transition clears the drained event");
     ok_eq_long(ActiveReservations, 1);
-    ok_bool_false(DxgkSubmitReservationCoreIsDrainedLocked(&ActiveReservations), "one reservation is not drained");
+    ok_bool_false(DxgkTrackedWorkTestIsDrained(&ActiveReservations), "one reservation is not drained");
     ok_bool_true(DxgkTrackedWorkTestTryAcquireReservation(&ActiveReservations, FALSE, &ChangeEvent), "second reservation is admitted");
     ok_bool_false(ChangeEvent, "nonzero admission leaves the event clear");
     ok_eq_long(ActiveReservations, 2);
@@ -312,7 +323,7 @@ static VOID DxgkTrackedWorkTestReservationDrainInvariant(VOID)
     ok_bool_true(DxgkTrackedWorkTestReleaseReservation(&ActiveReservations, &ChangeEvent), "final reservation releases");
     ok_bool_true(ChangeEvent, "one-to-zero transition signals the drained event");
     ok_eq_long(ActiveReservations, 0);
-    ok_bool_true(DxgkSubmitReservationCoreIsDrainedLocked(&ActiveReservations), "final release is drained");
+    ok_bool_true(DxgkTrackedWorkTestIsDrained(&ActiveReservations), "final release is drained");
     ok_bool_false(DxgkTrackedWorkTestTryAcquireReservation(&ActiveReservations, TRUE, &ChangeEvent), "stopping blocks a new reservation");
     ok_bool_false(ChangeEvent, "rejected admission leaves the drained event signaled");
     ok_eq_long(ActiveReservations, 0);
