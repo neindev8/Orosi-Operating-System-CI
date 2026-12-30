@@ -2907,6 +2907,15 @@ WSPGetPeerName(IN SOCKET s,
                            SocketAddress->Address[0].Address,
                            SocketAddress->Address[0].AddressLength);
             *NameLength = Socket->SharedData->SizeOfRemoteAddress;
+            /* A name that is a path is as long as the address holds, which is the length that
+             * was given for the peer; every other family's address is as long as its type and
+             * the size for the family is that length already. */
+            if (Name->sa_family == AF_UNIX)
+            {
+                *NameLength = min(*NameLength,
+                                  (INT)(FIELD_OFFSET(SOCKADDR, sa_data) +
+                                        SocketAddress->Address[0].AddressLength));
+            }
             TRACE("NameLength %d Address: %x Port %x\n",
                           *NameLength, ((struct sockaddr_in *)Name)->sin_addr.s_addr,
                           ((struct sockaddr_in *)Name)->sin_port);

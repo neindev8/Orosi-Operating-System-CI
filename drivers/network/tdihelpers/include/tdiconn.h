@@ -3,6 +3,9 @@
 typedef VOID *PTDI_CONNECTION_INFO_PAIR;
 
 PTRANSPORT_ADDRESS TaCopyTransportAddress(PTRANSPORT_ADDRESS OtherAddress);
+/* The same, with each entry as long as its type: for a copy this driver hands to a reader
+ * that makes its room by the type, such as the one the transport is opened with. */
+PTRANSPORT_ADDRESS TaCopyTransportAddressPadded(PTRANSPORT_ADDRESS OtherAddress);
 PTRANSPORT_ADDRESS TaBuildNullTransportAddress(UINT AddressType);
 UINT TaLengthOfAddress(PTA_ADDRESS Addr);
 UINT TaLengthOfTransportAddress(PTRANSPORT_ADDRESS Addr);
