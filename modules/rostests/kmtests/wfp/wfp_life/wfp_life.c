@@ -522,7 +522,14 @@ CheckGroups(VOID)
 {
     Report("groups", "DATAGRAM_DATA_V4", &Datagram);
     Report("groups", "ALE_AUTH_CONNECT_V4", &Connect);
-    trace("groups: %ld distinct peer(s) authorised\n",
+    /* MEASURED on Windows 11 26100 against this same phase: Windows authorises multicast and
+       broadcast ONCE FOR THE ENDPOINT, however many groups or broadcast addresses that endpoint
+       sends to; this stack authorises once for each destination. The phase sends to two groups and
+       the broadcast address from one endpoint, so Windows reports 1 and this stack reports 3. It is
+       reported here rather than asserted because it is a known divergence of this engine and not a
+       regression of this series; the assertion is the red of card wfp-mcast-bcast-single-state. */
+    trace("DIVERGENCE mcast/bcast authorisations: this stack %ld, Windows 11 26100 1 "
+          "(one per destination, where Windows takes one per endpoint)\n",
           InterlockedCompareExchange(&Connect.RemoteCount, 0, 0));
 }
 
