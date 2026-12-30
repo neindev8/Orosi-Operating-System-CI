@@ -332,7 +332,10 @@ IsProcessPath(
     }
     for (Index = 0; Index < Length; Index++)
     {
-        if (Text[Index] == UNICODE_NULL || Text[Index] != RtlDowncaseUnicodeChar(Text[Index]))
+        /* The letters of a path reported here are ASCII, and this runs inside a classify on the
+           data path at dispatch level, where the case mapping tables of the runtime library may
+           not be touched: they are pageable. */
+        if (Text[Index] == UNICODE_NULL || (Text[Index] >= L'A' && Text[Index] <= L'Z'))
         {
             return FALSE;
         }
@@ -934,7 +937,9 @@ CheckEvent(
     ok(Event->IpHeaderSize == (Datagram && Direction == FWP_DIRECTION_INBOUND ? 20UL : 0UL) &&
        Event->TransportHeaderSize == (Datagram ? 8UL : 0UL),
        "%s[%ld]: header sizes %lu %lu\n", Phase, Index, Event->IpHeaderSize, Event->TransportHeaderSize);
-    ok(Event->Irql <= DISPATCH_LEVEL, "%s[%ld]: IRQL %u\n", Phase, Index, Event->Irql);
+    /* measured on Windows: a callout on the data path is called at dispatch level and
+       never below it, at every layer this test registers for */
+    ok(Event->Irql == DISPATCH_LEVEL, "%s[%ld]: IRQL %u\n", Phase, Index, Event->Irql);
     ok(Event->FilterContext == FilterContext && Event->FilterAction == FWP_ACTION_CALLOUT_TERMINATING &&
        Event->FilterCallout == (Datagram ? DatagramCalloutId : FlowCalloutId),
        "%s[%ld]: filter %I64u action %lx callout %u\n",

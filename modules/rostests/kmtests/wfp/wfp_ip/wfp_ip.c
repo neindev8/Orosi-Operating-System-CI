@@ -48,6 +48,7 @@ typedef struct _IP_EVENT
     ULONG Bytes;
     UCHAR Data[EVENT_BYTES];
     KIRQL Irql;
+    ULONG Stack;
     BOOLEAN ValuesValid;
 } IP_EVENT, *PIP_EVENT;
 
@@ -161,6 +162,7 @@ PacketClassify(
     RtlZeroMemory(Event, sizeof(*Event));
     Event->LayerId = Values->layerId;
     Event->Irql = KeGetCurrentIrql();
+    Event->Stack = (ULONG)IoGetRemainingStackSize();
     if (Inbound)
     {
         Event->Flags = Values->incomingValue[FWPS_FIELD_INBOUND_IPPACKET_V4_FLAGS].value.uint32;
@@ -392,11 +394,15 @@ CheckEvent(
     ok(Event->Flags & FWP_CONDITION_FLAG_IS_LOOPBACK, "%s: flags %08lx, loopback not set\n", Phase, Event->Flags);
     ok(Event->CompartmentId == 1, "%s: compartment %lu\n", Phase, Event->CompartmentId);
     ok(Event->Metadata & FWPS_METADATA_FIELD_COMPARTMENT_ID, "%s: metadata %08lx\n", Phase, Event->Metadata);
+    /* A callout on this path is called on the stack of whatever is moving the packet, and a driver
+       written for this layer takes NDIS locks that require dispatch level of their caller. */
+    ok_eq_uint(Event->Irql, DISPATCH_LEVEL);
+
     /* UNMEASURED on Windows: where the data starts at each of the two layers, the header size the
        metadata carries, and the interface index of loopback traffic; they are traced, not asserted */
-    trace("%s: metadata %08lx, header size %lu, data length %lu offset %lu bytes %lu, interface %lu/%lu, IRQL %u\n",
+    trace("%s: metadata %08lx, header size %lu, data length %lu offset %lu bytes %lu, interface %lu/%lu, IRQL %u, stack left %lu\n",
           Phase, Event->Metadata, Event->HeaderSize, Event->DataLength, Event->DataOffset, Event->Bytes,
-          Event->InterfaceIndex, Event->SubInterfaceIndex, Event->Irql);
+          Event->InterfaceIndex, Event->SubInterfaceIndex, Event->Irql, Event->Stack);
 }
 
 static

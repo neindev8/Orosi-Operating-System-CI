@@ -822,7 +822,9 @@ CheckCommon(
     ok((Event->Metadata & Required) == Required, "%s[%ld]: metadata %08lx\n", Phase, Index, Event->Metadata);
     ok(Event->FlowHandle != 0 && Event->Compartment == 1,
        "%s[%ld]: flow %I64x compartment %lu\n", Phase, Index, Event->FlowHandle, Event->Compartment);
-    ok(Event->Irql <= DISPATCH_LEVEL, "%s[%ld]: IRQL %u\n", Phase, Index, Event->Irql);
+    /* measured on Windows: a callout on the data path is called at dispatch level and
+       never below it, at every layer this test registers for */
+    ok(Event->Irql == DISPATCH_LEVEL, "%s[%ld]: IRQL %u\n", Phase, Index, Event->Irql);
     ok(Event->FilterContext == FilterContext &&
        Event->FilterAction == (FilterContext == 3 ? FWP_ACTION_CALLOUT_TERMINATING : FWP_ACTION_CALLOUT_INSPECTION),
        "%s[%ld]: filter %I64u action %lx\n", Phase, Index, Event->FilterContext, Event->FilterAction);
