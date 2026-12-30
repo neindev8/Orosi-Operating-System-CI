@@ -185,6 +185,21 @@ START_TEST(WfpTcp)
     Error = KmtSendToDriver(IOCTL_WFPTCP_BIG_DONE);
     ok_eq_int(Error, ERROR_SUCCESS);
 
+    /* The state of a connection must not be taken away under it. This connection says nothing for
+       longer than the life of a connectionless state plus a sweep, and then speaks again: no flow
+       delete may have run while it was quiet, and the stream callout must still be given the data,
+       at the same flow and with the context it associated. */
+    Error = KmtSendToDriver(IOCTL_WFPTCP_ARM_IDLE);
+    ok_eq_int(Error, ERROR_SUCCESS);
+    Sleep(WFPTCP_IDLE_MS);
+    if (Server != INVALID_SOCKET)
+    {
+        Send(Client, "QUIET001");
+        Receive(Server, "QUIET001");
+    }
+    Error = KmtSendToDriver(IOCTL_WFPTCP_IDLE_DONE);
+    ok_eq_int(Error, ERROR_SUCCESS);
+
     if (Server != INVALID_SOCKET)
     {
         ok(shutdown(Client, SD_SEND) == 0, "shutdown failed: %d\n", WSAGetLastError());

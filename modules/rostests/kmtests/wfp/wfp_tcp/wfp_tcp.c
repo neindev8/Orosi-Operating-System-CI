@@ -1020,6 +1020,37 @@ TestBigInjected(VOID)
     EventCount = 0;
 }
 
+/* What the flow delete count stood at when the connection went quiet. */
+static volatile LONG IdleDeleteBase;
+
+static
+VOID
+TestArmIdle(VOID)
+{
+    EventCount = 0;
+    InterlockedExchange(&IdleDeleteBase, FlowDeleteCount);
+}
+
+static
+VOID
+TestIdleDone(VOID)
+{
+    /* A connection that says nothing is still a connection. If a flow delete ran while it sat
+       quiet, the engine took the state of a live connection away, every callout holding a context
+       on it was told the flow was over, and nothing can give it back. */
+    ok_eq_long(FlowDeleteCount, IdleDeleteBase);
+
+    /* And the proof that the state is still there: the bytes sent after the silence reach the
+       callout, at the same flow, with the context it associated with that flow still on it -
+       CheckStream asserts the handle and the context as well as the data. A stack that deleted
+       the state reports no stream events here at all, because the stream path finds no flow for
+       the endpoint and lets the data past without classifying it. */
+    ok_eq_long(EventCount, 2L);
+    CheckStream("idle", 0, 0, FWPS_STREAM_FLAG_SEND, 8, "QUIET001");
+    CheckStream("idle", 1, 1, FWPS_STREAM_FLAG_RECEIVE | FWPS_STREAM_FLAG_RECEIVE_PUSH, 8, "QUIET001");
+    EventCount = 0;
+}
+
 static
 VOID
 TestArmAbort(VOID)
@@ -1199,6 +1230,14 @@ TestMessageHandler(
 
         case IOCTL_WFPTCP_BIG_DONE:
             TestBigInjected();
+            break;
+
+        case IOCTL_WFPTCP_ARM_IDLE:
+            TestArmIdle();
+            break;
+
+        case IOCTL_WFPTCP_IDLE_DONE:
+            TestIdleDone();
             break;
 
         case IOCTL_WFPTCP_ARM_ABORT:

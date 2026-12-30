@@ -21,6 +21,15 @@
 #define IOCTL_WFPTCP_ARM_BIG   11
 #define IOCTL_WFPTCP_BIG_DONE  12
 
+#define IOCTL_WFPTCP_ARM_IDLE  13
+#define IOCTL_WFPTCP_IDLE_DONE 14
+
 #define WFPTCP_SERVER_PORT 47341
+
+/* How long the quiet phase keeps the connection saying nothing. It has to be longer than the life
+   of the state of a CONNECTIONLESS endpoint plus one sweep of the engine, because that is the
+   machinery this phase is here to keep away from a connection: sixty seconds and fifteen, with
+   slack for a sweep that has only just gone past. */
+#define WFPTCP_IDLE_MS         85000
 
 #endif
