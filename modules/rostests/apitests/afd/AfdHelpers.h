@@ -8,6 +8,16 @@
 
 #pragma once
 
+/* The same, on a transport of the caller's naming, for a test that needs an endpoint of a
+ * transport these helpers do not pick by socket type */
+NTSTATUS
+AfdCreateSocketOnTransport(
+    _Out_ PHANDLE SocketHandle,
+    _In_ int AddressFamily,
+    _In_ int SocketType,
+    _In_ int Protocol,
+    _In_ PCUNICODE_STRING Transport);
+
 NTSTATUS
 AfdCreateSocket(
     _Out_ PHANDLE SocketHandle,

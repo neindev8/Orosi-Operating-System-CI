@@ -11,11 +11,12 @@
 #define DD_UDP_DEVICE_NAME L"\\Device\\Udp"
 
 NTSTATUS
-AfdCreateSocket(
+AfdCreateSocketOnTransport(
     _Out_ PHANDLE SocketHandle,
     _In_ int AddressFamily,
     _In_ int SocketType,
-    _In_ int Protocol)
+    _In_ int Protocol,
+    _In_ PCUNICODE_STRING Transport)
 {
     NTSTATUS Status;
     OBJECT_ATTRIBUTES ObjectAttributes;
@@ -26,9 +27,7 @@ AfdCreateSocket(
     PAFD_CREATE_PACKET_NT6 AfdPacket6;
     ULONG SizeOfPacket;
     ANSI_STRING EaName = RTL_CONSTANT_STRING(AfdCommand);
-    UNICODE_STRING TcpTransportName = RTL_CONSTANT_STRING(DD_TCP_DEVICE_NAME);
-    UNICODE_STRING UdpTransportName = RTL_CONSTANT_STRING(DD_UDP_DEVICE_NAME);
-    UNICODE_STRING TransportName = SocketType == SOCK_STREAM ? TcpTransportName : UdpTransportName;
+    UNICODE_STRING TransportName = *Transport;
     UNICODE_STRING DeviceName = RTL_CONSTANT_STRING(L"\\Device\\Afd\\Endpoint");
 
     *SocketHandle = NULL;
@@ -117,6 +116,24 @@ AfdCreateSocket(
     RtlFreeHeap(RtlGetProcessHeap(), 0, EaBuffer);
 
     return Status;
+}
+
+NTSTATUS
+AfdCreateSocket(
+    _Out_ PHANDLE SocketHandle,
+    _In_ int AddressFamily,
+    _In_ int SocketType,
+    _In_ int Protocol)
+{
+    UNICODE_STRING TcpTransportName = RTL_CONSTANT_STRING(DD_TCP_DEVICE_NAME);
+    UNICODE_STRING UdpTransportName = RTL_CONSTANT_STRING(DD_UDP_DEVICE_NAME);
+
+    return AfdCreateSocketOnTransport(SocketHandle,
+                                      AddressFamily,
+                                      SocketType,
+                                      Protocol,
+                                      SocketType == SOCK_STREAM ? &TcpTransportName
+                                                                : &UdpTransportName);
 }
 
 

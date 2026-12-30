@@ -59,6 +59,132 @@ SendDatagramToRawAddress(
     return Status;
 }
 
+static
+NTSTATUS
+BindRawAddress(
+    _In_ HANDLE SocketHandle,
+    _In_reads_bytes_(AddressLength) const void *Address,
+    _In_ ULONG AddressLength)
+{
+    NTSTATUS Status;
+    IO_STATUS_BLOCK IoStatus;
+    HANDLE Event;
+    PAFD_BIND_DATA BindInfo;
+    ULONG BindInfoLength;
+
+    Status = NtCreateEvent(&Event, EVENT_ALL_ACCESS, NULL, NotificationEvent, FALSE);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    BindInfoLength = FIELD_OFFSET(AFD_BIND_DATA, Address) + AddressLength;
+    BindInfo = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, BindInfoLength);
+    if (!BindInfo)
+    {
+        NtClose(Event);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    BindInfo->ShareType = AFD_SHARE_UNIQUE;
+    RtlCopyMemory(&BindInfo->Address, Address, AddressLength);
+
+    Status = NtDeviceIoControlFile(SocketHandle,
+                                   Event,
+                                   NULL,
+                                   NULL,
+                                   &IoStatus,
+                                   IOCTL_AFD_BIND,
+                                   BindInfo,
+                                   BindInfoLength,
+                                   BindInfo,
+                                   BindInfoLength);
+    if (Status == STATUS_PENDING)
+    {
+        NtWaitForSingleObject(Event, FALSE, NULL);
+        Status = IoStatus.Status;
+    }
+
+    RtlFreeHeap(RtlGetProcessHeap(), 0, BindInfo);
+    NtClose(Event);
+    return Status;
+}
+
+/* A socket named by a path is named by one path. A second entry behind a path shorter than the
+ * size of its type is taken into the path when the first entry's length is raised to that size,
+ * and a reader that walks the result by its lengths then looks for a header that is not there. */
+static
+VOID
+TestTwoEntryLocalAddress(VOID)
+{
+    NTSTATUS Status;
+    HANDLE Socket;
+    UNICODE_STRING LocalTransport = RTL_CONSTANT_STRING(AFUNIX_DEVICE_NAME);
+    CHAR Path[MAX_PATH];
+    CHAR Directory[MAX_PATH];
+    UCHAR Buffer[FIELD_OFFSET(TRANSPORT_ADDRESS, Address) +
+                 2 * FIELD_OFFSET(TA_ADDRESS, Address) +
+                 TDI_ADDRESS_LENGTH_UNIX + sizeof(TDI_ADDRESS_IP)];
+    PTRANSPORT_ADDRESS Address;
+    PTA_ADDRESS Second;
+    ULONG PathLength, FirstLength, Length;
+
+    if (!GetTempPathA(sizeof(Directory), Directory))
+    {
+        skip("no temporary directory, error %lu\n", GetLastError());
+        return;
+    }
+    _snprintf(Path, sizeof(Path), "%safd_two_entry_%lu.sock", Directory, GetCurrentProcessId());
+    Path[sizeof(Path) - 1] = '\0';
+    PathLength = (ULONG)strlen(Path) + 1;
+    if (PathLength > TDI_ADDRESS_LENGTH_UNIX)
+    {
+        skip("the temporary path leaves no room for a socket name\n");
+        return;
+    }
+
+    Status = AfdCreateSocketOnTransport(&Socket, AF_UNIX, SOCK_STREAM, 0, &LocalTransport);
+    ok(NT_SUCCESS(Status), "AfdCreateSocketOnTransport returned 0x%08lx\n", Status);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    /* One path, as long as its characters, and an internet address behind it */
+    RtlZeroMemory(Buffer, sizeof(Buffer));
+    Address = (PTRANSPORT_ADDRESS)Buffer;
+    Address->TAAddressCount = 2;
+    Address->Address[0].AddressType = TDI_ADDRESS_TYPE_UNIX;
+    Address->Address[0].AddressLength = (USHORT)PathLength;
+    RtlCopyMemory(Address->Address[0].Address, Path, PathLength);
+
+    FirstLength = FIELD_OFFSET(TRANSPORT_ADDRESS, Address) +
+                  FIELD_OFFSET(TA_ADDRESS, Address) + PathLength;
+    Second = (PTA_ADDRESS)(Buffer + FirstLength);
+    Second->AddressType = TDI_ADDRESS_TYPE_IP;
+    Second->AddressLength = sizeof(TDI_ADDRESS_IP);
+    RtlFillMemory(Second->Address, sizeof(TDI_ADDRESS_IP), 0x7f);
+    Length = FirstLength + FIELD_OFFSET(TA_ADDRESS, Address) + sizeof(TDI_ADDRESS_IP);
+
+    Status = BindRawAddress(Socket, Buffer, Length);
+    ok(Status == STATUS_INVALID_PARAMETER,
+       "a bind of two entries on the local transport was answered with 0x%08lx\n", Status);
+    trace("two entries on the local transport: 0x%08lx\n", Status);
+    if (NT_SUCCESS(Status))
+        DeleteFileA(Path);
+
+    NtClose(Socket);
+
+    /* The same path as the only entry is still taken, so the check above costs nothing */
+    Status = AfdCreateSocketOnTransport(&Socket, AF_UNIX, SOCK_STREAM, 0, &LocalTransport);
+    ok(NT_SUCCESS(Status), "AfdCreateSocketOnTransport returned 0x%08lx\n", Status);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    Address->TAAddressCount = 1;
+    Status = BindRawAddress(Socket, Buffer, FirstLength);
+    ok(NT_SUCCESS(Status), "a bind of the path alone was answered with 0x%08lx\n", Status);
+
+    NtClose(Socket);
+    DeleteFileA(Path);
+}
+
 /* A datagram socket of the internet takes internet addresses. An address whose type says it is
  * a path says, by its type alone, that it is longer than the request carries, and the socket it
  * was handed to does not speak that type in the first place. */
@@ -140,5 +266,6 @@ TestInternetAddressStillSends(VOID)
 START_TEST(address)
 {
     TestPathAddressOnDatagramSocket();
+    TestTwoEntryLocalAddress();
     TestInternetAddressStillSends();
 }
