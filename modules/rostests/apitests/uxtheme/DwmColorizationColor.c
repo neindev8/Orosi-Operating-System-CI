@@ -6,7 +6,8 @@
  *
  * Expected values come from Windows 11 26100 runs filed in
  * shared/libernt/theme-colorization: win11-26100-ramp2-<colour>.txt and
- * win11-26100-dwmgetcolorizationcolor-alpha.txt. The alpha is exact; the
+ * win11-26100-dwmgetcolorizationcolor-alpha.txt and
+ * ...-alpha-round2.txt. A balance above 100 gives 2B00223C. The alpha is exact; the
  * colour channels are a fit and are checked within a tolerance.
  */
 
@@ -27,6 +28,8 @@ static const struct
     { 0xC4FF0000, 89, 0xE3E80000 }, { 0xC4FFFF00, 89, 0xE3F8F800 }, { 0xC4FFFFFF, 89, 0xE3FAFAFA },
     { 0xC4808080, 89, 0xE3787878 }, { 0xC4E81123, 89, 0xE3D41020 }, { 0xC40078D4, 89, 0xE3006FC4 },
     { 0x400078D4, 20, 0x3300192C }, { 0x800078D4, 53, 0x87004275 }, { 0xC00078D4, 87, 0xDE006DC0 },
+    { 0x200078D4, 3, 0x08000407 }, { 0x600078D4, 36, 0x5C002D4F }, { 0xA00078D4, 70, 0xB300579A },
+    { 0xE00078D4, 103, 0x2B00223C }, { 0x0078D4, 120, 0x2B00223C },
 };
 
 static DWORD
