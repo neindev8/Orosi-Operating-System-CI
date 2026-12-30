@@ -2833,7 +2833,11 @@ CONFIGRET WINAPI CM_Open_DevNode_Key_Ex( DEVINST node, REGSAM access, ULONG prof
         DWORD len = sizeof(driver);
 
         if ((err = open_device_key( HKEY_LOCAL_MACHINE, &dev, access, open, &dev_key ))) return map_error( err );
-        if (RegQueryValueExW( dev_key, L"Driver", NULL, NULL, (BYTE *)driver, &len )) err = ERROR_NOT_FOUND;
+        /* No Driver value names no class key, so there is no software key to
+         * open and none to create either: Windows refuses this with
+         * CR_NO_SUCH_REGISTRY_KEY whichever disposition is asked for, and a
+         * caller reads that as the key being absent rather than a value. */
+        if (RegQueryValueExW( dev_key, L"Driver", NULL, NULL, (BYTE *)driver, &len )) err = ERROR_FILE_NOT_FOUND;
         RegCloseKey( dev_key );
 
         if (!err) err = open_class_key( root, driver, access, open, hkey );
