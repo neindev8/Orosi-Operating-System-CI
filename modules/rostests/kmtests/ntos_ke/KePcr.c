@@ -80,9 +80,13 @@ START_TEST(KePcr)
     if (KmtIsMultiProcessorBuild && KeNumberProcessors > 1)
     {
         KAFFINITY OneCpu = (KAFFINITY)1 << ProcNum;
+        PKPRCB PinnedPrcb;
         KeSetSystemAffinityThread(OneCpu);
+        /* CurrentPrcb was read before pinning, possibly on another CPU: read the PRCB
+           again on the pinned CPU before comparing its Number. */
+        PinnedPrcb = ((PKPCR)__readgsqword(0x18))->CurrentPrcb;
         ProcNum = KeGetCurrentProcessorIndex();
-        ok_eq_ulong(ProcNum, (ULONG)CurrentPrcb->Number);
+        ok_eq_ulong(ProcNum, (ULONG)PinnedPrcb->Number);
         KeRevertToUserAffinityThread();
     }
     else
