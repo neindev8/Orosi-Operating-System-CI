@@ -43,4 +43,5 @@ typedef struct _TXCSUM_SEND_RESULT
     ULONG Failed;
     LONG  FirstStatus;      /* NDIS status of the first failed frame, 0 if none */
     ULONG InfoValue;        /* checksum list info the frames carried, as set */
+    ULONG Stragglers;       /* frames of a timed-out request the miniport has not returned; sends refused while non-zero */
 } TXCSUM_SEND_RESULT, *PTXCSUM_SEND_RESULT;

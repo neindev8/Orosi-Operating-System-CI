@@ -100,9 +100,9 @@ Send(
         return 1;
     }
     CloseHandle(Device);
-    wprintf(L"v%lu proto=%lu field=%lu flags=%#lx tag=%lu: bound=%lu completed=%lu failed=%lu status=%#lx info=%#lx\n",
+    wprintf(L"v%lu proto=%lu field=%lu flags=%#lx tag=%lu: bound=%lu completed=%lu failed=%lu status=%#lx info=%#lx stragglers=%lu\n",
             Request.Family, Request.Protocol, Request.FieldMode, Request.Flags, Request.Tag, Result.BoundAdapters,
-            Result.Completed, Result.Failed, (ULONG)Result.FirstStatus, Result.InfoValue);
+            Result.Completed, Result.Failed, (ULONG)Result.FirstStatus, Result.InfoValue, Result.Stragglers);
     return (Result.Completed == Request.Count) ? 0 : 1;
 }
 

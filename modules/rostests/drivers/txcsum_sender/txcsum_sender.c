@@ -23,6 +23,8 @@ typedef struct _TXS_BINDING
     NDIS_HANDLE Handle;
     volatile LONG Running;
     BOOLEAN Open;
+    NDIS_HANDLE BindContext;    /* held while an open is pending */
+    NDIS_HANDLE UnbindContext;  /* held while a close is pending */
 } TXS_BINDING;
 
 static NDIS_HANDLE TxsProtocol;
@@ -38,6 +40,8 @@ static volatile LONG TxsOutstanding;
 static volatile LONG TxsCompleted;
 static volatile LONG TxsFailed;
 static volatile LONG TxsFirstStatus;
+static volatile LONG TxsStragglers;     /* frames of a timed-out request still owned by the miniport */
+static volatile LONG TxsGeneration;     /* request number; frames carry it in ProtocolReserved[2] */
 
 static
 USHORT
@@ -168,12 +172,23 @@ TxsSendComplete(
 
     for (List = NetBufferLists; List; List = Next)
     {
-        PNET_BUFFER Buffer = NET_BUFFER_LIST_FIRST_NB(List);
-        PMDL Mdl = Buffer ? NET_BUFFER_FIRST_MDL(Buffer) : NULL;
+        PVOID Frame = List->ProtocolReserved[0];
+        PMDL Mdl = List->ProtocolReserved[1];
+        LONG Generation = (LONG)(LONG_PTR)List->ProtocolReserved[2];
         NDIS_STATUS Status = NET_BUFFER_LIST_STATUS(List);
 
         Next = NET_BUFFER_LIST_NEXT_NBL(List);
         NET_BUFFER_LIST_NEXT_NBL(List) = NULL;
+        NdisFreeMdl(Mdl);
+        ExFreePoolWithTag(Frame, TXS_TAG);
+        NdisFreeNetBufferList(List);
+
+        /* A frame of an abandoned request must not count toward the current one */
+        if (Generation != TxsGeneration)
+        {
+            InterlockedDecrement(&TxsStragglers);
+            continue;
+        }
         if (Status != NDIS_STATUS_SUCCESS)
         {
             InterlockedCompareExchange(&TxsFirstStatus, Status, 0);
@@ -183,13 +198,6 @@ TxsSendComplete(
         {
             InterlockedIncrement(&TxsCompleted);
         }
-        if (Mdl)
-        {
-            PVOID Va = Mdl->MappedSystemVa;
-            NdisFreeMdl(Mdl);
-            ExFreePoolWithTag(Va, TXS_TAG);
-        }
-        NdisFreeNetBufferList(List);
         if (InterlockedDecrement(&TxsOutstanding) == 0)
             KeSetEvent(&TxsDone, IO_NO_INCREMENT, FALSE);
     }
@@ -224,6 +232,7 @@ TxsSend(
     *InfoValue = (ULONG)(ULONG_PTR)Info.Value;
 
     KeClearEvent(&TxsDone);
+    InterlockedIncrement(&TxsGeneration);
     TxsOutstanding = (LONG)Request->Count;
     TxsCompleted = 0;
     TxsFailed = 0;
@@ -252,6 +261,9 @@ TxsSend(
             ExFreePoolWithTag(Frame, TXS_TAG);
             break;
         }
+        Nbl->ProtocolReserved[0] = Frame;
+        Nbl->ProtocolReserved[1] = Mdl;
+        Nbl->ProtocolReserved[2] = (PVOID)(LONG_PTR)TxsGeneration;
         NET_BUFFER_LIST_INFO(Nbl, TcpIpChecksumNetBufferListInfo) = Info.Value;
         if (Tail)
             NET_BUFFER_LIST_NEXT_NBL(Tail) = Nbl;
@@ -324,7 +336,15 @@ TxsDispatchControl(
     ExAcquireFastMutex(&TxsLock);
     RtlZeroMemory(Result, sizeof(*Result));
     Result->BoundAdapters = TxsBindingCount;
-    if (Copy.AdapterIndex >= TxsBindingCount || !TxsBindings[Copy.AdapterIndex].Open ||
+    Result->Stragglers = (ULONG)TxsStragglers;
+    if (TxsStragglers != 0)
+    {
+        /* An earlier request timed out and the miniport still owns some of its frames */
+        Result->FirstStatus = NDIS_STATUS_RESET_IN_PROGRESS;
+        Status = STATUS_SUCCESS;
+        Info = sizeof(*Result);
+    }
+    else if (Copy.AdapterIndex >= TxsBindingCount || !TxsBindings[Copy.AdapterIndex].Open ||
         !InterlockedCompareExchange(&TxsBindings[Copy.AdapterIndex].Running, 1, 1))
     {
         Result->FirstStatus = NDIS_STATUS_ADAPTER_NOT_READY;
@@ -338,11 +358,18 @@ TxsDispatchControl(
         Timeout.QuadPart = -10000000LL * 10;
         if (Sent == NDIS_STATUS_SUCCESS &&
             KeWaitForSingleObject(&TxsDone, Executive, KernelMode, FALSE, &Timeout) == STATUS_TIMEOUT)
+        {
+            /* Frames still out belong to a request nobody waits for: bump the generation so their
+               completions are counted as stragglers, and refuse sends until they have all returned */
             InterlockedCompareExchange(&TxsFirstStatus, NDIS_STATUS_REQUEST_ABORTED, 0);
+            InterlockedIncrement(&TxsGeneration);
+            InterlockedExchangeAdd(&TxsStragglers, TxsOutstanding);
+        }
         Result->Completed = (ULONG)TxsCompleted;
         Result->Failed = (ULONG)TxsFailed;
         Result->FirstStatus = TxsFirstStatus;
         Result->BoundAdapters = TxsBindingCount;
+        Result->Stragglers = (ULONG)TxsStragglers;
         Status = STATUS_SUCCESS;
         Info = sizeof(*Result);
     }
@@ -353,6 +380,17 @@ Done:
     Irp->IoStatus.Information = Info;
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
     return Status;
+}
+
+static
+VOID
+TxsOpened(
+    _In_ TXS_BINDING *Binding)
+{
+    ExAcquireFastMutex(&TxsLock);
+    Binding->Open = TRUE;
+    InterlockedExchange(&Binding->Running, 1);
+    ExReleaseFastMutex(&TxsLock);
 }
 
 static
@@ -371,9 +409,18 @@ TxsBind(
 
     UNREFERENCED_PARAMETER(ProtocolDriverContext);
 
-    if (BindParameters->MediaType != NdisMedium802_3 || TxsBindingCount >= TXS_MAX_BIND)
+    if (BindParameters->MediaType != NdisMedium802_3)
         return NDIS_STATUS_NOT_SUPPORTED;
-    Binding = &TxsBindings[TxsBindingCount];
+    ExAcquireFastMutex(&TxsLock);
+    if (TxsBindingCount >= TXS_MAX_BIND)
+    {
+        ExReleaseFastMutex(&TxsLock);
+        return NDIS_STATUS_NOT_SUPPORTED;
+    }
+    Binding = &TxsBindings[TxsBindingCount++];
+    Binding->BindContext = BindContext;
+    ExReleaseFastMutex(&TxsLock);
+
     RtlZeroMemory(&Open, sizeof(Open));
     Open.Header.Type = NDIS_OBJECT_TYPE_OPEN_PARAMETERS;
     Open.Header.Revision = NDIS_OPEN_PARAMETERS_REVISION_1;
@@ -386,10 +433,8 @@ TxsBind(
     Open.FrameTypeArraySize = 0;
     Status = NdisOpenAdapterEx(TxsProtocol, Binding, &Open, BindContext, &Binding->Handle);
     if (Status == NDIS_STATUS_SUCCESS)
-    {
-        Binding->Open = TRUE;
-        TxsBindingCount++;
-    }
+        TxsOpened(Binding);
+    /* On PENDING, TxsOpenComplete finishes the bind. On failure the slot stays closed. */
     return Status;
 }
 
@@ -400,8 +445,12 @@ TxsOpenComplete(
     _In_ NDIS_HANDLE ProtocolBindingContext,
     _In_ NDIS_STATUS Status)
 {
-    UNREFERENCED_PARAMETER(ProtocolBindingContext);
-    UNREFERENCED_PARAMETER(Status);
+    TXS_BINDING *Binding = ProtocolBindingContext;
+    NDIS_HANDLE Context = Binding->BindContext;
+
+    if (Status == NDIS_STATUS_SUCCESS)
+        TxsOpened(Binding);
+    NdisCompleteBindAdapterEx(Context, Status);
 }
 
 static
@@ -410,7 +459,9 @@ NTAPI
 TxsCloseComplete(
     _In_ NDIS_HANDLE ProtocolBindingContext)
 {
-    UNREFERENCED_PARAMETER(ProtocolBindingContext);
+    TXS_BINDING *Binding = ProtocolBindingContext;
+
+    NdisCompleteUnbindAdapterEx(Binding->UnbindContext);
 }
 
 static
@@ -422,10 +473,10 @@ TxsUnbind(
 {
     TXS_BINDING *Binding = ProtocolBindingContext;
 
-    UNREFERENCED_PARAMETER(UnbindContext);
     ExAcquireFastMutex(&TxsLock);
     Binding->Running = 0;
     Binding->Open = FALSE;
+    Binding->UnbindContext = UnbindContext;
     ExReleaseFastMutex(&TxsLock);
     return NdisCloseAdapterEx(Binding->Handle);
 }
