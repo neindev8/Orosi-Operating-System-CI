@@ -330,7 +330,14 @@ WsProcDeleteAfterLastCall(VOID)
 {
     PWSPROCESS Process = InterlockedExchangePointer((PVOID *)&WsProcessLeftToTheCalls, NULL);
 
-    if (Process) WsProcFinishDelete(Process);
+    /* Everything left behind is taken at once, and only by the thread that took the list */
+    while (Process)
+    {
+        PWSPROCESS Next = Process->NextLeftToTheCalls;
+
+        WsProcFinishDelete(Process);
+        Process = Next;
+    }
 }
 
 VOID
@@ -358,7 +365,20 @@ WsProcDelete(IN PWSPROCESS Process)
      * under a call and nothing blocks here either. */
     if (WsSockCountLeftInCalls() != 0)
     {
-        InterlockedExchangePointer((PVOID *)&WsProcessLeftToTheCalls, Process);
+        /* Put it before whatever an earlier start of Winsock in this process left behind, which
+         * a plain exchange would drop: that process would never see its providers' cleanup. */
+        for (;;)
+        {
+            PWSPROCESS Left = WsProcessLeftToTheCalls;
+
+            Process->NextLeftToTheCalls = Left;
+            if (InterlockedCompareExchangePointer((PVOID *)&WsProcessLeftToTheCalls,
+                                                  Process,
+                                                  Left) == Left)
+            {
+                break;
+            }
+        }
 
         /* Unless they all came out while that was being arranged, in which case this thread is
          * the one that has to take it back. */

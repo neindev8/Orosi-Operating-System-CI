@@ -218,19 +218,21 @@ VOID
 WSAAPI
 WsSockDereference(IN PWSSOCKET Socket)
 {
-    BOOLEAN LeftInCall = Socket->LeftInCall;
-
     /* Dereference and check if it's now 0 */
     if (!(InterlockedDecrement(&Socket->RefCount)))
     {
+        /* Nothing else holds this socket now, so its mark can be read: whoever set it did so
+         * before the decrement that this one answers, and a decrement orders what came before
+         * it against what comes after. */
+        BOOLEAN LeftInCall = Socket->LeftInCall;
+
         /* We can delete the Provider now */
         WsSockDelete(Socket);
 
-        /* Read before the delete: the socket is gone by now */
         if (LeftInCall &&
             InterlockedDecrement(&WsSocketsLeftInCalls) == 0)
         {
-            /* This thread is leaving the last call the teardown was waiting on */
+            /* This thread is leaving the last call the teardown was left to */
             WsProcDeleteAfterLastCall();
         }
     }
@@ -242,16 +244,23 @@ BOOLEAN
 WSAAPI
 WsSockDetachFromProcess(IN PWSSOCKET Socket)
 {
-    if (!(InterlockedDecrement(&Socket->RefCount)))
-    {
-        WsSockDelete(Socket);
-        return FALSE;
-    }
-
+    /* Mark it before giving up the reference. The other way round, a call coming out in between
+     * would make the last decrement, read no mark, free the socket, and leave the count standing
+     * at a socket that no longer exists, so the teardown would be left to a thread that has
+     * already gone. This thread would then write the mark into a freed block as well. */
     if (!Socket->LeftInCall)
     {
         Socket->LeftInCall = TRUE;
         InterlockedIncrement(&WsSocketsLeftInCalls);
+    }
+
+    if (!(InterlockedDecrement(&Socket->RefCount)))
+    {
+        /* No call was inside after all, so take the mark back. This runs before the count is
+         * read for the handover, because the enumeration that calls this finishes first. */
+        InterlockedDecrement(&WsSocketsLeftInCalls);
+        WsSockDelete(Socket);
+        return FALSE;
     }
 
     return TRUE;

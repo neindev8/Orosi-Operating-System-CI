@@ -170,6 +170,8 @@ typedef struct _WSPROCESS
     DWORD Version;
     BOOLEAN LockReady;
     CRITICAL_SECTION ThreadLock;
+    /* The next process whose teardown was also left to the calls still inside it */
+    struct _WSPROCESS *NextLeftToTheCalls;
 } WSPROCESS, *PWSPROCESS;
 
 typedef struct _WSTHREAD
