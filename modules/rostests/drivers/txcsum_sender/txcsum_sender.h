@@ -33,6 +33,7 @@ typedef struct _TXCSUM_SEND_REQUEST
     ULONG Count;            /* frames to send, 1..64 */
     ULONG AdapterIndex;     /* nth bound adapter in bind order */
     ULONG Tag;              /* copied into source port and IP id so frames can be told apart */
+    ULONG Family;           /* 4 (or 0) for IPv4, 6 for IPv6 */
 } TXCSUM_SEND_REQUEST, *PTXCSUM_SEND_REQUEST;
 
 typedef struct _TXCSUM_SEND_RESULT

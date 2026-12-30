@@ -7,7 +7,8 @@
 """Usage: verify_pcap.py capture.pcap [--source-port-min 40000]
 
 Reads a classic pcap file (little or big endian, microsecond or nanosecond).
-For each IPv4 TCP/UDP frame from 10.0.2.15 to 10.0.2.2, port 9, prints the
+For each IPv4 TCP/UDP frame from 10.0.2.15 to 10.0.2.2, or IPv6 frame from
+fd00::f to fd00::2, port 9, prints the
 checksum the frame carries and the checksum it should carry, and exits 1 if
 any frame carries the wrong one. A UDP checksum of 0 is reported as 'none'.
 """
@@ -41,27 +42,44 @@ def frames(path):
 
 
 def check(frame):
-    if len(frame) < 34 or frame[12:14] != b"\x08\x00":
+    if len(frame) < 54:
         return None
-    ip = frame[14:]
-    ihl = (ip[0] & 0xF) * 4
-    proto = ip[9]
-    if proto not in (6, 17) or ip[12:20] != bytes([10, 0, 2, 15, 10, 0, 2, 2]):
+    ether = frame[12:14]
+    if ether == b"\x08\x00":
+        ip = frame[14:]
+        ihl = (ip[0] & 0xF) * 4
+        proto = ip[9]
+        if proto not in (6, 17) or ip[12:20] != bytes([10, 0, 2, 15, 10, 0, 2, 2]):
+            return None
+        total = struct.unpack(">H", ip[2:4])[0]
+        l4 = ip[ihl:total]
+        addrs = ip[12:20]
+        ip_ok = fold(ones_sum(ip[:ihl])) == 0xFFFF
+        fam = "v4"
+    elif ether == b"\x86\xdd":
+        ip = frame[14:]
+        proto = ip[6]
+        if proto not in (6, 17) or ip[8] != 0xFD or ip[24] != 0xFD:
+            return None
+        plen = struct.unpack(">H", ip[4:6])[0]
+        l4 = ip[40:40 + plen]
+        addrs = ip[8:40]
+        ip_ok = True
+        fam = "v6"
+    else:
         return None
-    total = struct.unpack(">H", ip[2:4])[0]
-    l4 = ip[ihl:total]
     if len(l4) < 8 or struct.unpack(">H", l4[2:4])[0] != 9:
         return None
     off = 16 if proto == 6 else 6
     carried = struct.unpack(">H", l4[off:off + 2])[0]
     zeroed = l4[:off] + b"\0\0" + l4[off + 2:]
-    pseudo = ip[12:20] + bytes([0, proto]) + struct.pack(">H", len(l4))
+    pseudo = addrs + (struct.pack(">I", len(l4)) + bytes([0, 0, 0, proto]) if fam == "v6"
+                      else bytes([0, proto]) + struct.pack(">H", len(l4)))
     want = (~fold(ones_sum(pseudo) + ones_sum(zeroed))) & 0xFFFF
     if proto == 17 and want == 0:
         want = 0xFFFF
     ok = carried == want
-    ip_ok = fold(ones_sum(ip[:ihl])) == 0xFFFF
-    return ("tcp" if proto == 6 else "udp", struct.unpack(">H", l4[:2])[0], carried, want, ok, ip_ok)
+    return (fam + ("tcp" if proto == 6 else "udp"), struct.unpack(">H", l4[:2])[0], carried, want, ok, ip_ok)
 
 
 def main():
@@ -75,7 +93,7 @@ def main():
             continue
         seen += 1
         name, sport, carried, want, ok, ip_ok = r
-        shown = "none" if name == "udp" and carried == 0 else "%04x" % carried
+        shown = "none" if name.endswith("udp") and carried == 0 else "%04x" % carried
         print("%s sport=%d carried=%s expected=%04x %s ip=%s" %
               (name, sport, shown, want, "OK" if ok else "WRONG", "ok" if ip_ok else "BAD"))
         bad += (not ok) or (not ip_ok)

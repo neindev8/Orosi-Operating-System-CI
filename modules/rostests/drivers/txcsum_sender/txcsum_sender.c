@@ -17,7 +17,6 @@
 #define TXS_FRAME_MAX   1514
 #define TXS_ETH_HDR     14
 #define TXS_IP_HDR      20
-#define TXS_L4_OFFSET   (TXS_ETH_HDR + TXS_IP_HDR)
 
 typedef struct _TXS_BINDING
 {
@@ -85,26 +84,41 @@ TxsBuildFrame(
 {
     static const UCHAR Dst[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
     static const UCHAR Src[6] = { 0x02, 0x00, 0x00, 0x00, 0xC5, 0x01 };
+    const BOOLEAN V6 = (Request->Family == 6);
+    const ULONG IpHeader = V6 ? 40 : TXS_IP_HDR;
+    const ULONG L4Offset = TXS_ETH_HDR + IpHeader;
     const ULONG L4Header = (Request->Protocol == TXCSUM_PROTO_TCP) ? 20 : 8;
     const ULONG L4Length = L4Header + Request->PayloadLength;
     UCHAR *Ip = Frame + TXS_ETH_HDR;
-    UCHAR *L4 = Frame + TXS_L4_OFFSET;
+    UCHAR *L4 = Frame + L4Offset;
     ULONG Sum, i;
     USHORT Field = 0;
 
-    RtlZeroMemory(Frame, TXS_L4_OFFSET + L4Length);
+    RtlZeroMemory(Frame, L4Offset + L4Length);
     RtlCopyMemory(Frame, Dst, 6);
     RtlCopyMemory(Frame + 6, Src, 6);
-    TxsPut16(Frame + 12, 0x0800);
+    TxsPut16(Frame + 12, V6 ? 0x86DD : 0x0800);
 
-    Ip[0] = 0x45;
-    TxsPut16(Ip + 2, (USHORT)(TXS_IP_HDR + L4Length));
-    TxsPut16(Ip + 4, (USHORT)(Request->Tag + Index));
-    Ip[8] = 64;
-    Ip[9] = (UCHAR)Request->Protocol;
-    Ip[12] = 10; Ip[13] = 0; Ip[14] = 2; Ip[15] = 15;
-    Ip[16] = 10; Ip[17] = 0; Ip[18] = 2; Ip[19] = 2;
-    TxsPut16(Ip + 10, (USHORT)~TxsFold(TxsSum(Ip, TXS_IP_HDR)));
+    if (V6)
+    {
+        Ip[0] = 0x60;
+        TxsPut16(Ip + 4, (USHORT)L4Length);
+        Ip[6] = (UCHAR)Request->Protocol;
+        Ip[7] = 64;
+        Ip[8] = 0xFD; Ip[23] = 0x0F;        /* fd00::f */
+        Ip[24] = 0xFD; Ip[39] = 0x02;       /* fd00::2 */
+    }
+    else
+    {
+        Ip[0] = 0x45;
+        TxsPut16(Ip + 2, (USHORT)(TXS_IP_HDR + L4Length));
+        TxsPut16(Ip + 4, (USHORT)(Request->Tag + Index));
+        Ip[8] = 64;
+        Ip[9] = (UCHAR)Request->Protocol;
+        Ip[12] = 10; Ip[13] = 0; Ip[14] = 2; Ip[15] = 15;
+        Ip[16] = 10; Ip[17] = 0; Ip[18] = 2; Ip[19] = 2;
+        TxsPut16(Ip + 10, (USHORT)~TxsFold(TxsSum(Ip, TXS_IP_HDR)));
+    }
 
     TxsPut16(L4, (USHORT)(40000 + Request->Tag));
     TxsPut16(L4 + 2, 9);
@@ -122,8 +136,8 @@ TxsBuildFrame(
     for (i = 0; i < Request->PayloadLength; i++)
         L4[L4Header + i] = (UCHAR)(i * 7 + Index);
 
-    /* Pseudo header: addresses, zero, protocol, L4 length */
-    Sum = TxsSum(Ip + 12, 8) + Request->Protocol + L4Length;
+    /* Pseudo header: both addresses, the L4 length and the protocol */
+    Sum = (V6 ? TxsSum(Ip + 8, 32) : TxsSum(Ip + 12, 8)) + Request->Protocol + L4Length;
     if (Request->FieldMode == TXCSUM_FIELD_PSEUDO)
     {
         Field = TxsFold(Sum);
@@ -135,8 +149,9 @@ TxsBuildFrame(
             Field = 0xFFFF;
     }
     TxsPut16(L4 + ((Request->Protocol == TXCSUM_PROTO_TCP) ? 16 : 6), Field);
-    return TXS_L4_OFFSET + L4Length;
+    return L4Offset + L4Length;
 }
+
 
 static
 VOID
@@ -194,13 +209,17 @@ TxsSend(
     Info.Value = NULL;
     if (!(Request->Flags & TXCSUM_FLAG_NO_OFFLOAD))
     {
-        Info.Transmit.IsIPv4 = 1;
+        if (Request->Family == 6)
+            Info.Transmit.IsIPv6 = 1;
+        else
+            Info.Transmit.IsIPv4 = 1;
         Info.Transmit.IpHeaderChecksum = 0;
         if (Request->Protocol == TXCSUM_PROTO_TCP)
             Info.Transmit.TcpChecksum = 1;
         else
             Info.Transmit.UdpChecksum = 1;
-        Info.Transmit.TcpHeaderOffset = (Request->Flags & TXCSUM_FLAG_OFFSET_ZERO) ? 0 : TXS_L4_OFFSET;
+        Info.Transmit.TcpHeaderOffset = (Request->Flags & TXCSUM_FLAG_OFFSET_ZERO) ? 0 :
+                                        TXS_ETH_HDR + ((Request->Family == 6) ? 40 : TXS_IP_HDR);
     }
     *InfoValue = (ULONG)(ULONG_PTR)Info.Value;
 
@@ -297,6 +316,7 @@ TxsDispatchControl(
     Copy = *Request;
     if ((Copy.Protocol != TXCSUM_PROTO_TCP && Copy.Protocol != TXCSUM_PROTO_UDP) ||
         Copy.FieldMode > TXCSUM_FIELD_FINAL ||
+        (Copy.Family != 0 && Copy.Family != 4 && Copy.Family != 6) ||
         Copy.PayloadLength > 1400 ||
         Copy.Count == 0 || Copy.Count > TXS_MAX_FRAMES)
         goto Done;

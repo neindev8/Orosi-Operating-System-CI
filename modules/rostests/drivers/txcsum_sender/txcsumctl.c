@@ -66,7 +66,7 @@ Send(
     _In_ int Argc,
     _In_reads_(Argc) wchar_t **Argv)
 {
-    TXCSUM_SEND_REQUEST Request = { TXCSUM_PROTO_TCP, TXCSUM_FIELD_PSEUDO, 0, 64, 1, 0, 1 };
+    TXCSUM_SEND_REQUEST Request = { TXCSUM_PROTO_TCP, TXCSUM_FIELD_PSEUDO, 0, 64, 1, 0, 1, 4 };
     TXCSUM_SEND_RESULT Result;
     HANDLE Device;
     DWORD Returned;
@@ -76,6 +76,8 @@ Send(
     {
         if (!_wcsicmp(Argv[i], L"tcp")) Request.Protocol = TXCSUM_PROTO_TCP;
         else if (!_wcsicmp(Argv[i], L"udp")) Request.Protocol = TXCSUM_PROTO_UDP;
+        else if (!_wcsicmp(Argv[i], L"v4")) Request.Family = 4;
+        else if (!_wcsicmp(Argv[i], L"v6")) Request.Family = 6;
         else if (!_wcsicmp(Argv[i], L"zero")) Request.FieldMode = TXCSUM_FIELD_ZERO;
         else if (!_wcsicmp(Argv[i], L"pseudo")) Request.FieldMode = TXCSUM_FIELD_PSEUDO;
         else if (!_wcsicmp(Argv[i], L"final")) Request.FieldMode = TXCSUM_FIELD_FINAL;
@@ -98,8 +100,8 @@ Send(
         return 1;
     }
     CloseHandle(Device);
-    wprintf(L"proto=%lu field=%lu flags=%#lx tag=%lu: bound=%lu completed=%lu failed=%lu status=%#lx info=%#lx\n",
-            Request.Protocol, Request.FieldMode, Request.Flags, Request.Tag, Result.BoundAdapters,
+    wprintf(L"v%lu proto=%lu field=%lu flags=%#lx tag=%lu: bound=%lu completed=%lu failed=%lu status=%#lx info=%#lx\n",
+            Request.Family, Request.Protocol, Request.FieldMode, Request.Flags, Request.Tag, Result.BoundAdapters,
             Result.Completed, Result.Failed, (ULONG)Result.FirstStatus, Result.InfoValue);
     return (Result.Completed == Request.Count) ? 0 : 1;
 }
@@ -116,6 +118,6 @@ wmain(
     if (Argc >= 2 && !_wcsicmp(Argv[1], L"send"))
         return Send(Argc, Argv);
     wprintf(L"usage: txcsumctl load <path-to-sys> | unload |\n"
-            L"       send [tcp|udp] [zero|pseudo|final] [nooffload] [offset0] [count=N] [payload=N] [tag=N] [adapter=N]\n");
+            L"       send [v4|v6] [tcp|udp] [zero|pseudo|final] [nooffload] [offset0] [count=N] [payload=N] [tag=N] [adapter=N]\n");
     return 2;
 }
