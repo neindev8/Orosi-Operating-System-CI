@@ -31,6 +31,7 @@ typedef struct _TABLE_SHAPE
 static const TABLE_SHAPE Shapes[] =
 {
     { &NPI_MS_NDIS_MODULEID, "ndis.ifinfo", NSI_NDIS_IFINFO_TABLE, sizeof(NET_LUID), sizeof(struct nsi_ndis_ifinfo_rw), sizeof(struct nsi_ndis_ifinfo_dynamic), sizeof(struct nsi_ndis_ifinfo_static), TRUE },
+    { &NPI_MS_NDIS_MODULEID, "ndis.compartment", NSI_NDIS_COMPARTMENT_TABLE, 0, 8, 0, 0, FALSE },
     { &NPI_MS_IPV4_MODULEID, "ipv4.compartment", NSI_IP_COMPARTMENT_TABLE, sizeof(UINT), sizeof(struct nsi_ip_cmpt_rw), sizeof(struct nsi_ip_cmpt_dynamic), 0, FALSE },
     { &NPI_MS_IPV4_MODULEID, "ipv4.icmpstats", NSI_IP_ICMPSTATS_TABLE, 0, 0, sizeof(struct nsi_ip_icmpstats_dynamic), 0, FALSE },
     { &NPI_MS_IPV4_MODULEID, "ipv4.ipstats", NSI_IP_IPSTATS_TABLE, 0, 0, sizeof(struct nsi_ip_ipstats_dynamic), sizeof(struct nsi_ip_ipstats_static), FALSE },
@@ -120,12 +121,15 @@ static void test_shapes(void)
             ok(err == ERROR_SUCCESS, "get with the right sizes: %lu\n", err);
             /* Windows accepts any dynamic buffer at least as large as the row: it writes the
                length the row really has and leaves the rest untouched. A smaller one is refused. */
-            memset(over, 0xCC, sizeof(over));
-            err = NsiGetAllParameters(1, s->Module, s->Table, keyptr, s->KeySize,
-                                      s->RwSize ? block : NULL, s->RwSize,
-                                      over, s->DynamicSize + 4,
-                                      s->StaticSize ? block : NULL, s->StaticSize);
-            ok(err == ERROR_SUCCESS, "get with a larger dynamic size: %lu\n", err);
+            if (s->DynamicSize)
+            {
+                memset(over, 0xCC, sizeof(over));
+                err = NsiGetAllParameters(1, s->Module, s->Table, keyptr, s->KeySize,
+                                          s->RwSize ? block : NULL, s->RwSize,
+                                          over, s->DynamicSize + 4,
+                                          s->StaticSize ? block : NULL, s->StaticSize);
+                ok(err == ERROR_SUCCESS, "get with a larger dynamic size: %lu\n", err);
+            }
             /* The row's contents are not compared against the get above: several of these tables are
                live counters, so two reads differ for reasons that have nothing to do with the buffer
                size. What is asserted is the size rule Windows follows - at least the row's length is
@@ -180,6 +184,54 @@ static void test_shapes(void)
         }
         winetest_pop_context();
     }
+}
+
+/* The table the NDIS module answers with no key. Measured on Win11 26100:
+   the get-all of its eight read-write bytes succeeds and reads
+   01 00 00 00 00 00 00 00; a parameter read of up to eight bytes of that
+   section is accepted and nine is refused; and the dynamic and static
+   sections are refused outright. The first UINT is the compartment id, and
+   this stack has exactly one compartment, numbered 1 - the same number the
+   IP compartment table already refuses to answer for any other key. */
+static void test_ndis_compartment(void)
+{
+    BYTE rw[8];
+    BYTE probe[16];
+    UINT cmpt;
+    DWORD err;
+
+    memset(rw, 0xCC, sizeof(rw));
+    err = NsiGetAllParameters(1, &NPI_MS_NDIS_MODULEID, NSI_NDIS_COMPARTMENT_TABLE,
+                              NULL, 0, rw, sizeof(rw), NULL, 0, NULL, 0);
+    ok(err == ERROR_SUCCESS, "get the row: %lu\n", err);
+    if (err != ERROR_SUCCESS)
+        return;
+
+    memcpy(&cmpt, rw, sizeof(cmpt));
+    /* Not merely eight bytes of the right length: a row that answered zero
+       here would be a table that does not know what it is answering for. */
+    ok(cmpt == 1, "the compartment id reads %u, expected 1\n", cmpt);
+    ok(rw[4] == 0 && rw[5] == 0 && rw[6] == 0 && rw[7] == 0,
+       "the second dword reads %02x %02x %02x %02x, expected zero\n",
+       rw[4], rw[5], rw[6], rw[7]);
+
+    /* Part of the section is readable; past its end is not. */
+    memset(probe, 0xCC, sizeof(probe));
+    err = NsiGetParameter(1, &NPI_MS_NDIS_MODULEID, NSI_NDIS_COMPARTMENT_TABLE, NULL, 0,
+                          NSI_PARAM_TYPE_RW, probe, 4, 0);
+    ok(err == ERROR_SUCCESS, "read four of the eight bytes: %lu\n", err);
+    err = NsiGetParameter(1, &NPI_MS_NDIS_MODULEID, NSI_NDIS_COMPARTMENT_TABLE, NULL, 0,
+                          NSI_PARAM_TYPE_RW, probe, 9, 0);
+    ok(err == ERROR_INVALID_PARAMETER, "read nine of the eight bytes: %lu\n", err);
+
+    /* The sections this table does not have are refused rather than answered
+       with zeros, which would read the same as a row that is all zeros. */
+    err = NsiGetParameter(1, &NPI_MS_NDIS_MODULEID, NSI_NDIS_COMPARTMENT_TABLE, NULL, 0,
+                          NSI_PARAM_TYPE_DYNAMIC, probe, 4, 0);
+    ok(err == ERROR_NOT_SUPPORTED, "read the dynamic section: %lu\n", err);
+    err = NsiGetParameter(1, &NPI_MS_NDIS_MODULEID, NSI_NDIS_COMPARTMENT_TABLE, NULL, 0,
+                          NSI_PARAM_TYPE_STATIC, probe, 4, 0);
+    ok(err == ERROR_NOT_SUPPORTED, "read the static section: %lu\n", err);
 }
 
 static void test_ifinfo_vs_iphlpapi(void)
@@ -565,6 +617,7 @@ static void test_stats(void)
 START_TEST(tables)
 {
     test_shapes();
+    test_ndis_compartment();
     test_ifinfo_vs_iphlpapi();
     if (!IfLuids)
     {
