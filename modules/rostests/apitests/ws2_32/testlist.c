@@ -49,6 +49,7 @@ extern void func_WSAAsync(void);
 extern void func_WSAIoctl(void);
 extern void func_WSARecv(void);
 extern void func_WSABufferArray(void);
+extern void func_WSACleanupHeap(void);
 extern void func_WSAStartup(void);
 extern void func_WSCProviderInfo(void);
 
@@ -101,6 +102,7 @@ const struct test winetest_testlist[] =
     { "WSAIoctl", func_WSAIoctl },
     { "WSARecv", func_WSARecv },
     { "WSABufferArray", func_WSABufferArray },
+    { "WSACleanupHeap", func_WSACleanupHeap },
     { "WSAStartup", func_WSAStartup },
     { "WSCProviderInfo", func_WSCProviderInfo },
     { 0, 0 }

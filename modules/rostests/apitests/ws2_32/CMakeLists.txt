@@ -47,6 +47,7 @@ list(APPEND SOURCE
     WSAAsync.c
     WSAIoctl.c
     WSARecv.c
+    WSACleanupHeap.c
     WSAStartup.c
     WSCProviderInfo.c)
 
