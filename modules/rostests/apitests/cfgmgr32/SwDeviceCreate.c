@@ -14,6 +14,7 @@
 #include <cfgmgr32.h>
 #include <swdevice.h>
 #include <strsafe.h>
+#include <pseh/pseh2.h>
 
 /*
  * A software device is how a driver with no hardware behind it gets a node in
@@ -55,17 +56,18 @@ SafeCreate(
 {
     HRESULT hr;
 
-    __try
+    _SEH2_TRY
     {
         hr = pSwDeviceCreate(Enumerator, Parent, CreateInfo, PropertyCount,
                              Properties, Callback, Context, SwDevice);
     }
-    __except(EXCEPTION_EXECUTE_HANDLER)
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
         ok(0, "SwDeviceCreate raised 0x%08lx instead of returning; it is not "
-              "implemented\n", (DWORD)GetExceptionCode());
+              "implemented\n", (DWORD)_SEH2_GetExceptionCode());
         hr = E_NOTIMPL;
     }
+    _SEH2_END;
 
     return hr;
 }
@@ -75,15 +77,16 @@ VOID
 SafeClose(
     _In_ HSWDEVICE SwDevice)
 {
-    __try
+    _SEH2_TRY
     {
         pSwDeviceClose(SwDevice);
     }
-    __except(EXCEPTION_EXECUTE_HANDLER)
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
         ok(0, "SwDeviceClose raised 0x%08lx instead of returning; it is not "
-              "implemented\n", (DWORD)GetExceptionCode());
+              "implemented\n", (DWORD)_SEH2_GetExceptionCode());
     }
+    _SEH2_END;
 }
 
 /* DEVPKEY_Device_ClassGuid, spelled out rather than pulled in with
