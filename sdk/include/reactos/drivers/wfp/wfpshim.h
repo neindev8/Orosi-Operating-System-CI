@@ -123,6 +123,22 @@ NTSTATUS
     _In_ PVOID Context);
 typedef WFP_SHIM_INJECT_RECEIVE *PWFP_SHIM_INJECT_RECEIVE;
 
+/* MEASURED on Windows 11 26100 with a probe driver, runs 2 and 3: a network layer send injection of
+   a whole packet is accepted with STATUS_SUCCESS and its completion reports STATUS_SUCCESS, even
+   when the source address in the packet belongs to no interface of the machine, and the packet is
+   classified again on its way out with its own addresses and no flags. So the packet goes to the
+   ordinary outbound path with the header it was given, which is what this entry is for; the
+   transport entry above cannot serve it, because that one needs an endpoint to send from. */
+typedef
+NTSTATUS
+(NTAPI WFP_SHIM_INJECT_SEND_PACKET)(
+    _In_reads_bytes_(Length) const VOID *Packet,
+    _In_ ULONG Length,
+    _In_ const WFP_SHIM_TAG *Tag,
+    _In_ PWFP_SHIM_COMPLETE Complete,
+    _In_ PVOID Context);
+typedef WFP_SHIM_INJECT_SEND_PACKET *PWFP_SHIM_INJECT_SEND_PACKET;
+
 /* MEASURED on Windows 11 26100, and settled: a receive injection whose packet carries a loopback
    address is refused, on the loopback interface and on a real one alike. Windows accepts the call
    with STATUS_SUCCESS and reports the drop through the completion as STATUS_DATA_NOT_ACCEPTED,
@@ -135,6 +151,7 @@ typedef struct _WFP_SHIM_DISPATCH
 {
     PWFP_SHIM_INJECT_SEND InjectSend;
     PWFP_SHIM_INJECT_RECEIVE InjectReceive;
+    PWFP_SHIM_INJECT_SEND_PACKET InjectSendPacket;
 } WFP_SHIM_DISPATCH, *PWFP_SHIM_DISPATCH;
 
 VOID

@@ -466,7 +466,7 @@ FwpsGetPacketListSecurityInformation0(
 
     KeAcquireSpinLock(&WfpLock, &OldIrql);
     Packet = WfpFindPacketLocked(packetList);
-    if (Packet != NULL && Packet->Tag.Handle != NULL)
+    if (Packet != NULL && (Packet->Tag.Handle != NULL || Packet->Tag.Previous != NULL))
     {
         packetInformation->fwpInformation.isReinjected = 1;
     }
@@ -492,7 +492,7 @@ FwpsQueryPacketInjectionState0(
 
     KeAcquireSpinLock(&WfpLock, &OldIrql);
     Packet = WfpFindPacketLocked(netBufferList);
-    if (Packet != NULL && Packet->Tag.Handle != NULL)
+    if (Packet != NULL && (Packet->Tag.Handle != NULL || Packet->Tag.Previous != NULL))
     {
         if (Packet->Tag.Handle == injectionHandle)
         {
@@ -599,7 +599,7 @@ WfpInject(
     {
         Status = STATUS_FWP_INJECT_HANDLE_CLOSING;
     }
-    else if (Shim.InjectSend == NULL || Shim.InjectReceive == NULL)
+    else if (Shim.InjectSend == NULL || Shim.InjectReceive == NULL || Shim.InjectSendPacket == NULL)
     {
         Status = STATUS_FWP_TCPIP_NOT_READY;
     }
@@ -648,7 +648,20 @@ WfpInject(
             Packet->Pending++;
             KeReleaseSpinLock(&WfpLock, OldIrql);
 
-            if (Send)
+            if (Send && EndpointId == 0)
+            {
+                /* MEASURED on Windows 11 26100: at the outbound classify of a packet a handle has
+                   just injected on the send path, that handle is told the injection is behind it
+                   rather than its own, while another handle of the same type is told the packet was
+                   injected by somebody else. The packet is already on its way out by the time the
+                   layer sees it, so that is what travels with it: the handle as the previous one. */
+                WFP_SHIM_TAG Travel = Packet->Tag;
+
+                Travel.Handle = NULL;
+                Travel.Previous = InjectionHandle;
+                Status = Shim.InjectSendPacket(Data, Length, &Travel, WfpInjectComplete, Packet);
+            }
+            else if (Send)
             {
                 Status = Shim.InjectSend(EndpointId, RemoteAddress, Data, Length, &Packet->Tag, WfpInjectComplete, Packet);
             }
@@ -863,15 +876,25 @@ FwpsInjectNetworkSendAsync0(
     _In_ FWPS_INJECT_COMPLETE0 completionFn,
     _In_opt_ HANDLE completionContext)
 {
-    UNREFERENCED_PARAMETER(injectionHandle);
-    UNREFERENCED_PARAMETER(injectionContext);
-    UNREFERENCED_PARAMETER(flags);
-    UNREFERENCED_PARAMETER(compartmentId);
-    UNREFERENCED_PARAMETER(netBufferList);
-    UNREFERENCED_PARAMETER(completionFn);
-    UNREFERENCED_PARAMETER(completionContext);
+    NTSTATUS Status = WfpCheckInjectionTarget(flags, compartmentId, 0);
 
-    return STATUS_NOT_SUPPORTED;
+    if (!NT_SUCCESS(Status))
+    {
+        return Status;
+    }
+
+    /* the data of a network layer send injection starts at the IP header, and the packet goes to
+       the outbound path with the addresses it carries: the source is not checked against this
+       machine's own, as measured on Windows, and the packet is classified on its way out */
+    return WfpInject(injectionHandle,
+                     injectionContext,
+                     TRUE,
+                     0,
+                     0,
+                     0,
+                     netBufferList,
+                     completionFn,
+                     completionContext);
 }
 
 NTSTATUS

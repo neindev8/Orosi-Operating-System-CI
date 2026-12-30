@@ -519,6 +519,71 @@ static NTSTATUS UDPInjectReceive(
     return IPPacket.WfpAccepted ? STATUS_SUCCESS : STATUS_DATA_NOT_ACCEPTED;
 }
 
+/* A whole packet handed over by a callout, sent with the header it was given: the source address
+   is not checked against the machine's own, because Windows does not check it either, and the
+   outbound classify the send path performs is the one a callout expects to see the packet in. */
+static NTSTATUS UDPInjectSendPacket(
+    PUDP_WFP_INJECTION Injection)
+{
+    PNEIGHBOR_CACHE_ENTRY NCE;
+    PIPv4_HEADER IPv4Header;
+    IP_PACKET IPPacket;
+    PCHAR PacketData = NULL;
+    UINT AvailableSize = 0;
+    UCHAR HeaderSize;
+    NTSTATUS Status;
+
+    if (Injection->Length < sizeof(IPv4_HEADER) || Injection->Length > 65535)
+        return STATUS_INVALID_PARAMETER;
+
+    IPv4Header = (PIPv4_HEADER)Injection->Data;
+    HeaderSize = (IPv4Header->VerIHL & 0x0f) * 4;
+    if ((IPv4Header->VerIHL >> 4) != 4 ||
+        HeaderSize < sizeof(IPv4_HEADER) ||
+        HeaderSize > Injection->Length)
+        return STATUS_INVALID_PARAMETER;
+
+    IPInitializePacket(&IPPacket, IP_ADDRESS_V4);
+    AddrInitIPv4(&IPPacket.SrcAddr, IPv4Header->SrcAddr);
+    AddrInitIPv4(&IPPacket.DstAddr, IPv4Header->DstAddr);
+
+    NCE = RouteGetRouteToDestination(&IPPacket.DstAddr);
+    if (!NCE)
+    {
+        IP_STAT_INC(OutNoRoutes);
+        return STATUS_NETWORK_UNREACHABLE;
+    }
+
+    IPPacket.TotalSize = Injection->Length;
+    Status = AllocatePacketWithBuffer(&IPPacket.NdisPacket,
+                                      (PCHAR)Injection->Data,
+                                      Injection->Length);
+    if (!NT_SUCCESS(Status))
+    {
+        NBDereferenceNeighbor(NCE);
+        return Status;
+    }
+
+    GetDataPtr(IPPacket.NdisPacket, 0, &PacketData, &AvailableSize);
+    if (!PacketData || AvailableSize < Injection->Length)
+    {
+        IPPacket.Free(&IPPacket);
+        NBDereferenceNeighbor(NCE);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    IPPacket.Header = PacketData;
+    IPPacket.HeaderSize = HeaderSize;
+    IPPacket.Data = PacketData + HeaderSize;
+    IPPacket.MappedHeader = TRUE;
+    IPPacket.Flags |= IP_PACKET_FLAG_RAW;
+    IPPacket.WfpTag = Injection->Tag;
+
+    Status = IPSendDatagram(&IPPacket, NCE);
+    NBDereferenceNeighbor(NCE);
+    return Status;
+}
+
 static VOID UDPInjectWorker(
     PVOID Context)
 {
@@ -531,6 +596,10 @@ static VOID UDPInjectWorker(
     if (!Injection->Send)
     {
         Status = UDPInjectReceive(Injection);
+    }
+    else if (Injection->EndpointId == 0)
+    {
+        Status = UDPInjectSendPacket(Injection);
     }
     else if ((AddrFile = AddrFindByWfpEndpointId(Injection->EndpointId)) == NULL)
     {
@@ -845,10 +914,21 @@ VOID UDPReceiveUnreachable(PIP_INTERFACE Interface, PIP_PACKET IPPacket)
 }
 
 
+static NTSTATUS NTAPI UDPWfpInjectSendPacket(
+    const VOID *Packet,
+    ULONG Length,
+    const WFP_SHIM_TAG *Tag,
+    PWFP_SHIM_COMPLETE Complete,
+    PVOID Context)
+{
+    return UDPQueueInjection(TRUE, 0, 0, 0, Packet, Length, Tag, Complete, Context);
+}
+
 static const WFP_SHIM_DISPATCH UDPWfpDispatch =
 {
     UDPWfpInjectSend,
-    UDPWfpInjectReceive
+    UDPWfpInjectReceive,
+    UDPWfpInjectSendPacket
 };
 
 NTSTATUS UDPStartup(
