@@ -803,6 +803,20 @@ AfdConnectedSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
     return Status;
 }
 
+/* Implemented by the address crate. The remote address of a datagram send is a plain sockaddr,
+ * which is read there, field by field, and written out as the transport address the transport
+ * underneath wants. */
+#define AFD_ADDRESS_OK        0
+#define AFD_ADDRESS_INVALID   1
+#define AFD_ADDRESS_TOO_SMALL 2
+#define AFD_TDI_ADDRESS_MAX   64
+
+INT __cdecl AfdSockaddrToTdiAddress(const UCHAR *Source,
+                                    ULONG SourceLength,
+                                    UCHAR *Destination,
+                                    ULONG DestinationLength,
+                                    PULONG DestinationUsed);
+
 NTSTATUS NTAPI
 AfdPacketSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
                          PIO_STACK_LOCATION IrpSp) {
@@ -812,7 +826,9 @@ AfdPacketSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
     PAFD_FCB FCB = FileObject->FsContext;
     PAFD_SEND_INFO_UDP SendReq;
     KPROCESSOR_MODE LockMode;
+    PVOID CapturedSockaddr = NULL;
     PVOID CapturedAddress = NULL;
+    ULONG CapturedAddressLength = 0;
     UINT SendLength;
 
     UNREFERENCED_PARAMETER(DeviceObject);
@@ -846,8 +862,8 @@ AfdPacketSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
 
     /* Capture the remote address before it is read in kernel mode: both the
      * pointer and its length come from the caller's request. The length is
-     * capped, and the content is validated below before any field of the
-     * address is used. */
+     * capped, and the content is read by the address crate below, which checks
+     * every length before it uses it. */
     if( !SendReq->TdiConnection.RemoteAddress ||
         SendReq->TdiConnection.RemoteAddressLength <= 0 ||
         SendReq->TdiConnection.RemoteAddressLength > 0x10000 ) {
@@ -855,10 +871,10 @@ AfdPacketSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         return UnlockAndMaybeComplete( FCB, STATUS_INVALID_PARAMETER, Irp, 0 );
     }
 
-    CapturedAddress = ExAllocatePoolWithTag( NonPagedPool,
-                                             SendReq->TdiConnection.RemoteAddressLength,
-                                             TAG_AFD_TRANSPORT_ADDRESS );
-    if( !CapturedAddress ) {
+    CapturedSockaddr = ExAllocatePoolWithTag( NonPagedPool,
+                                              SendReq->TdiConnection.RemoteAddressLength,
+                                              TAG_AFD_TRANSPORT_ADDRESS );
+    if( !CapturedSockaddr ) {
         UnlockRequest( Irp, IrpSp );
         return UnlockAndMaybeComplete( FCB, STATUS_NO_MEMORY, Irp, 0 );
     }
@@ -868,7 +884,7 @@ AfdPacketSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
             ProbeForRead( SendReq->TdiConnection.RemoteAddress,
                           SendReq->TdiConnection.RemoteAddressLength,
                           sizeof(UCHAR) );
-        RtlCopyMemory( CapturedAddress,
+        RtlCopyMemory( CapturedSockaddr,
                        SendReq->TdiConnection.RemoteAddress,
                        SendReq->TdiConnection.RemoteAddressLength );
     } _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
@@ -876,19 +892,37 @@ AfdPacketSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
     } _SEH2_END;
 
     if( !NT_SUCCESS(Status) ) {
-        ExFreePoolWithTag( CapturedAddress, TAG_AFD_TRANSPORT_ADDRESS );
+        ExFreePoolWithTag( CapturedSockaddr, TAG_AFD_TRANSPORT_ADDRESS );
         UnlockRequest( Irp, IrpSp );
         return UnlockAndMaybeComplete( FCB, Status, Irp, 0 );
     }
 
-    if( !AfdTransportAddressFits( (PTRANSPORT_ADDRESS)CapturedAddress,
-                                  SendReq->TdiConnection.RemoteAddressLength ) ) {
-        ExFreePoolWithTag( CapturedAddress, TAG_AFD_TRANSPORT_ADDRESS );
+    /* What arrived is a sockaddr; what the transport takes is a transport address. */
+    CapturedAddress = ExAllocatePoolWithTag( NonPagedPool,
+                                             AFD_TDI_ADDRESS_MAX,
+                                             TAG_AFD_TRANSPORT_ADDRESS );
+    if( !CapturedAddress ) {
+        ExFreePoolWithTag( CapturedSockaddr, TAG_AFD_TRANSPORT_ADDRESS );
         UnlockRequest( Irp, IrpSp );
-        return UnlockAndMaybeComplete( FCB, STATUS_INVALID_PARAMETER, Irp, 0 );
+        return UnlockAndMaybeComplete( FCB, STATUS_NO_MEMORY, Irp, 0 );
     }
 
+    if( AfdSockaddrToTdiAddress( CapturedSockaddr,
+                                 SendReq->TdiConnection.RemoteAddressLength,
+                                 CapturedAddress,
+                                 AFD_TDI_ADDRESS_MAX,
+                                 &CapturedAddressLength ) != AFD_ADDRESS_OK ) {
+        ExFreePoolWithTag( CapturedSockaddr, TAG_AFD_TRANSPORT_ADDRESS );
+        ExFreePoolWithTag( CapturedAddress, TAG_AFD_TRANSPORT_ADDRESS );
+        UnlockRequest( Irp, IrpSp );
+        return UnlockAndMaybeComplete( FCB, STATUS_INVALID_ADDRESS, Irp, 0 );
+    }
+
+    ExFreePoolWithTag( CapturedSockaddr, TAG_AFD_TRANSPORT_ADDRESS );
+    CapturedSockaddr = NULL;
+
     SendReq->TdiConnection.RemoteAddress = CapturedAddress;
+    SendReq->TdiConnection.RemoteAddressLength = CapturedAddressLength;
 
     if (FCB->SharedData.State == SOCKET_STATE_CREATED)
     {

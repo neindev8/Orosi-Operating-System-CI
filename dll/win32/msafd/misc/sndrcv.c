@@ -988,12 +988,10 @@ WSPSendTo(SOCKET Handle,
     PMSAFD_SEND_APC_CONTEXT APCContext;
     PIO_APC_ROUTINE         APCFunction = NULL;
     HANDLE                  Event = NULL;
-    PTRANSPORT_ADDRESS      RemoteAddress;
     HANDLE                  SockEvent;
     BOOLEAN                 SockEventShared, SockEventStale = FALSE;
     PSOCKET_INFORMATION     Socket;
     DWORD                   NumberOfBytesSent;
-    UCHAR                   Buffer[128];
 
     TRACE("WSPSendTo(%x)\n", Handle);
 
@@ -1063,24 +1061,19 @@ WSPSendTo(SOCKET Handle,
         return SOCKET_ERROR;
     }
 
-    RemoteAddress = (PTRANSPORT_ADDRESS)Buffer;
-
-    if (SocketAddressLength > 128 - sizeof(TRANSPORT_ADDRESS)) {
+    /* The remote address of a datagram send is the sockaddr itself: the socket driver reads it
+     * and builds the transport address the transport wants from it. */
+    if (SocketAddressLength < (int)sizeof(SocketAddress->sa_family)) {
         *lpErrno = WSAEFAULT;
         return SOCKET_ERROR;
     }
-
-    /* Fill TDI address */
-    RemoteAddress->TAAddressCount = 1;
-    RemoteAddress->Address[0].AddressLength = SocketAddressLength - sizeof(SocketAddress->sa_family);
-    RtlCopyMemory(&RemoteAddress->Address[0].AddressType, SocketAddress, SocketAddressLength);
 
     /* Set up Structure */
     SendInfo.BufferArray = (PAFD_WSABUF)lpBuffers;
     SendInfo.AfdFlags = Socket->SharedData->NonBlocking ? AFD_IMMEDIATE : 0;
     SendInfo.BufferCount = dwBufferCount;
-    SendInfo.TdiConnection.RemoteAddress = RemoteAddress;
-    SendInfo.TdiConnection.RemoteAddressLength = Socket->HelperData->MaxTDIAddressLength;
+    SendInfo.TdiConnection.RemoteAddress = (PVOID)SocketAddress;
+    SendInfo.TdiConnection.RemoteAddressLength = SocketAddressLength;
 
     /* Verify if we should use APC */
     if (!lpOverlapped)
@@ -1117,7 +1110,8 @@ WSPSendTo(SOCKET Handle,
             APCContext->lpOverlapped = lpOverlapped;
             APCContext->lpSocket = Socket;
             InterlockedIncrement(&Socket->RefCount);
-            APCContext->lpRemoteAddress = RemoteAddress;
+            /* the driver captures the address itself, so there is nothing to keep here */
+            APCContext->lpRemoteAddress = NULL;
             Event = NULL;
         }
         else

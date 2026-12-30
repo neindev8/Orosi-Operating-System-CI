@@ -1,0 +1,24 @@
+# The remote address of a datagram send, as the socket driver takes it from its caller: no_std
+# staticlib, no heap, panic-free (FORBID_PANIC). The pool memory and the transport calls stay in C.
+[package]
+name = "afd-addr"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+publish = false
+
+[lib]
+name = "afd_addr"
+crate-type = ["staticlib", "rlib"]
+
+[features]
+# Host build for `cargo test`: drops #![no_std] and the crate's panic handler.
+std = []
+
+[profile.dev]
+panic = "abort"
+[profile.release]
+panic = "abort"
+opt-level = "z"
+lto = true
+codegen-units = 1

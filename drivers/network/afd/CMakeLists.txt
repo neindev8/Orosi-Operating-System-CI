@@ -20,6 +20,14 @@ list(APPEND SOURCE
     include/afd.h)
 
 add_library(afd MODULE ${SOURCE} afd.rc)
+
+# The remote address of a datagram send is read from the caller's bytes, so it is read in Rust.
+add_rust_staticlib(afd_addr_rs
+    MANIFEST_DIR ${CMAKE_CURRENT_SOURCE_DIR}/afd-rs
+    CRATE afd_addr
+    FORBID_PANIC)
+target_link_libraries(afd afd_addr_rs)
+
 target_link_libraries(afd ${PSEH_LIB})
 set_module_type(afd kernelmodedriver)
 add_importlibs(afd tdi netio ntoskrnl hal)
