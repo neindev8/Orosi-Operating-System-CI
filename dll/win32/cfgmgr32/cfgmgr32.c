@@ -2762,9 +2762,9 @@ CONFIGRET WINAPI CM_Get_Device_IDA( DEVINST node, char *buffer, ULONG len, ULONG
  * Returns the allocated key's path in driver, for the caller to open. */
 static LSTATUS allocate_software_key( HKEY root, HKEY dev_key, WCHAR *driver, SIZE_T driver_len )
 {
-    WCHAR class_guid[39];
-    DWORD type = REG_NONE, size = sizeof(class_guid);
-    HKEY class_key;
+    WCHAR class_guid[39], name[5];
+    DWORD type = REG_NONE, size = sizeof(class_guid), disposition = 0;
+    HKEY class_key, new_key = NULL;
     LSTATUS err;
     UINT index;
 
@@ -2775,33 +2775,48 @@ static LSTATUS allocate_software_key( HKEY root, HKEY dev_key, WCHAR *driver, SI
         return ERROR_FILE_NOT_FOUND;
     class_guid[ARRAY_SIZE(class_guid) - 1] = 0;
 
-    if ((err = open_class_key( root, class_guid, KEY_ENUMERATE_SUB_KEYS | KEY_CREATE_SUB_KEY,
-                               FALSE, &class_key )))
+    if ((err = open_class_key( root, class_guid, KEY_CREATE_SUB_KEY, FALSE, &class_key )))
         return err;
 
-    /* The first index no key holds. Enumerating would be fewer calls, but the
-     * indices are not required to be contiguous and the first free one is
-     * what Windows hands out. */
+    /* The first index this call can create. Asking instead whether a key
+     * opens would give the same index to two callers allocating at the same
+     * moment, and would treat a numbered key this caller may not read as a
+     * free one. Creating it is what makes it ours. */
     for (index = 0; index < 10000; index++)
     {
-        WCHAR name[5];
-        HKEY existing;
-
         swprintf( name, ARRAY_SIZE(name), L"%04u", index );
-        if (RegOpenKeyExW( class_key, name, 0, KEY_READ, &existing ))
+        if ((err = RegCreateKeyExW( class_key, name, 0, NULL, 0, KEY_SET_VALUE, NULL,
+                                    &new_key, &disposition )))
         {
-            swprintf( driver, driver_len, L"%s\\%s", class_guid, name );
-            break;
+            RegCloseKey( class_key );
+            return err;
         }
-        RegCloseKey( existing );
+        if (disposition == REG_CREATED_NEW_KEY) break;
+        RegCloseKey( new_key );
+        new_key = NULL;
     }
     RegCloseKey( class_key );
     if (index == 10000) return ERROR_NO_MORE_ITEMS;
+    RegCloseKey( new_key );
 
     /* The node records which key it was given, which is what makes the next
-     * open find it. The key itself is created by the caller opening it. */
-    return RegSetValueExW( dev_key, L"Driver", 0, REG_SZ, (const BYTE *)driver,
-                           (DWORD)((wcslen( driver ) + 1) * sizeof(WCHAR)) );
+     * open find it. */
+    swprintf( driver, driver_len, L"%s\\%s", class_guid, name );
+    err = RegSetValueExW( dev_key, L"Driver", 0, REG_SZ, (const BYTE *)driver,
+                          (DWORD)((wcslen( driver ) + 1) * sizeof(WCHAR)) );
+    if (err)
+    {
+        /* An index taken for a device that does not name it would never be
+         * handed out again and would belong to nothing. */
+        HKEY parent;
+
+        if (!open_class_key( root, class_guid, KEY_CREATE_SUB_KEY, TRUE, &parent ))
+        {
+            RegDeleteKeyW( parent, name );
+            RegCloseKey( parent );
+        }
+    }
+    return err;
 }
 
 /***********************************************************************
@@ -2834,25 +2849,36 @@ CONFIGRET WINAPI CM_Open_DevNode_Key_Ex( DEVINST node, REGSAM access, ULONG prof
 
         /* The access asked for is the access wanted on the key that comes
          * back. The node's own key is not that key: this call only reads it
-         * to find out which key to return, and writes it when it has to
-         * allocate one. Asking for the caller's access here made a caller
-         * that wanted to write, and so asked for no read access, unable to
-         * be served at all, because reading the Driver value failed. */
-        if ((err = open_device_key( HKEY_LOCAL_MACHINE, &dev,
-                                    KEY_QUERY_VALUE | (open ? 0 : KEY_SET_VALUE),
-                                    open, &dev_key )))
+         * to find out which key to return. Asking for the caller's access
+         * here made a caller that wanted to write, and so asked for no read
+         * access, unable to be served at all. */
+        if ((err = open_device_key( HKEY_LOCAL_MACHINE, &dev, KEY_QUERY_VALUE, open, &dev_key )))
             return map_error( err );
         /* The Driver value names the software key. Without one there is
          * nothing to open, and the create disposition allocates it; a device
          * with no class has none to allocate either, and is refused with
          * CR_NO_SUCH_REGISTRY_KEY, which a caller reads as the key being
-         * absent rather than a value. */
-        if (RegQueryValueExW( dev_key, L"Driver", NULL, NULL, (BYTE *)driver, &len ))
-        {
-            if (open) err = ERROR_FILE_NOT_FOUND;
-            else err = allocate_software_key( root, dev_key, driver, ARRAY_SIZE(driver) );
-        }
+         * absent rather than a value. Only an absent value means there is
+         * nothing there: any other failure to read it leaves whatever is
+         * there alone, rather than writing a fresh key over it. */
+        err = RegQueryValueExW( dev_key, L"Driver", NULL, NULL, (BYTE *)driver, &len );
         RegCloseKey( dev_key );
+        if (err == ERROR_FILE_NOT_FOUND && !open)
+        {
+            /* A write is going to happen now, and not before: a caller
+             * reading the key of a device that has a driver must not need
+             * write access on the node to be served. */
+            if (!(err = open_device_key( HKEY_LOCAL_MACHINE, &dev,
+                                         KEY_QUERY_VALUE | KEY_SET_VALUE, FALSE, &dev_key )))
+            {
+                err = allocate_software_key( root, dev_key, driver, ARRAY_SIZE(driver) );
+                RegCloseKey( dev_key );
+            }
+        }
+        else if (err)
+        {
+            err = ERROR_FILE_NOT_FOUND;
+        }
 
         if (!err) err = open_class_key( root, driver, access, open, hkey );
         return map_error( err );
