@@ -86,6 +86,14 @@ SafeClose(
     }
 }
 
+/* DEVPKEY_Device_ClassGuid, spelled out rather than pulled in with
+ * devpkey.h and INITGUID, which would define every key in that header in
+ * this object for the sake of one. */
+static const DEVPROPKEY TestClassGuidKey =
+{
+    { 0xa45c254e, 0xdf1c, 0x4efd, { 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0 } }, 10
+};
+
 /* A key of this test's own: setting a real one could collide with a property
  * the system itself maintains. */
 static const DEVPROPKEY TestPropertyKey =
@@ -321,6 +329,41 @@ TestCreateAndClose(VOID)
         ok(cr == CR_NO_SUCH_DEVNODE,
            "five seconds after SwDeviceClose the device is still present: "
            "CM_Locate_DevNodeW returned 0x%lx\n", cr);
+
+        /*
+         * A property that has a home of its own outside the Properties tree.
+         * DEVPKEY_Device_ClassGuid is read back from the node's ClassGuid
+         * value, not from Properties, so writing it to one place and reading
+         * it from the other loses it. A caller that sets the class of the
+         * device it just created - which is what a tunnel adapter does -
+         * gets no error and no class.
+         */
+        {
+            static const GUID NetClass =
+                { 0x4d36e972, 0xe325, 0x11ce, { 0xbf,0xc1,0x08,0x00,0x2b,0xe1,0x03,0x18 } };
+            GUID ReadBack = { 0 };
+            DEVPROPTYPE PropType = 0;
+            ULONG PropSize = sizeof(ReadBack);
+
+            cr = CM_Set_DevNode_PropertyW(DevInst, &TestClassGuidKey,
+                                          DEVPROP_TYPE_GUID,
+                                          (const BYTE *)&NetClass,
+                                          sizeof(NetClass), 0);
+            ok(cr == CR_SUCCESS, "setting the class returned 0x%lx\n", cr);
+
+            cr = CM_Get_DevNode_PropertyW(DevInst, &TestClassGuidKey,
+                                          &PropType, (PBYTE)&ReadBack,
+                                          &PropSize, 0);
+            ok(cr == CR_SUCCESS,
+               "reading the class back returned 0x%lx\n", cr);
+            if (cr == CR_SUCCESS)
+            {
+                ok(PropType == DEVPROP_TYPE_GUID,
+                   "the class came back as type 0x%lx\n", PropType);
+                ok(IsEqualGUID(&ReadBack, &NetClass),
+                   "the class read back as a different guid\n");
+            }
+        }
 
         /*
          * The hardware ids decide which driver, if any, is matched to the
