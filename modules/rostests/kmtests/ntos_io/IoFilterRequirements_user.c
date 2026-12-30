@@ -327,7 +327,14 @@ static VOID CheckReinstall(DEVINST Bus, PCWSTR InfPath)
         if (!Reported)
             Sleep(10);
     } while (!Reported && GetTickCount() - Start < 1000);
-    ok(Reported, "The uninstalled child was not set up again on a rescan\n");
+    {
+        ULONG Gc = CM_Get_Child(&Child, Bus, 0), Pr = (ULONG)-1;
+        Size = sizeof(HardwareIds);
+        if (Gc == CR_SUCCESS)
+            Pr = CM_Get_DevNode_Registry_PropertyW(Child, CM_DRP_HARDWAREID, NULL, HardwareIds, &Size, 0);
+        ok(Reported, "The uninstalled child was not set up again on a rescan (PNPDIAG get_child=%lu prop=%lu size=%lu id=%ls)\n",
+           Gc, Pr, Size, HardwareIds);
+    }
 
     ok(ChildStarted(Bus, 1000), "The uninstalled child was not installed again on a rescan\n");
     if (!ChildStarted(Bus, 0))
