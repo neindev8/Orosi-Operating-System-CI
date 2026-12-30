@@ -197,7 +197,10 @@ TestShortPathAfterLongPath(void)
     Length = GetTempPathA(sizeof(Temp), Temp);
     ok(Length > 0, "GetTempPathA failed, error %lu\n", GetLastError());
     if (Length <= 0 || Length + 48 >= UNIX_PATH_MAX)
+    {
+        skip("the temporary directory leaves no room for a %d byte path\n", 48);
         return;
+    }
 
     _snprintf(LongPath, sizeof(LongPath), "%safunix_%lu_aaaaaaaaaaaaaaaaaaaaaaaaaaaa.sock",
               Temp, GetCurrentProcessId());
@@ -247,6 +250,10 @@ TestShortPathAfterLongPath(void)
     Server = accept(Listener, (SOCKADDR *)&Name, &Length);
     ok(Server != INVALID_SOCKET, "accept failed, error %d\n", WSAGetLastError());
     ok(Name.sun_family == AF_UNIX, "accept family %u\n", Name.sun_family);
+    /* The client bound no path of its own, and that is what the accepted name says */
+    ok(Name.sun_path[0] == '\0', "accept path %.*s\n",
+       (int)sizeof(Name.sun_path), Name.sun_path);
+    ok(Length == sizeof(Name), "accept length %d for a peer of no name\n", Length);
 
     ZeroMemory(&Name, sizeof(Name));
     memset(Name.sun_path, 0x7f, sizeof(Name.sun_path));
@@ -262,6 +269,107 @@ TestShortPathAfterLongPath(void)
     DeleteFileA(ShortPath);
 }
 
+/* The length a caller gives may reach past the end of its path, and what lies there is the
+ * caller's own leftovers. The name of the socket is the path and stops where the path stops. */
+static void
+TestBytesAfterThePath(void)
+{
+    CHAR Temp[MAX_PATH], Path[MAX_PATH];
+    SOCKADDR_UN Address, Name;
+    SOCKET Listener, Client, Server;
+    int Length, PathLength, GivenLength;
+    size_t Characters;
+
+    Length = GetTempPathA(sizeof(Temp), Temp);
+    ok(Length > 0, "GetTempPathA failed, error %lu\n", GetLastError());
+    if (Length <= 0 || Length + 32 >= UNIX_PATH_MAX)
+    {
+        skip("the temporary directory leaves no room for a %d byte path\n", 32);
+        return;
+    }
+
+    _snprintf(Path, sizeof(Path), "%safunix_%lu_tail.sock", Temp, GetCurrentProcessId());
+    DeleteFileA(Path);
+    Characters = strlen(Path);
+
+    /* The path, its terminator, and then bytes of our own that are no part of it */
+    ZeroMemory(&Address, sizeof(Address));
+    Address.sun_family = AF_UNIX;
+    memset(Address.sun_path, 0x7f, sizeof(Address.sun_path));
+    memcpy(Address.sun_path, Path, Characters);
+    Address.sun_path[Characters] = '\0';
+    PathLength = (int)(FIELD_OFFSET(SOCKADDR_UN, sun_path) + Characters);
+    GivenLength = PathLength + 1 + 8;
+
+    Listener = socket(AF_UNIX, SOCK_STREAM, 0);
+    ok(Listener != INVALID_SOCKET, "socket failed, error %d\n", WSAGetLastError());
+    if (Listener == INVALID_SOCKET)
+        return;
+
+    ok(bind(Listener, (SOCKADDR *)&Address, GivenLength) == 0,
+       "bind with bytes after the path failed, error %d\n", WSAGetLastError());
+
+    ZeroMemory(&Name, sizeof(Name));
+    memset(Name.sun_path, 0x7f, sizeof(Name.sun_path));
+    Length = sizeof(Name);
+    ok(getsockname(Listener, (SOCKADDR *)&Name, &Length) == 0,
+       "getsockname failed, error %d\n", WSAGetLastError());
+    ok(Length == PathLength + 1, "getsockname length %d for a %d byte path\n",
+       Length, PathLength);
+    ok(!strcmp(Name.sun_path, Path), "getsockname path %s\n", Name.sun_path);
+    ok(Name.sun_path[Characters] == '\0', "the path is not ended at its length\n");
+    ok(Name.sun_path[Characters + 1] == '\0',
+       "the byte after the end of the path is 0x%02x\n",
+       (UCHAR)Name.sun_path[Characters + 1]);
+
+    ok(listen(Listener, SOMAXCONN) == 0, "listen failed, error %d\n", WSAGetLastError());
+
+    /* The peer reaches it by the path alone, and sees the path alone */
+    Client = socket(AF_UNIX, SOCK_STREAM, 0);
+    ok(Client != INVALID_SOCKET, "socket failed, error %d\n", WSAGetLastError());
+    ok(connect(Client, (SOCKADDR *)&Address, GivenLength) == 0,
+       "connect with bytes after the path failed, error %d\n", WSAGetLastError());
+
+    Server = accept(Listener, NULL, NULL);
+    ok(Server != INVALID_SOCKET, "accept failed, error %d\n", WSAGetLastError());
+
+    ZeroMemory(&Name, sizeof(Name));
+    memset(Name.sun_path, 0x7f, sizeof(Name.sun_path));
+    Length = sizeof(Name);
+    ok(getpeername(Client, (SOCKADDR *)&Name, &Length) == 0,
+       "getpeername failed, error %d\n", WSAGetLastError());
+    ok(!strcmp(Name.sun_path, Path), "getpeername path %s\n", Name.sun_path);
+    /* As on Windows 11, the peer's name is the address that was given for it, to its length and
+     * with whatever was put after the path still in it */
+    ok(Length == GivenLength, "getpeername length %d for a %d byte address\n",
+       Length, GivenLength);
+    ok(Name.sun_path[Characters + 1] == 0x7f,
+       "the byte after the end of the peer's path is 0x%02x\n",
+       (UCHAR)Name.sun_path[Characters + 1]);
+
+    /* The accepted socket is known by its path alone */
+    if (Server != INVALID_SOCKET)
+    {
+        ZeroMemory(&Name, sizeof(Name));
+        memset(Name.sun_path, 0x7f, sizeof(Name.sun_path));
+        Length = sizeof(Name);
+        ok(getsockname(Server, (SOCKADDR *)&Name, &Length) == 0,
+           "getsockname of the accepted socket failed, error %d\n", WSAGetLastError());
+        ok(Length == PathLength + 1, "getsockname length %d for a %d byte path\n",
+           Length, PathLength);
+        ok(!strcmp(Name.sun_path, Path), "getsockname path %s\n", Name.sun_path);
+        ok(Name.sun_path[Characters + 1] == '\0',
+           "the byte after the end of the accepted path is 0x%02x\n",
+           (UCHAR)Name.sun_path[Characters + 1]);
+    }
+
+    if (Server != INVALID_SOCKET)
+        closesocket(Server);
+    closesocket(Client);
+    closesocket(Listener);
+    DeleteFileA(Path);
+}
+
 START_TEST(afunix)
 {
     WSAPROTOCOL_INFOW Provider;
@@ -272,6 +380,7 @@ START_TEST(afunix)
     {
         TestStream(&Provider);
         TestShortPathAfterLongPath();
+        TestBytesAfterThePath();
     }
     WSACleanup();
 }
