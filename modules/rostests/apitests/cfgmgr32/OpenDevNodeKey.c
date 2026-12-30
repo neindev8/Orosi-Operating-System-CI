@@ -98,6 +98,8 @@ TestAllocatedForAClass(void)
 {
     WCHAR InstanceId[MAX_PATH];
     WCHAR DriverValue[MAX_PATH] = { 0 };
+    WCHAR SecondDriver[MAX_PATH] = { 0 };
+    ULONG SecondSize = sizeof(SecondDriver);
     WCHAR ClassPath[MAX_PATH];
     DEVINST DevInst = 0;
     ULONG DriverSize = sizeof(DriverValue);
@@ -167,6 +169,31 @@ TestAllocatedForAClass(void)
     ok(cr == CR_SUCCESS, "asking for write access alone returned 0x%lx\n", cr);
     if (cr == CR_SUCCESS && Key != NULL)
         RegCloseKey(Key);
+
+    /*
+     * And a caller that only reads is still only a reader. Once the device
+     * has a driver, serving this call needs nothing written, so asking to
+     * create must not start requiring write access on the node itself: the
+     * Enum tree belongs to the system, and a caller that cannot write there
+     * would stop being served a key that is already there. This checks that
+     * the call succeeds for a reader; it cannot by itself prove no write
+     * access was asked for, which needs a token denied write on Enum.
+     */
+    Key = NULL;
+    cr = CM_Open_DevNode_Key(DevInst, KEY_READ, 0, RegDisposition_OpenAlways,
+                             &Key, CM_REGISTRY_SOFTWARE);
+    ok(cr == CR_SUCCESS,
+       "OpenAlways for a reader of an installed device returned 0x%lx\n", cr);
+    if (cr == CR_SUCCESS && Key != NULL)
+        RegCloseKey(Key);
+
+    /* Allocating twice would mean the second call did not see the first
+     * call's Driver value, and the device would have two keys and name one. */
+    cr = CM_Get_DevNode_Registry_PropertyW(DevInst, CM_DRP_DRIVER, &DriverType,
+                                           SecondDriver, &SecondSize, 0);
+    ok(cr == CR_SUCCESS && !wcscmp(SecondDriver, DriverValue),
+       "the Driver value changed under a second create: '%S' then '%S'\n",
+       DriverValue, SecondDriver);
 
     /* Having been allocated, it is there to be opened. */
     Key = NULL;
