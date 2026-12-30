@@ -348,6 +348,31 @@ GetAddrInfoExW(IN PCWSTR pName,
         return WSAEINVAL;
     }
 
+    /* A time to wait is only meaningful for a request that waits, and a time of nothing is no
+     * time to wait at all */
+    if ((timeout) && (!(lpOverlapped) || (!(timeout->tv_sec) && !(timeout->tv_usec))))
+    {
+        SetLastError(WSAEINVAL);
+        return WSAEINVAL;
+    }
+
+    /* A request that answers through a routine must be given somewhere to leave the handle that
+     * cancels it, since nothing else names the request afterwards */
+    if ((lpOverlapped) && (lpCompletionRoutine) && !(lpHandle))
+    {
+        SetLastError(WSAEINVAL);
+        return WSAEINVAL;
+    }
+
+    /* The hints say what to look for, never what was found: an address, a canonical name or a
+     * next entry in them is a caller passing back an answer */
+    if ((hints) &&
+        ((hints->ai_addrlen) || (hints->ai_canonname) || (hints->ai_addr) || (hints->ai_next)))
+    {
+        SetLastError(WSANO_RECOVERY);
+        return WSANO_RECOVERY;
+    }
+
     if (((dwNameSpace != NS_ALL) && (dwNameSpace != NS_DNS)) || (lpNspId))
     {
         SetLastError(WSAEINVAL);
