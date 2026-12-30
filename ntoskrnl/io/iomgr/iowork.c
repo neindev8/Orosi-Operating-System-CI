@@ -108,6 +108,9 @@ VOID
 NTAPI
 IoFreeWorkItem(IN PIO_WORKITEM IoWorkItem)
 {
+    /* A work item still on a queue must not be freed */
+    ASSERT(IoWorkItem->Queued == 0);
+
     /* Free the work item */
     ExFreePoolWithTag(IoWorkItem, TAG_IOWI);
 }
