@@ -14,15 +14,17 @@
 #include "e1000.h"
 
 /* The offset of the TCP or UDP header from the start of the frame, or 0 when the frame is not
-   an unfragmented IPv4 datagram that fits in the first 64 bytes of data. */
+   an unfragmented IPv4 datagram, or an IPv6 packet whose next header is the transport,
+   that fits in the first 128 bytes of data. */
 static ULONG
 E1000FindTransportStart(
     _In_ PNET_BUFFER NetBuffer,
     _In_ ULONG DataLength,
-    _In_ UCHAR Protocol
+    _In_ UCHAR Protocol,
+    _In_ BOOLEAN Ipv6
     )
 {
-    UCHAR Storage[64];
+    UCHAR Storage[128];
     PUCHAR Frame;
     ULONG Offset = 14;
     ULONG Length = DataLength < sizeof(Storage) ? DataLength : sizeof(Storage);
@@ -34,6 +36,16 @@ E1000FindTransportStart(
 
     if (Frame[12] == 0x81 && Frame[13] == 0x00)
         Offset += 4;
+
+    if (Ipv6)
+    {
+        if (Length < Offset + 40 || Frame[Offset - 2] != 0x86 || Frame[Offset - 1] != 0xDD)
+            return 0;
+        if ((Frame[Offset] >> 4) != 6 || Frame[Offset + 6] != Protocol)
+            return 0;
+        return Offset + 40;
+    }
+
     if (Length < Offset + 20 || Frame[Offset - 2] != 0x08 || Frame[Offset - 1] != 0x00)
         return 0;
 
@@ -500,6 +512,10 @@ E1000TransmitNetBuffer(
     UCHAR Command;
     UCHAR ChecksumOffset = 0;
     UCHAR ChecksumStart = 0;
+    BOOLEAN Offload = FALSE;
+    BOOLEAN ContextIsIpv4 = FALSE;
+    BOOLEAN ContextIsTcp = FALSE;
+    ULONG ContextSlots = 0;
     NDIS_TCP_IP_CHECKSUM_NET_BUFFER_LIST_INFO ChecksumInfo;
 
     /* Get data length */
@@ -523,7 +539,7 @@ E1000TransmitNetBuffer(
     } while (Cursor.Remaining != 0);
 
     /* Check if we have enough descriptors */
-    if (TxQueue->Available <= (LONG)DescriptorsNeeded)
+    if (TxQueue->Available <= (LONG)DescriptorsNeeded + 1)
     {
         /*
          * TX Queue Flow Control:
@@ -544,14 +560,15 @@ E1000TransmitNetBuffer(
     /* Check for checksum offload */
     ChecksumInfo.Value = NET_BUFFER_LIST_INFO(NetBufferList, TcpIpChecksumNetBufferListInfo);
 
-    if (ChecksumInfo.Transmit.IsIPv4 &&
+    if ((ChecksumInfo.Transmit.IsIPv4 || ChecksumInfo.Transmit.IsIPv6) &&
         ((ChecksumInfo.Transmit.TcpChecksum && Adapter->ChecksumOffload.TxTcpChecksumEnabled) ||
          (ChecksumInfo.Transmit.UdpChecksum && Adapter->ChecksumOffload.TxUdpChecksumEnabled)))
     {
-        /* The legacy descriptor sums from CSS to the end of the frame and stores the result at CSO;
-           the protocol left the pseudo header sum in the checksum field. The IP header stays with the stack.
-           The frame must end with the IP datagram (the stack hands it down so), and a UDP sum that
-           comes out as zero goes out as zero, which IPv4 reads as "no checksum". */
+        /* A TCP/IP context descriptor tells the hardware where to sum from and where to store the
+           result; the data descriptors then ask for it with POPTS.TXSM. The sum runs from the
+           start of the TCP or UDP header to the end of the frame and covers the checksum field as
+           it stands, so the protocol leaves the pseudo header sum there. The IP header stays with
+           the stack. */
         ULONG Start = ChecksumInfo.Transmit.TcpHeaderOffset;
         ULONG Field;
 
@@ -559,7 +576,8 @@ E1000TransmitNetBuffer(
            answered by walking the headers in the frame. */
         if (Start == 0)
         {
-            Start = E1000FindTransportStart(NetBuffer, DataLength, ChecksumInfo.Transmit.TcpChecksum ? 6 : 17);
+            Start = E1000FindTransportStart(NetBuffer, DataLength, ChecksumInfo.Transmit.TcpChecksum ? 6 : 17,
+                                            ChecksumInfo.Transmit.IsIPv6 ? TRUE : FALSE);
         }
         Field = Start + (ChecksumInfo.Transmit.TcpChecksum ? 16 : 6);
 
@@ -568,9 +586,39 @@ E1000TransmitNetBuffer(
         if (Start == 0 || Start > 0xFF || Field > 0xFF || Field + 2 > DataLength)
             return NDIS_STATUS_INVALID_PACKET;
 
-        Command |= E1000_TXDESC_IC;
+        Offload = TRUE;
         ChecksumStart = (UCHAR)Start;
         ChecksumOffset = (UCHAR)Field;
+        ContextIsIpv4 = ChecksumInfo.Transmit.IsIPv4 ? TRUE : FALSE;
+        ContextIsTcp = ChecksumInfo.Transmit.TcpChecksum ? TRUE : FALSE;
+    }
+
+    if (Offload)
+    {
+        PE1000_CONTEXT_DESCRIPTOR Context;
+
+        TxIndex = TxQueue->Tail;
+        TxBuffer = &TxQueue->Buffers[TxIndex];
+        TxBuffer->NetBufferList = NULL;
+        TxBuffer->NetBuffer = NetBuffer;
+        TxBuffer->VirtualAddress = NULL;
+        TxBuffer->PhysicalAddress.QuadPart = 0;
+        TxBuffer->Length = 0;
+        TxBuffer->Flags = E1000_TX_BUFFER_IN_USE | E1000_TX_BUFFER_CONTEXT_DESC;
+
+        Context = (PE1000_CONTEXT_DESCRIPTOR)&TxQueue->Descriptors[TxIndex];
+        RtlZeroMemory(Context, sizeof(*Context));
+        Context->IPCSS = 14;
+        Context->IPCSO = 14 + 10;
+        Context->IPCSE = (USHORT)(ChecksumStart - 1);
+        Context->TUCSS = ChecksumStart;
+        Context->TUCSO = ChecksumOffset;
+        Context->TUCSE = 0;     /* to the end of the packet */
+        Context->CmdTypeLen = E1000_TXD_CMD_DEXT | E1000_TXD_DTYP_C |
+                              (ContextIsIpv4 ? E1000_TXD_CMD_IP : 0) |
+                              (ContextIsTcp ? E1000_TXD_CMD_TCP : 0);
+        ContextSlots = 1;
+        TxQueue->Tail = (TxIndex + 1) % TxQueue->Count;
     }
 
     E1000InitializeTxCursor(&Cursor, NetBuffer);
@@ -595,11 +643,11 @@ E1000TransmitNetBuffer(
         TxDesc = &TxQueue->Descriptors[TxIndex];
         TxDesc->Address = PhysicalAddress.QuadPart;
         TxDesc->Length = (USHORT)SegmentLength;
-        TxDesc->ChecksumOffset = 0;
-        TxDesc->ChecksumStartField = 0;
+        TxDesc->ChecksumOffset = Offload ? (UCHAR)(E1000_TXD_DTYP_D >> 16) : 0;
+        TxDesc->ChecksumStartField = Offload ? 0x02 /* POPTS.TXSM */ : 0;
         TxDesc->Status = 0;
         TxDesc->Special = 0;
-        TxDesc->Command = Command & ~E1000_TXDESC_IC; /* only the last descriptor of a frame carries it */
+        TxDesc->Command = Offload ? (Command | E1000_TXDESC_DEXT) : Command;
 
         if (Descriptor == 0)
         {
@@ -611,9 +659,6 @@ E1000TransmitNetBuffer(
             TxBuffer->NetBufferList = NetBufferList;
             TxBuffer->Flags |= E1000_TX_BUFFER_LAST_SEG;
             TxDesc->Command |= E1000_TXDESC_EOP;    /* End of Packet */
-            TxDesc->Command |= Command & E1000_TXDESC_IC;
-            TxDesc->ChecksumOffset = ChecksumOffset;
-            TxDesc->ChecksumStartField = ChecksumStart;
         }
 
         TxQueue->Tail = (TxIndex + 1) % TxQueue->Count;
@@ -622,7 +667,7 @@ E1000TransmitNetBuffer(
     /* Memory barrier before updating tail */
     KeMemoryBarrier();
 
-    InterlockedExchangeAdd(&TxQueue->Available, -(LONG)DescriptorsNeeded);
+    InterlockedExchangeAdd(&TxQueue->Available, -(LONG)(DescriptorsNeeded + ContextSlots));
 
     /* Update statistics */
     InterlockedExchangeAdd64((LONG64*)&TxQueue->BytesSent, DataLength);
@@ -674,13 +719,22 @@ E1000ProcessTxCompletions(
     {
         TxDesc = &TxQueue->Descriptors[Head];
 
+        TxBuffer = &TxQueue->Buffers[Head];
+
+        /* A context descriptor does not ask for a status write back; the data descriptor after it
+           is the one that reports, and the hardware has used the context once that one is done. */
+        if (TxBuffer->Flags & E1000_TX_BUFFER_CONTEXT_DESC)
+        {
+            if (!(TxQueue->Descriptors[(Head + 1) % TxQueue->Count].Status & E1000_TXDESC_DD))
+            {
+                break;
+            }
+        }
         /* Check if descriptor is done (DD bit set) */
-        if (!(TxDesc->Status & E1000_TXDESC_DD))
+        else if (!(TxDesc->Status & E1000_TXDESC_DD))
         {
             break;  /* Not done yet */
         }
-
-        TxBuffer = &TxQueue->Buffers[Head];
 
         /* Build completion list if this is the last segment of an NBL */
         if ((TxBuffer->Flags & E1000_TX_BUFFER_LAST_SEG) && TxBuffer->NetBufferList != NULL)
