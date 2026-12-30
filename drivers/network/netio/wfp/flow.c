@@ -10,6 +10,41 @@
 #define NDEBUG
 #include <reactos/debug.h>
 
+/* Every layer this shim classifies at belongs to the data path, and Windows calls a callout there
+   at dispatch level: a measurement of about sixty-three thousand classifies at seven layers on
+   Windows 11 26100, over loopback and over an adapter, found none below it. A callout is entitled
+   to rely on that - it may take an NDIS read/write lock with the flag that asserts its caller is
+   already at dispatch level, and it may not block. Traffic to a local address is delivered on the
+   sending thread at passive level, so the level is made the same from either side before any
+   callout runs. */
+static
+BOOLEAN
+WfpEnterDataPath(
+    _Out_ PKIRQL OldIrql)
+{
+    *OldIrql = PASSIVE_LEVEL;
+    if (KeGetCurrentIrql() >= DISPATCH_LEVEL)
+    {
+        return FALSE;
+    }
+
+    KeRaiseIrql(DISPATCH_LEVEL, OldIrql);
+    return TRUE;
+}
+
+static
+VOID
+WfpLeaveDataPath(
+    _In_ BOOLEAN Raised,
+    _In_ KIRQL OldIrql)
+{
+    if (Raised)
+    {
+        KeLowerIrql(OldIrql);
+    }
+}
+
+
 #define WFP_COMPARTMENT_ID 1
 #define WFP_ADDRESS_TYPE_UNICAST 1
 
@@ -850,6 +885,8 @@ WfpClassifyFlowEstablished(
     _In_ const WFP_SHIM_FLOW *Flow,
     _In_ UINT64 FlowId)
 {
+    KIRQL DataPathIrql;
+    BOOLEAN DataPathRaised;
     FWPS_INCOMING_VALUE0 Values[FWPS_FIELD_ALE_FLOW_ESTABLISHED_V4_MAX];
     FWPS_INCOMING_METADATA_VALUES0 Metadata;
     FWPS_CLASSIFY_OUT0 ClassifyOut;
@@ -902,6 +939,7 @@ WfpClassifyFlowEstablished(
     }
     WfpSetUserId(&Values[FWPS_FIELD_ALE_FLOW_ESTABLISHED_V4_ALE_USER_ID], Flow->Identity);
 
+    DataPathRaised = WfpEnterDataPath(&DataPathIrql);
     WfpClassify(FWPS_LAYER_ALE_FLOW_ESTABLISHED_V4,
                 Values,
                 FWPS_FIELD_ALE_FLOW_ESTABLISHED_V4_MAX,
@@ -910,6 +948,7 @@ WfpClassifyFlowEstablished(
                 NULL,
                 NULL,
                 &ClassifyOut);
+    WfpLeaveDataPath(DataPathRaised, DataPathIrql);
     WfpFreeProcessPath(Flow->Identity, &ProcessPath);
     return ClassifyOut.actionType != FWP_ACTION_BLOCK;
 }
@@ -1941,6 +1980,8 @@ WfpShimClassifyStream(
     _In_reads_bytes_opt_(Length) const VOID *Data,
     _In_ ULONG Length)
 {
+    KIRQL DataPathIrql;
+    BOOLEAN DataPathRaised;
     FWPS_INCOMING_VALUE0 Values[FWPS_FIELD_STREAM_V4_MAX];
     FWPS_INCOMING_METADATA_VALUES0 Metadata;
     FWPS_CLASSIFY_OUT0 ClassifyOut;
@@ -2009,6 +2050,7 @@ WfpShimClassifyStream(
     Stream.IoPacket.streamData = &Stream.Data;
     Stream.IoPacket.streamAction = FWPS_STREAM_ACTION_NONE;
 
+    DataPathRaised = WfpEnterDataPath(&DataPathIrql);
     WfpClassify(FWPS_LAYER_STREAM_V4,
                 Values,
                 FWPS_FIELD_STREAM_V4_MAX,
@@ -2017,6 +2059,7 @@ WfpShimClassifyStream(
                 WfpStreamLayerData,
                 &Stream,
                 &ClassifyOut);
+    WfpLeaveDataPath(DataPathRaised, DataPathIrql);
     if (Stream.Packet != NULL)
     {
         WfpDereferencePacket(Stream.Packet);
@@ -2062,6 +2105,8 @@ NTAPI
 WfpShimClassifyPacket(
     _In_ const WFP_SHIM_PACKET *Packet)
 {
+    KIRQL DataPathIrql;
+    BOOLEAN DataPathRaised;
     FWPS_INCOMING_VALUE0 Values[max((ULONG)FWPS_FIELD_INBOUND_IPPACKET_V4_MAX, (ULONG)FWPS_FIELD_OUTBOUND_IPPACKET_V4_MAX)];
     FWPS_INCOMING_METADATA_VALUES0 Metadata;
     FWPS_CLASSIFY_OUT0 ClassifyOut;
@@ -2116,6 +2161,7 @@ WfpShimClassifyPacket(
 
     Data.Packet = Packet;
     Data.Copy = NULL;
+    DataPathRaised = WfpEnterDataPath(&DataPathIrql);
     WfpClassify(LayerId,
                 Values,
                 Packet->Outbound ? FWPS_FIELD_OUTBOUND_IPPACKET_V4_MAX : FWPS_FIELD_INBOUND_IPPACKET_V4_MAX,
@@ -2124,6 +2170,7 @@ WfpShimClassifyPacket(
                 WfpPacketLayerData,
                 &Data,
                 &ClassifyOut);
+    WfpLeaveDataPath(DataPathRaised, DataPathIrql);
     if (Data.Copy != NULL)
     {
         WfpDereferencePacket(Data.Copy);
@@ -2136,6 +2183,8 @@ NTAPI
 WfpShimClassifyDatagram(
     _In_ const WFP_SHIM_DATAGRAM *Datagram)
 {
+    KIRQL DataPathIrql;
+    BOOLEAN DataPathRaised;
     FWPS_INCOMING_VALUE0 Values[FWPS_FIELD_DATAGRAM_DATA_V4_MAX];
     FWPS_INCOMING_METADATA_VALUES0 Metadata;
     FWPS_CLASSIFY_OUT0 ClassifyOut;
@@ -2220,6 +2269,7 @@ WfpShimClassifyDatagram(
 
     Data.Datagram = Datagram;
     Data.Packet = NULL;
+    DataPathRaised = WfpEnterDataPath(&DataPathIrql);
     WfpClassify(FWPS_LAYER_DATAGRAM_DATA_V4,
                 Values,
                 FWPS_FIELD_DATAGRAM_DATA_V4_MAX,
@@ -2228,6 +2278,7 @@ WfpShimClassifyDatagram(
                 WfpDatagramLayerData,
                 &Data,
                 &ClassifyOut);
+    WfpLeaveDataPath(DataPathRaised, DataPathIrql);
     if (Data.Packet != NULL)
     {
         WfpDereferencePacket(Data.Packet);
