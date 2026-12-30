@@ -10,6 +10,7 @@ extern void func_ColorPreference(void);
 extern void func_DarkMode(void);
 extern void func_DrawThemeParentBackground(void);
 extern void func_DwmCaptionButton(void);
+extern void func_DwmColorizationColor(void);
 extern void func_GetThemeParseErrorInfo(void);
 extern void func_HighContrastTheme(void);
 extern void func_CustomCaptionInset(void);
@@ -42,6 +43,7 @@ const struct test winetest_testlist[] =
     { "DarkMode", func_DarkMode },
     { "DrawThemeParentBackground", func_DrawThemeParentBackground },
     { "DwmCaptionButton", func_DwmCaptionButton },
+    { "DwmColorizationColor", func_DwmColorizationColor },
     { "GetThemeParseErrorInfo", func_GetThemeParseErrorInfo },
     { "HighContrastTheme", func_HighContrastTheme },
     { "CustomCaptionInset", func_CustomCaptionInset },
