@@ -114,8 +114,18 @@ AfdTransferRequestSize(ULONG Code, BOOLEAN Is32Bit)
  * type is the exception: it says what it carries and is stored padded to the
  * size of its type. Callers such as msafd pad the request past the address, so
  * trailing bytes are not an error. */
+/* Tells the transport that names its sockets by a path from every other one. The endpoint
+ * carries the name of the device it was opened on, which is what its address family came to. */
 BOOLEAN
-AfdTransportAddressFits(PTRANSPORT_ADDRESS Address, ULONG Available)
+AfdIsLocalTransport(PAFD_FCB FCB)
+{
+    UNICODE_STRING LocalDevice = RTL_CONSTANT_STRING(AFUNIX_DEVICE_NAME);
+
+    return RtlEqualUnicodeString(&FCB->TdiDeviceName, &LocalDevice, TRUE);
+}
+
+BOOLEAN
+AfdTransportAddressFits(PTRANSPORT_ADDRESS Address, ULONG Available, BOOLEAN LocalTransport)
 {
     ULONG i, Offset, TypeSize;
 
@@ -134,6 +144,13 @@ AfdTransportAddressFits(PTRANSPORT_ADDRESS Address, ULONG Available)
             return FALSE;
         TypeSize = TdiAddressSizeFromType(Entry->AddressType);
         if (i == 0 && !TypeSize)
+            return FALSE;
+        /* The type of the address has to be the type the endpoint's transport serves: the one
+         * that names its sockets by a path takes those addresses and nothing else, and no other
+         * transport takes one of them. Without this a socket of any transport could hand in a
+         * path address, whose type says it is longer than what was given. */
+        if (i == 0 &&
+            ((Entry->AddressType == TDI_ADDRESS_TYPE_UNIX) != (LocalTransport != FALSE)))
             return FALSE;
         /* An address of a variable-length type carries what the caller named and no more, so it
          * may be shorter than the size of its type; it is stored padded to that size, which is

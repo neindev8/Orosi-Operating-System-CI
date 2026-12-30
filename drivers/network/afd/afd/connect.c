@@ -713,7 +713,8 @@ AfdStreamSocketConnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         FIELD_OFFSET(AFD_CONNECT_INFO, RemoteAddress) ||
         !AfdTransportAddressFits(&ConnectReq->RemoteAddress,
                                  IrpSp->Parameters.DeviceIoControl.InputBufferLength -
-                                 FIELD_OFFSET(AFD_CONNECT_INFO, RemoteAddress)))
+                                 FIELD_OFFSET(AFD_CONNECT_INFO, RemoteAddress),
+                                 AfdIsLocalTransport(FCB)))
         return UnlockAndMaybeComplete( FCB, STATUS_INVALID_PARAMETER, Irp,
                                        0 );
 
@@ -882,7 +883,8 @@ AfdStreamSocketSuperConnect(
         FIELD_OFFSET(AFD_SUPER_CONNECT_INFO, RemoteAddress) ||
         !AfdTransportAddressFits(&ConnectReq->RemoteAddress,
                                  IrpSp->Parameters.DeviceIoControl.InputBufferLength -
-                                 FIELD_OFFSET(AFD_SUPER_CONNECT_INFO, RemoteAddress)))
+                                 FIELD_OFFSET(AFD_SUPER_CONNECT_INFO, RemoteAddress),
+                                 AfdIsLocalTransport(FCB)))
         return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
 
     AFD_DbgPrint(MID_TRACE,("Connect request:\n"));

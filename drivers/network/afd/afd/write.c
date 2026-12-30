@@ -882,7 +882,8 @@ AfdPacketSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
     }
 
     if( !AfdTransportAddressFits( (PTRANSPORT_ADDRESS)CapturedAddress,
-                                  SendReq->TdiConnection.RemoteAddressLength ) ) {
+                                  SendReq->TdiConnection.RemoteAddressLength,
+                                  AfdIsLocalTransport( FCB ) ) ) {
         ExFreePoolWithTag( CapturedAddress, TAG_AFD_TRANSPORT_ADDRESS );
         UnlockRequest( Irp, IrpSp );
         return UnlockAndMaybeComplete( FCB, STATUS_INVALID_PARAMETER, Irp, 0 );
