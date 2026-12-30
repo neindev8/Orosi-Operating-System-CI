@@ -17,6 +17,7 @@
 #include <tdi.h>
 #include <tdikrnl.h>
 #include <tcpioctl.h>
+#include <tdiunix.h>
 #define _WINBASE_
 #define _WINDOWS_H
 #define _INC_WINDOWS
@@ -409,7 +410,9 @@ PAFD_WSABUF LockBuffers( PAFD_WSABUF Buf, UINT Count,
                         BOOLEAN Write, BOOLEAN LockAddress,
                         KPROCESSOR_MODE LockMode, BOOLEAN Is32Bit );
 VOID UnlockBuffers( PAFD_WSABUF Buf, UINT Count, BOOL Address );
-BOOLEAN AfdTransportAddressFits(PTRANSPORT_ADDRESS Address, ULONG Available);
+BOOLEAN AfdTransportAddressFits(PTRANSPORT_ADDRESS Address, ULONG Available,
+                                BOOLEAN LocalTransport);
+BOOLEAN AfdIsLocalTransport(PAFD_FCB FCB);
 BOOLEAN AfdIsRecvMsgRequest(PIRP Irp, PIO_STACK_LOCATION IrpSp);
 BOOLEAN AfdLockMessageBuffers(PAFD_WSABUF Buf, UINT Count, PAFD_RECV_MSG_INFO Message, KPROCESSOR_MODE LockMode);
 BOOLEAN SocketAcquireStateLock( PAFD_FCB FCB );

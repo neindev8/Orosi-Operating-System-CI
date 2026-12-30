@@ -58,8 +58,14 @@ BOOLEAN TdiAddressIsVariableLength( UINT AddressType ) {
  * type, so an address that arrived shorter than that is kept padded to it; the bytes the caller
  * did not give are zero, which is what a shorter path means. */
 static UINT TaStoredLengthOfAddress( PTA_ADDRESS Addr ) {
-    UINT TypeSize = TdiAddressSizeFromType( Addr->AddressType );
+    UINT TypeSize;
 
+    /* Only a type whose address is as long as what it names can arrive short; for every other
+     * type the length that arrived is the length of the type, and padding would say nothing. */
+    if( !TdiAddressIsVariableLength( Addr->AddressType ) )
+        return Addr->AddressLength;
+
+    TypeSize = TdiAddressSizeFromType( Addr->AddressType );
     if( TypeSize && Addr->AddressLength < TypeSize )
         return TypeSize;
 
@@ -288,9 +294,25 @@ TdiBuildConnectionInfoInPlace
     NTSTATUS Status = STATUS_SUCCESS;
 
     _SEH2_TRY {
+        /* The room was made for an address of this type, which may be more than the address
+         * itself carries: a path is as long as its characters. Take what the address says it
+         * holds and no more, leave the rest of the room as the zeros it was given, and say the
+         * length of the type, which is what the readers of this information copy. */
+        UINT Carried = TaLengthOfTransportAddress( Address );
+        UINT Room = ConnectionInfo->RemoteAddressLength;
+        PTRANSPORT_ADDRESS Target = (PTRANSPORT_ADDRESS)ConnectionInfo->RemoteAddress;
+        UINT TypeSize;
+
         RtlCopyMemory( ConnectionInfo->RemoteAddress,
                        Address,
-                       ConnectionInfo->RemoteAddressLength );
+                       Carried < Room ? Carried : Room );
+
+        if( Room >= FIELD_OFFSET(TRANSPORT_ADDRESS, Address) + FIELD_OFFSET(TA_ADDRESS, Address) )
+        {
+            TypeSize = TdiAddressSizeFromType( Target->Address[0].AddressType );
+            if( TypeSize && Target->Address[0].AddressLength < TypeSize )
+                Target->Address[0].AddressLength = (USHORT)TypeSize;
+        }
     } _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         Status = _SEH2_GetExceptionCode();
     } _SEH2_END;
