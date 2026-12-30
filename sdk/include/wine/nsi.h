@@ -514,6 +514,11 @@ struct nsiproxy_request_notification
 
 /* Undocumented Nsi api */
 
+/* The NDIS module answers this table with no key at all. Its read-write
+   section is eight bytes and its first UINT is the compartment id; it is
+   asked at the start of nearly every iphlpapi call. */
+#define NSI_NDIS_COMPARTMENT_TABLE         8
+
 #define NSI_PARAM_TYPE_RW      0
 #define NSI_PARAM_TYPE_DYNAMIC 1
 #define NSI_PARAM_TYPE_STATIC  2
