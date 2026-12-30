@@ -47,6 +47,25 @@ UINT TdiAddressSizeFromType( UINT AddressType ) {
     }
 }
 
+BOOLEAN TdiAddressIsVariableLength( UINT AddressType ) {
+    /* A path is as long as the characters in it, and a caller gives only those: a socket of the
+     * local transport is named by a path of up to the length its type allows, and an unnamed one
+     * by no path at all. Every other type here has exactly one length. */
+    return AddressType == TDI_ADDRESS_TYPE_UNIX;
+}
+
+/* The room an entry takes once it is stored. A reader of a stored address copies the size of its
+ * type, so an address that arrived shorter than that is kept padded to it; the bytes the caller
+ * did not give are zero, which is what a shorter path means. */
+static UINT TaStoredLengthOfAddress( PTA_ADDRESS Addr ) {
+    UINT TypeSize = TdiAddressSizeFromType( Addr->AddressType );
+
+    if( TypeSize && Addr->AddressLength < TypeSize )
+        return TypeSize;
+
+    return Addr->AddressLength;
+}
+
 UINT TaLengthOfAddress( PTA_ADDRESS Addr )
 {
     UINT AddrLen = Addr->AddressLength;
@@ -97,19 +116,48 @@ VOID TaCopyTransportAddressInPlace( PTRANSPORT_ADDRESS Target,
 }
 
 PTRANSPORT_ADDRESS TaCopyTransportAddress( PTRANSPORT_ADDRESS OtherAddress ) {
-    UINT AddrLen;
+    UINT Count, i, SrcOffset, DstOffset, AddrLen;
     PTRANSPORT_ADDRESS A;
+    PTA_ADDRESS Src, Dst;
 
-    AddrLen = TaLengthOfTransportAddress( OtherAddress );
-    if (!AddrLen)
+    if( OtherAddress->TAAddressCount < 1 )
         return NULL;
+
+    Count = OtherAddress->TAAddressCount == 2 ? 2 : 1;
+
+    /* What the copy will take: each entry padded to the size of its type */
+    AddrLen = sizeof(ULONG);
+    SrcOffset = 0;
+    for( i = 0; i < Count; i++ ) {
+        Src = (PTA_ADDRESS)((PUCHAR)&OtherAddress->Address[0] + SrcOffset);
+        AddrLen += 2 * sizeof(USHORT) + TaStoredLengthOfAddress( Src );
+        SrcOffset += TaLengthOfAddress( Src );
+    }
 
     A = ExAllocatePoolWithTag(NonPagedPool,
                               AddrLen,
                               TAG_AFD_TRANSPORT_ADDRESS);
 
-    if( A )
-        TaCopyTransportAddressInPlace( A, OtherAddress );
+    if( !A )
+        return NULL;
+
+    RtlZeroMemory( A, AddrLen );
+    A->TAAddressCount = Count;
+
+    SrcOffset = 0;
+    DstOffset = 0;
+    for( i = 0; i < Count; i++ ) {
+        Src = (PTA_ADDRESS)((PUCHAR)&OtherAddress->Address[0] + SrcOffset);
+        Dst = (PTA_ADDRESS)((PUCHAR)&A->Address[0] + DstOffset);
+
+        Dst->AddressType = Src->AddressType;
+        Dst->AddressLength = (USHORT)TaStoredLengthOfAddress( Src );
+        /* Only the bytes the caller gave; the padding stays zero */
+        RtlCopyMemory( Dst->Address, Src->Address, Src->AddressLength );
+
+        SrcOffset += TaLengthOfAddress( Src );
+        DstOffset += 2 * sizeof(USHORT) + Dst->AddressLength;
+    }
 
     return A;
 }
