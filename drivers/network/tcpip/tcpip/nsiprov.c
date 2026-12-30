@@ -40,6 +40,12 @@ typedef struct _OVERLAPPED OVERLAPPED;
 
 static PNSI_PROVIDER TiNsiIfInfo;
 static PNSI_PROVIDER TiNsiIndexLuid;
+static PNSI_PROVIDER TiNsiNdisCompartment;
+
+/* The stack runs one network compartment, the default one. Windows 11 26100
+ * reports this id from the NDIS compartment table and accepts the same value
+ * as the key of the IP compartment table, so both use this constant. */
+#define TI_NSI_DEFAULT_COMPARTMENT_ID 1
 
 static NET_LUID
 TiNsiLuid(
@@ -2483,8 +2489,7 @@ TiNsiCompartmentGetAll(
 
     if (KeySize != sizeof(UINT))
         return STATUS_INVALID_PARAMETER;
-    /* There is one compartment */
-    if (*(const UINT *)Key != 1)
+    if (*(const UINT *)Key != TI_NSI_DEFAULT_COMPARTMENT_ID)
         return STATUS_NOT_FOUND;
     Status = IfInfoIpStats((ULONG)(ULONG_PTR)Context, &Row);
     if (!NT_SUCCESS(Status))
@@ -2825,6 +2830,59 @@ TiNsiDeregisterStats(VOID)
     }
 }
 
+/* The NDIS compartment table. It takes no key and has a single global row
+ * whose only section is eight read-write bytes: the compartment id in the
+ * first four, and four more that read zero on Windows 11 26100. Measurement
+ * there shows it served as a plain byte range rather than as fields, since an
+ * unaligned four-byte slice of it is answered, which the per-field interface
+ * tables refuse. From outside the stack a field holding zero and a field never
+ * written read alike, so the second dword is carried as reserved rather than
+ * given a meaning it may not have. iphlpapi asks this table at the start of
+ * nearly every call, which is why it has to exist before the rest answers. */
+static NTSTATUS NTAPI
+TiNsiNdisCompartmentGetAll(
+    _In_opt_ PVOID Context,
+    _In_ ULONG FirstArg,
+    _In_reads_bytes_(KeySize) const VOID *Key,
+    _In_ ULONG KeySize,
+    _Out_writes_bytes_opt_(sizeof(struct nsi_ndis_cmpt_rw)) PVOID Rw,
+    _Out_writes_bytes_opt_(0) PVOID Dynamic,
+    _Out_writes_bytes_opt_(0) PVOID Static)
+{
+    struct nsi_ndis_cmpt_rw *CmptRw = Rw;
+
+    PAGED_CODE();
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(FirstArg);
+    UNREFERENCED_PARAMETER(Key);
+    UNREFERENCED_PARAMETER(Dynamic);
+    UNREFERENCED_PARAMETER(Static);
+
+    if (KeySize != 0)
+        return STATUS_INVALID_PARAMETER;
+    if (CmptRw != NULL)
+    {
+        CmptRw->compartment_id = TI_NSI_DEFAULT_COMPARTMENT_ID;
+        CmptRw->reserved = 0;
+    }
+    return STATUS_SUCCESS;
+}
+
+static const NSI_PROVIDER_DISPATCH TiNsiNdisCompartmentDispatch =
+{
+    sizeof(NSI_PROVIDER_DISPATCH),
+    { 0, sizeof(struct nsi_ndis_cmpt_rw), 0, 0 },
+    NULL,
+    TiNsiNdisCompartmentGetAll,
+    NULL,
+    NULL,
+    0,
+    /* 26100 refuses the two sections this table does not serve with
+     * ERROR_NOT_SUPPORTED, not with the ERROR_INVALID_PARAMETER the
+     * interface tables use. */
+    STATUS_NOT_SUPPORTED
+};
+
 VOID
 TiNsiRegister(VOID)
 {
@@ -2843,6 +2901,13 @@ TiNsiRegister(VOID)
     {
         TiNsiIndexLuid = NULL;
         DPRINT1("NSI: registering the NDIS INDEX_LUID table failed, status 0x%08lx\n", Status);
+    }
+    Status = NsiRegisterProvider(&NPI_MS_NDIS_MODULEID, NSI_NDIS_COMPARTMENT_TABLE,
+                                 &TiNsiNdisCompartmentDispatch, NULL, &TiNsiNdisCompartment);
+    if (!NT_SUCCESS(Status))
+    {
+        TiNsiNdisCompartment = NULL;
+        DPRINT1("NSI: registering the NDIS COMPARTMENT table failed, status 0x%08lx\n", Status);
     }
     TiNsiRegisterIp6();
     TiNsiRegisterIp4();
@@ -2883,5 +2948,10 @@ TiNsiDeregister(VOID)
     {
         NsiDeregisterProvider(TiNsiIndexLuid);
         TiNsiIndexLuid = NULL;
+    }
+    if (TiNsiNdisCompartment != NULL)
+    {
+        NsiDeregisterProvider(TiNsiNdisCompartment);
+        TiNsiNdisCompartment = NULL;
     }
 }
