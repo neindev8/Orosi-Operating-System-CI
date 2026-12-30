@@ -120,8 +120,34 @@ DrainReceived(
     }
 }
 
+/* accept, but not for ever: a case that never connects must report that, not stop the run */
+static
+SOCKET
+ProbeAcceptWithin(
+    SOCKET Listener,
+    int Seconds)
+{
+    struct timeval Wait;
+    fd_set Ready;
+    int Count;
+
+    FD_ZERO(&Ready);
+    FD_SET(Listener, &Ready);
+    Wait.tv_sec = Seconds;
+    Wait.tv_usec = 0;
+    Count = select(0, &Ready, NULL, NULL, &Wait);
+    if (Count <= 0)
+    {
+        trace("PROBE: nothing to accept after %d s (select returned %d, error %d)\n",
+              Seconds, Count, WSAGetLastError());
+        return INVALID_SOCKET;
+    }
+    return accept(Listener, NULL, NULL);
+}
+
 START_TEST(WfpProbe)
 {
+    /* every line is wanted even when the run is killed on a timeout, so nothing waits in a buffer */
     WFPPROBE_SETUP Setup;
     WSADATA WsaData;
     SOCKET Receiver;
@@ -131,7 +157,10 @@ START_TEST(WfpProbe)
     SOCKET Sender;
     struct sockaddr_in Address;
     DWORD Length;
+    DWORD Timeout;
     int Error;
+
+    setvbuf(stdout, NULL, _IONBF, 0);
 
     if (WSAStartup(MAKEWORD(2, 2), &WsaData) != 0)
     {
@@ -199,7 +228,7 @@ START_TEST(WfpProbe)
             trace("PROBE C: connect returned %d, error %d\n", Error, WSAGetLastError());
             /* accept it, or the backlog still holds it when case D connects and that connect is
                refused before a flow is ever established */
-            Accepted = accept(Listener, NULL, NULL);
+            Accepted = ProbeAcceptWithin(Listener, 20);
             if (Accepted != INVALID_SOCKET)
             {
                 closesocket(Accepted);
@@ -223,10 +252,25 @@ START_TEST(WfpProbe)
         if (Error == 0)
         {
             CHAR Data[16];
-            int Received = recv(Client, Data, sizeof(Data), 0);
+            int Received;
 
-            trace("PROBE D: the connect succeeded; recv returned %d, error %d\n",
-                  Received, WSAGetLastError());
+            /* the abort should end this connection; if it does not, nothing is ever sent on it, so
+               the wait is bounded and the timeout is reported rather than hanging the run */
+            Timeout = 20000;
+            (VOID)setsockopt(Client, SOL_SOCKET, SO_RCVTIMEO, (const char *)&Timeout,
+                             sizeof(Timeout));
+            Received = recv(Client, Data, sizeof(Data), 0);
+            Error = WSAGetLastError();
+            if (Received < 0 && Error == WSAETIMEDOUT)
+            {
+                trace("PROBE D: the connect succeeded and nothing happened to the connection in "
+                      "20 s: the abort did not end it\n");
+            }
+            else
+            {
+                trace("PROBE D: the connect succeeded; recv returned %d, error %d\n",
+                      Received, Error);
+            }
         }
         closesocket(Client);
     }
