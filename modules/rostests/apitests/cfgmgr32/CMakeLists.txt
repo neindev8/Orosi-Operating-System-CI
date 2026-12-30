@@ -1,6 +1,7 @@
 add_executable(cfgmgr32_apitest
     DevGetObjectsContainer.c
     DeviceIdListUser.c
+    OpenDevNodeKey.c
     ReenumerateDevNode.c
     testlist.c)
 
