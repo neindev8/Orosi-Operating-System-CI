@@ -2404,6 +2404,26 @@ PipQueueLeakCheck(
     KeSetTimer(&Check->Timer, DueTime, &Check->Dpc);
 }
 
+/* Give back what the device held; safe to call again once it is released. */
+static
+VOID
+PiReleaseDeviceResources(
+    _In_ PDEVICE_NODE DeviceNode)
+{
+    /* Keep the owner-aware database and RESOURCEMAP in sync. */
+    IopResDbRelease(DeviceNode);
+
+    if (DeviceNode->ResourceList)
+    {
+        ASSERT(DeviceNode->ResourceListTranslated);
+        IopReleaseNewMessageVectors(DeviceNode->ResourceListTranslated, 0);
+        IopReleaseMessageTokens(DeviceNode->ResourceList);
+        DeviceNode->ResourceList->Count = 0;
+        DeviceNode->ResourceListTranslated->Count = 0;
+        IopUpdateControlKeyWithResources(DeviceNode);
+    }
+}
+
 static
 VOID
 NTAPI
@@ -2427,18 +2447,7 @@ IopSendRemoveDevice(IN PDEVICE_OBJECT DeviceObject)
     PiSetDeviceStackRemovePending(DeviceObject, FALSE);
     IopDisableDeviceInterfaces(DeviceNode);
 
-    /* Keep the owner-aware database and RESOURCEMAP in sync. */
-    IopResDbRelease(DeviceNode);
-
-    if (DeviceNode->ResourceList)
-    {
-        ASSERT(DeviceNode->ResourceListTranslated);
-        IopReleaseNewMessageVectors(DeviceNode->ResourceListTranslated, 0);
-        IopReleaseMessageTokens(DeviceNode->ResourceList);
-        DeviceNode->ResourceList->Count = 0;
-        DeviceNode->ResourceListTranslated->Count = 0;
-        IopUpdateControlKeyWithResources(DeviceNode);
-    }
+    PiReleaseDeviceResources(DeviceNode);
 
     PiSetDevNodeState(DeviceNode, DeviceNodeRemoved);
     PiRetryDuplicateInstances();
@@ -2951,6 +2960,8 @@ IopRemoveDevice(PDEVICE_NODE DeviceNode)
         {
             PiNotifyTargetDeviceChange(&GUID_TARGET_DEVICE_REMOVE_COMPLETE, DeviceNode->PhysicalDeviceObject, NULL);
             IopDisableDeviceInterfaces(DeviceNode);
+            /* A device that is gone no longer holds its resources, whatever still has it open */
+            PiReleaseDeviceResources(DeviceNode);
             /* The dock is gone now, whenever its last handle closes. */
             if (DeviceNode->CapabilityFlags & 0x00000008) // CM_DEVCAP_DOCKDEVICE
                 PiNotifyHardwareProfileChange(&GUID_HWPROFILE_CHANGE_COMPLETE);
