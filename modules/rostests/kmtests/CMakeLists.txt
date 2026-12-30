@@ -779,6 +779,7 @@ list(APPEND KMTEST_SOURCE
     wfp/wfp_ip/wfp_ip_user.c
     wfp/wfp_probe/wfp_probe_user.c
     wfp/wfp_opt/wfp_opt_user.c
+    wfp/wfp_send/wfp_send_user.c
     wfp/wfp_tcp/wfp_tcp_user.c
     wfp/wfp_udp/wfp_udp_user.c
     wfp/wfp_user/wfp_user_user.c
