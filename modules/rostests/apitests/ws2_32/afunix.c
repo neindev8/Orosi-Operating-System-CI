@@ -260,7 +260,13 @@ TestShortPathAfterLongPath(void)
     Length = sizeof(Name);
     ok(getpeername(Client, (SOCKADDR *)&Name, &Length) == 0,
        "getpeername failed, error %d\n", WSAGetLastError());
-    ok(!strcmp(Name.sun_path, ShortPath), "getpeername path %s\n", Name.sun_path);
+    /* The length given for this peer counted the characters of the path and not its terminator,
+     * so the name given back is those characters and stops there; the caller is told as much by
+     * the length, which is the one it gave. */
+    ok(Length == ShortLength, "getpeername length %d for a %d byte address\n",
+       Length, ShortLength);
+    ok(!memcmp(Name.sun_path, ShortPath, strlen(ShortPath)),
+       "getpeername path %.*s\n", (int)strlen(ShortPath), Name.sun_path);
 
     if (Server != INVALID_SOCKET)
         closesocket(Server);
@@ -434,7 +440,8 @@ TestTheLengthOfAName(void)
         ZeroMemory(&Name, sizeof(Name));
         ok(getsockname(Listener, (SOCKADDR *)&Name, &Length) == 0,
            "getsockname failed, error %d\n", WSAGetLastError());
-        trace("%s: bound at %d, getsockname says %d\n", Cases[Index].What, Given, Length);
+        ok(Length == (int)(FIELD_OFFSET(SOCKADDR_UN, sun_path) + Characters + 1),
+           "%s: bound at %d, getsockname says %d\n", Cases[Index].What, Given, Length);
 
         Client = socket(AF_UNIX, SOCK_STREAM, 0);
         if (Client == INVALID_SOCKET)
@@ -460,11 +467,12 @@ TestTheLengthOfAName(void)
         ZeroMemory(&Name, sizeof(Name));
         ok(getpeername(Client, (SOCKADDR *)&Name, &Length) == 0,
            "getpeername failed, error %d\n", WSAGetLastError());
-        trace("%s: connected at %d, getpeername says %d\n", Cases[Index].What, Given, Length);
-
-        /* Whatever the length is reported as, the name has to be the path that was given and
-         * has to stay inside what the caller asked for */
-        ok(Length <= (int)sizeof(Name), "getpeername length %d past the address\n", Length);
+        /* The name given back for a peer is the address that was given for it: the same bytes
+         * and the same length, whether that length counted the terminator or not. Windows 11
+         * 26100 answers a length that reaches past the end of the path with those bytes still
+         * in it, which is the same rule. */
+        ok(Length == Given, "%s: connected at %d, getpeername says %d\n",
+           Cases[Index].What, Given, Length);
         ok(!memcmp(Name.sun_path, Path, Characters),
            "getpeername gave the path %.*s\n", (int)Characters, Name.sun_path);
 
