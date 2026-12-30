@@ -126,7 +126,8 @@ AfdBindSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         FIELD_OFFSET(AFD_BIND_DATA, Address) ||
         !AfdTransportAddressFits(&BindReq->Address,
                                  IrpSp->Parameters.DeviceIoControl.InputBufferLength -
-                                 FIELD_OFFSET(AFD_BIND_DATA, Address)))
+                                 FIELD_OFFSET(AFD_BIND_DATA, Address),
+                                 AfdIsLocalTransport(FCB)))
         return UnlockAndMaybeComplete( FCB, STATUS_INVALID_PARAMETER,
                                        Irp, 0 );
 
