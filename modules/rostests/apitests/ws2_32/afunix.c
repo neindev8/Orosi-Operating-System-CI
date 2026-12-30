@@ -182,6 +182,86 @@ TestStream(
     closesocket(Client);
 }
 
+/* A path is as long as its characters, so the transport is given fewer bytes than the room an
+ * address of its type has. What the rest of that room holds is visible here: a socket bound to a
+ * short path must be named by that path alone, with nothing of the longer path that used the same
+ * memory before it, and a connection made to it must carry the same. */
+static void
+TestShortPathAfterLongPath(void)
+{
+    CHAR Temp[MAX_PATH], LongPath[MAX_PATH], ShortPath[MAX_PATH];
+    SOCKADDR_UN Address, Name;
+    SOCKET Listener, Client, Server;
+    int Length, LongLength, ShortLength, Result;
+
+    Length = GetTempPathA(sizeof(Temp), Temp);
+    ok(Length > 0, "GetTempPathA failed, error %lu\n", GetLastError());
+    if (Length <= 0 || Length + 48 >= UNIX_PATH_MAX)
+        return;
+
+    _snprintf(LongPath, sizeof(LongPath), "%safunix_%lu_aaaaaaaaaaaaaaaaaaaaaaaaaaaa.sock",
+              Temp, GetCurrentProcessId());
+    _snprintf(ShortPath, sizeof(ShortPath), "%safunix_%lu_a.sock", Temp, GetCurrentProcessId());
+    DeleteFileA(LongPath);
+    DeleteFileA(ShortPath);
+
+    /* The longer path first, so that its bytes are the ones a short address would carry on */
+    Listener = socket(AF_UNIX, SOCK_STREAM, 0);
+    ok(Listener != INVALID_SOCKET, "socket failed, error %d\n", WSAGetLastError());
+    if (Listener == INVALID_SOCKET)
+        return;
+    LongLength = MakeAddress(&Address, LongPath);
+    ok(bind(Listener, (SOCKADDR *)&Address, LongLength) == 0,
+       "bind of the longer path failed, error %d\n", WSAGetLastError());
+    closesocket(Listener);
+    DeleteFileA(LongPath);
+
+    Listener = socket(AF_UNIX, SOCK_STREAM, 0);
+    ok(Listener != INVALID_SOCKET, "socket failed, error %d\n", WSAGetLastError());
+    if (Listener == INVALID_SOCKET)
+        return;
+    ShortLength = MakeAddress(&Address, ShortPath);
+    ok(bind(Listener, (SOCKADDR *)&Address, ShortLength) == 0,
+       "bind of the shorter path failed, error %d\n", WSAGetLastError());
+
+    ZeroMemory(&Name, sizeof(Name));
+    memset(Name.sun_path, 0x7f, sizeof(Name.sun_path));
+    Length = sizeof(Name);
+    ok(getsockname(Listener, (SOCKADDR *)&Name, &Length) == 0,
+       "getsockname failed, error %d\n", WSAGetLastError());
+    ok(Length == ShortLength + 1, "getsockname length %d for a %d byte address\n",
+       Length, ShortLength);
+    ok(!strcmp(Name.sun_path, ShortPath), "getsockname path %s\n", Name.sun_path);
+    ok(Name.sun_path[strlen(ShortPath)] == '\0', "the path is not ended at its length\n");
+
+    ok(listen(Listener, SOMAXCONN) == 0, "listen failed, error %d\n", WSAGetLastError());
+
+    Client = socket(AF_UNIX, SOCK_STREAM, 0);
+    ok(Client != INVALID_SOCKET, "socket failed, error %d\n", WSAGetLastError());
+    Result = connect(Client, (SOCKADDR *)&Address, ShortLength);
+    ok(Result == 0, "connect to the shorter path failed, error %d\n", WSAGetLastError());
+
+    ZeroMemory(&Name, sizeof(Name));
+    memset(Name.sun_path, 0x7f, sizeof(Name.sun_path));
+    Length = sizeof(Name);
+    Server = accept(Listener, (SOCKADDR *)&Name, &Length);
+    ok(Server != INVALID_SOCKET, "accept failed, error %d\n", WSAGetLastError());
+    ok(Name.sun_family == AF_UNIX, "accept family %u\n", Name.sun_family);
+
+    ZeroMemory(&Name, sizeof(Name));
+    memset(Name.sun_path, 0x7f, sizeof(Name.sun_path));
+    Length = sizeof(Name);
+    ok(getpeername(Client, (SOCKADDR *)&Name, &Length) == 0,
+       "getpeername failed, error %d\n", WSAGetLastError());
+    ok(!strcmp(Name.sun_path, ShortPath), "getpeername path %s\n", Name.sun_path);
+
+    if (Server != INVALID_SOCKET)
+        closesocket(Server);
+    closesocket(Client);
+    closesocket(Listener);
+    DeleteFileA(ShortPath);
+}
+
 START_TEST(afunix)
 {
     WSAPROTOCOL_INFOW Provider;
@@ -189,6 +269,9 @@ START_TEST(afunix)
 
     ok(WSAStartup(MAKEWORD(2, 2), &Data) == 0, "WSAStartup failed\n");
     if (FindAfUnixProvider(&Provider))
+    {
         TestStream(&Provider);
+        TestShortPathAfterLongPath();
+    }
     WSACleanup();
 }
