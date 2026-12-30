@@ -200,6 +200,8 @@ typedef struct _WSSOCKET
    PTCATALOG_ENTRY CatalogEntry;
    BOOLEAN Overlapped;
    BOOLEAN ApiSocket;
+   /* The process let this socket go while a thread was still inside a call on it */
+   BOOLEAN LeftInCall;
    BOOLEAN IsProvider;
 } WSSOCKET, *PWSSOCKET;
 
@@ -803,6 +805,18 @@ WsSockDeleteSockets(IN LPVOID Context,
 VOID
 WSAAPI
 WsSockDereference(IN PWSSOCKET Socket);
+
+BOOLEAN
+WSAAPI
+WsSockDetachFromProcess(IN PWSSOCKET Socket);
+
+LONG
+WSAAPI
+WsSockCountLeftInCalls(VOID);
+
+VOID
+WSAAPI
+WsProcDeleteAfterLastCall(VOID);
 
 PWSSOCKET
 WSAAPI

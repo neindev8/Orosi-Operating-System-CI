@@ -201,16 +201,60 @@ WsSockDelete(IN PWSSOCKET Socket)
     HeapFree(WsSockHeap, 0, Socket);
 }
 
+/* Sockets the process has let go of while a thread is still inside a call on one of them. The
+ * thread that leaves the call frees the socket and takes it off this count; until the count is
+ * zero, nothing such a call may still reach, which is its provider and the catalogs, may be
+ * freed. */
+static LONG WsSocketsLeftInCalls;
+
+LONG
+WSAAPI
+WsSockCountLeftInCalls(VOID)
+{
+    return InterlockedCompareExchange(&WsSocketsLeftInCalls, 0, 0);
+}
+
 VOID
 WSAAPI
 WsSockDereference(IN PWSSOCKET Socket)
 {
+    BOOLEAN LeftInCall = Socket->LeftInCall;
+
     /* Dereference and check if it's now 0 */
     if (!(InterlockedDecrement(&Socket->RefCount)))
     {
         /* We can delete the Provider now */
         WsSockDelete(Socket);
+
+        /* Read before the delete: the socket is gone by now */
+        if (LeftInCall &&
+            InterlockedDecrement(&WsSocketsLeftInCalls) == 0)
+        {
+            /* This thread is leaving the last call the teardown was waiting on */
+            WsProcDeleteAfterLastCall();
+        }
     }
+}
+
+/* Gives up the reference the process holds. TRUE when the socket outlives it, which means a
+ * thread is inside a call on it and holds the reference that is left. */
+BOOLEAN
+WSAAPI
+WsSockDetachFromProcess(IN PWSSOCKET Socket)
+{
+    if (!(InterlockedDecrement(&Socket->RefCount)))
+    {
+        WsSockDelete(Socket);
+        return FALSE;
+    }
+
+    if (!Socket->LeftInCall)
+    {
+        Socket->LeftInCall = TRUE;
+        InterlockedIncrement(&WsSocketsLeftInCalls);
+    }
+
+    return TRUE;
 }
 
 INT
