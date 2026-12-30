@@ -469,9 +469,48 @@ HRESULT WINAPI DwmExtendFrameIntoClientArea(HWND hwnd, const MARGINS* margins)
  */
 HRESULT WINAPI DwmGetColorizationColor(DWORD *colorization, BOOL *opaque_blend)
 {
-    FIXME("(%p, %p) stub\n", colorization, opaque_blend);
+    static const DWORD default_color = 0x2b00223c;
+    DWORD color = 0, balance = 27, size, type;
+    HKEY key;
+    double scale, luma, value;
+    DWORD result = 0;
+    int shift;
 
-    return E_NOTIMPL;
+    TRACE("(%p, %p)\n", colorization, opaque_blend);
+
+    if (!colorization || !opaque_blend)
+        return E_INVALIDARG;
+
+    if (!RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", 0, KEY_QUERY_VALUE, &key))
+    {
+        size = sizeof(color);
+        if (RegQueryValueExW(key, L"ColorizationColor", NULL, &type, (BYTE *)&color, &size) || type != REG_DWORD)
+            color = 0;
+        size = sizeof(balance);
+        if (RegQueryValueExW(key, L"ColorizationColorBalance", NULL, &type, (BYTE *)&balance, &size) || type != REG_DWORD)
+            balance = 27;
+        RegCloseKey(key);
+    }
+
+    *opaque_blend = TRUE;
+    if (balance > 100)
+    {
+        *colorization = default_color;
+        return S_OK;
+    }
+
+    /* Fit to Windows 11 26100 results: alpha is exact, channels within 8. */
+    scale = balance / 100.0;
+    luma = (0.2126 * (BYTE)(color >> 16) + 0.7152 * (BYTE)(color >> 8) + 0.0722 * (BYTE)color) / 255.0;
+    for (shift = 0; shift <= 16; shift += 8)
+    {
+        value = (1.0412 * (BYTE)(color >> shift) + 0.0317 * 255.0 * luma) * scale;
+        value = value < 0.0 ? 0.0 : value > 255.0 ? 255.0 : value;
+        result |= (DWORD)(value + 0.5) << shift;
+    }
+    result |= (DWORD)(balance * 2.55 + 0.5) << 24;
+    *colorization = result;
+    return S_OK;
 }
 
 /**********************************************************************
