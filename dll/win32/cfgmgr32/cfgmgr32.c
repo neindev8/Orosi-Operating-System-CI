@@ -1383,20 +1383,109 @@ static BOOL is_synthesized_property( const DEVPROPKEY *key )
     return FALSE;
 }
 
+/* The registry type a named property is stored as, or REG_NONE when this
+ * function does not know how to write that form. The read side is
+ * query_named_property(): whatever it expects to find is what has to be
+ * written here, or the property is set in one place and looked for in
+ * another. */
+static DWORD named_property_reg_type( DEVPROPTYPE type )
+{
+    switch (type)
+    {
+    case DEVPROP_TYPE_STRING:
+    case DEVPROP_TYPE_SECURITY_DESCRIPTOR_STRING:
+    case DEVPROP_TYPE_GUID:            return REG_SZ;
+    case DEVPROP_TYPE_STRING_LIST:     return REG_MULTI_SZ;
+    case DEVPROP_TYPE_UINT32:
+    case DEVPROP_TYPE_INT32:
+    case DEVPROP_TYPE_NTSTATUS:        return REG_DWORD;
+    default:                           return REG_NONE;
+    }
+}
+
+/* The description of a property that lives under a name of its own rather
+ * than in the Properties tree, or NULL. */
+static const struct property_desc *find_named_property( const DEVPROPKEY *key )
+{
+    UINT i;
+
+    for (i = 0; i < ARRAY_SIZE(device_properties); i++)
+    {
+        if (memcmp( device_properties[i].key, key, sizeof(*key) )) continue;
+        return device_properties[i].name ? &device_properties[i] : NULL;
+    }
+    return NULL;
+}
+
+static LSTATUS set_named_device_property( HKEY device_key, const struct property_desc *desc,
+                                          DEVPROPTYPE type, const BYTE *buffer, ULONG size )
+{
+    DWORD reg_type = named_property_reg_type( type );
+    WCHAR guid_string[39];
+
+    if (type == DEVPROP_TYPE_GUID)
+    {
+        /* Stored as the braced string query_named_property() parses back. */
+        if (size != sizeof(GUID)) return ERROR_INVALID_DATA;
+        swprintf( guid_string, ARRAY_SIZE(guid_string),
+                  L"{%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}",
+                  ((const GUID *)buffer)->Data1, ((const GUID *)buffer)->Data2,
+                  ((const GUID *)buffer)->Data3,
+                  ((const GUID *)buffer)->Data4[0], ((const GUID *)buffer)->Data4[1],
+                  ((const GUID *)buffer)->Data4[2], ((const GUID *)buffer)->Data4[3],
+                  ((const GUID *)buffer)->Data4[4], ((const GUID *)buffer)->Data4[5],
+                  ((const GUID *)buffer)->Data4[6], ((const GUID *)buffer)->Data4[7] );
+        buffer = (const BYTE *)guid_string;
+        size = (ULONG)((wcslen( guid_string ) + 1) * sizeof(WCHAR));
+    }
+
+    return RegSetValueExW( device_key, desc->name, 0, reg_type, buffer, size );
+}
+
 static LSTATUS set_device_property( HKEY root, const struct device *dev, const DEVPROPKEY *key,
                                     DEVPROPTYPE type, const BYTE *buffer, ULONG size )
 {
+    const struct property_desc *named = find_named_property( key );
     WCHAR path[MAX_PATH];
     HKEY device_key, hkey;
     LSTATUS err;
 
     /* The stored form is the one query_property() reads: a key per property
      * under Properties, holding the value in its default entry with the
-     * property type as the registry type. */
-    if ((err = open_device_key( root, dev, KEY_CREATE_SUB_KEY, FALSE, &device_key ))) return err;
+     * property type as the registry type. Properties that have a name of
+     * their own are the exception, because that is where the read side looks
+     * for them: a class written under Properties is a class nothing finds. */
+    if ((err = open_device_key( root, dev, KEY_CREATE_SUB_KEY | KEY_SET_VALUE, FALSE, &device_key )))
+        return err;
+
+    /* A named property whose stored form this code knows goes to its name.
+     * One whose form has not been measured on Windows is stored as any other
+     * property is, under Properties: wrong place, but the same answer the
+     * caller has always had. Refusing it instead would be a new failure where
+     * Windows succeeds, and a device installation that used to carry on
+     * would stop. Which kinds those are, and what Windows stores for them,
+     * is a question of its own. */
+    if (named && type != DEVPROP_TYPE_EMPTY && buffer && type == named->type
+        && named_property_reg_type( type ) != REG_NONE)
+    {
+        err = set_named_device_property( device_key, named, type, buffer, size );
+        RegCloseKey( device_key );
+        return err;
+    }
 
     if (type == DEVPROP_TYPE_EMPTY || !buffer)
     {
+        /* Either home may hold it, so clearing it clears both. */
+        if (named)
+        {
+            err = RegDeleteValueW( device_key, named->name );
+            if (err != ERROR_SUCCESS && err != ERROR_FILE_NOT_FOUND)
+            {
+                RegCloseKey( device_key );
+                return err;
+            }
+        }
+
         /* Deleting the key is how a property stops existing; leaving an empty
          * value behind would read back as a property that is still set. */
         err = RegDeleteTreeW( device_key, propkey_string( key, L"Properties\\", path, ARRAY_SIZE(path) ) );
