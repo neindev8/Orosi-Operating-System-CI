@@ -988,13 +988,17 @@ WfpClassifyIpPacket(
     /* the length is the sender's claim, and a packet carrying 40 bytes may claim 65535. Allocate
        for what is actually there, so a claim costs nothing. */
     NdisQueryPacket(IPPacket->NdisPacket, NULL, NULL, NULL, &Present);
-    if (Present > IPPacket->Position)
+    if (Present <= IPPacket->Position)
     {
-        Present -= IPPacket->Position;
-        if (Length > Present)
-        {
-            Length = Present;
-        }
+        /* nothing is there to classify past this point, so nothing is allocated for it: the packet
+           is left alone, as it is whenever a classification cannot be made */
+        IPPacket->WfpAccepted = TRUE;
+        return TRUE;
+    }
+    Present -= IPPacket->Position;
+    if (Length > Present)
+    {
+        Length = Present;
     }
 
     Buffer = ExAllocatePoolWithTag(NonPagedPoolNx, Length, PACKET_BUFFER_TAG);

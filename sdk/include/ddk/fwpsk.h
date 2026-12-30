@@ -1717,16 +1717,6 @@ typedef struct FWPS_PACKET_LIST_FWP_INFORMATION0_
    unsigned isReinjected:1;
 } FWPS_PACKET_LIST_FWP_INFORMATION0;
 
-/* The direction a query asks about. The documented surface names the direction apart from the kind
-   of information wanted - an IPsec query must be paired with one of these two - so these are the
-   names a driver written against it uses, and FWPS_PACKET_LIST_INFORMATION_QUERY_IPSEC is a third
-   flag of its own, whose value is not known here and so is not defined.
-   See ns/nf-fwpsk-fwpsgetpacketlistsecurityinformation0 on learn.microsoft.com. The two values are
-   fixed by the two already in this header: 0xfffffffd asks for everything inbound and so clears
-   0x00000002, and 0xfffffffe asks for everything outbound and so clears 0x00000001. Measured on
-   Windows 11 26100: either alone is accepted, and the two together are refused. */
-#define FWPS_PACKET_LIST_INFORMATION_QUERY_INBOUND           0x00000001
-#define FWPS_PACKET_LIST_INFORMATION_QUERY_OUTBOUND          0x00000002
 #define FWPS_PACKET_LIST_INFORMATION_QUERY_ALL_INBOUND       0xfffffffd
 
 typedef struct FWPS_PACKET_LIST_INFORMATION0_

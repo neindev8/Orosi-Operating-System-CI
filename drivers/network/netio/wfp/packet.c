@@ -421,12 +421,23 @@ FwpsClassifyOptionSet0(
     return STATUS_SUCCESS;
 }
 
+/* The two query bits whose combination Windows refuses. They are named here and not in the public
+   header on purpose: the two FWPS_PACKET_LIST_INFORMATION_QUERY_ALL_ values this tree carries came
+   from its own declaration of the interface rather than from the kit, so they cannot be used to
+   work out what the single bits are called or what they are worth, and a public name with a wrong
+   value compiles cleanly and then asks Windows-written code the wrong question. What is known is
+   measured: a query carrying either bit alone is accepted, a query carrying both is refused, and
+   bits nothing defines are ignored. Public names pending a reading of the kit's own fwpsk.h.
+   Measured on Windows 11 26100. */
+#define WFP_QUERY_FLAG_FIRST  0x00000001
+#define WFP_QUERY_FLAG_SECOND 0x00000002
+
 /* What the stack knows about a packet list beyond the packet itself. Measured on Windows 11 26100
-   for traffic with no IPsec: the query is accepted with no flags, with the inbound bit and with the
-   outbound bit, and reports eight zero bytes; the two directions together are refused with
-   STATUS_FWP_INVALID_FLAGS, one packet list arriving or departing but not both; and bits the query
-   does not define are ignored rather than refused. This stack has no IPsec at all, so zero is not a
-   placeholder but the answer: nothing in it was secured. The one field it can fill is whether the
+   for traffic with no IPsec: the query is accepted with no flags, with the first bit and with the
+   second, and reports eight zero bytes; the two together are refused with
+   STATUS_FWP_INVALID_FLAGS; and bits the query does not define are ignored rather than
+   refused. This stack has no IPsec at all, so zero is not a placeholder but the answer:
+   nothing in it was secured. The one field it can fill is whether the
    list was injected, which the engine knows from the tag it put on the packet.
    UNMEASURED: that Windows reports a list carrying an injection tag as reinjected. The measurement
    covered traffic that was not injected, where both it and this engine report zero. The field names
@@ -446,10 +457,8 @@ FwpsGetPacketListSecurityInformation0(
     {
         return STATUS_INVALID_PARAMETER;
     }
-    if ((queryFlags & FWPS_PACKET_LIST_INFORMATION_QUERY_INBOUND) != 0 &&
-        (queryFlags & FWPS_PACKET_LIST_INFORMATION_QUERY_OUTBOUND) != 0)
+    if ((queryFlags & WFP_QUERY_FLAG_FIRST) != 0 && (queryFlags & WFP_QUERY_FLAG_SECOND) != 0)
     {
-        /* one packet list arrives or departs; it cannot do both */
         return STATUS_FWP_INVALID_FLAGS;
     }
 
