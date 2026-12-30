@@ -22,6 +22,8 @@ BOOLEAN DxgkSubmitReservationCoreTryAcquireLocked(_Inout_ volatile LONG *ActiveR
 
 BOOLEAN DxgkSubmitReservationCoreReleaseLocked(_Inout_ volatile LONG *ActiveReservations, _Out_ PBOOLEAN SetDrainedEvent)
 {
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+
     if (ActiveReservations == NULL || SetDrainedEvent == NULL)
         return FALSE;
     *SetDrainedEvent = FALSE;
@@ -36,6 +38,7 @@ BOOLEAN DxgkSubmitReservationCoreReleaseLocked(_Inout_ volatile LONG *ActiveRese
 
 BOOLEAN DxgkSubmitReservationCoreIsDrainedLocked(_In_ volatile const LONG *ActiveReservations)
 {
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
     ASSERT(ActiveReservations != NULL);
 
     return ActiveReservations != NULL && *ActiveReservations == 0;
@@ -71,6 +74,8 @@ BOOLEAN DxgkSubmissionAccountingTryPrechargeLocked(_Inout_ PDXGK_SUBMISSION_ACCO
 BOOLEAN DxgkSubmissionAccountingCommitLocked(_Inout_ PDXGK_SUBMISSION_ACCOUNTING Accounting, _Inout_ volatile LONG *DeviceCount, _Inout_ volatile LONG *ProcessCount)
 {
     LONG PreviousState;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
 
     if (Accounting == NULL || DeviceCount == NULL || ProcessCount == NULL)
         return FALSE;
