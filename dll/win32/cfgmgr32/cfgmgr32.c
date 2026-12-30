@@ -2978,7 +2978,14 @@ CONFIGRET WINAPI CM_Open_DevNode_Key_Ex( DEVINST node, REGSAM access, ULONG prof
         WCHAR driver[MAX_PATH];
         DWORD len = sizeof(driver);
 
-        if ((err = open_device_key( HKEY_LOCAL_MACHINE, &dev, open ? access : access | KEY_SET_VALUE,
+        /* The access asked for is the access wanted on the key that comes
+         * back. The node's own key is not that key: this call only reads it
+         * to find out which key to return, and writes it when it has to
+         * allocate one. Asking for the caller's access here made a caller
+         * that wanted to write, and so asked for no read access, unable to
+         * be served at all, because reading the Driver value failed. */
+        if ((err = open_device_key( HKEY_LOCAL_MACHINE, &dev,
+                                    KEY_QUERY_VALUE | (open ? 0 : KEY_SET_VALUE),
                                     open, &dev_key )))
             return map_error( err );
         /* The Driver value names the software key. Without one there is
