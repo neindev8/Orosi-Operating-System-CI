@@ -327,6 +327,14 @@ TestCreateAndClose(VOID)
          */
         /* Removal is asynchronous, so this waits for it rather than
          * asserting once. */
+        /*
+         * What a close leaves behind, measured on Windows 11 26100.1742 and
+         * the same for every CapabilityFlags combination tried, including
+         * RemoveOnRelease: the node stops being in the tree within about
+         * 55 ms, but the registration does not go with it. So a close ends
+         * the device's presence and keeps its record, and the checks below
+         * are entitled to find both of those true.
+         */
         cr = WaitForDeviceGone(ExpectedId, 5000);
         ok(cr == CR_NO_SUCH_DEVNODE,
            "five seconds after SwDeviceClose the device is still present: "
@@ -504,6 +512,30 @@ TestCreateAndClose(VOID)
         ok(cr == CR_SUCCESS,
            "after SwDeviceClose the registration is gone too: "
            "a phantom lookup returned 0x%lx\n", cr);
+
+        /*
+         * And what was in it is still in it. Windows 11 26100.1742, measured
+         * for four CapabilityFlags combinations including RemoveOnRelease,
+         * keeps the key and the properties given at creation, readable
+         * through that phantom devnode. A close that kept the node findable
+         * but lost what it held would be no use to the next creation.
+         */
+        if (cr == CR_SUCCESS)
+        {
+            WCHAR PropValue[64] = { 0 };
+            DEVPROPTYPE PropType = 0;
+            ULONG PropSize = sizeof(PropValue);
+            CONFIGRET crProp;
+
+            crProp = CM_Get_DevNode_PropertyW(DevInst, &TestPropertyKey, &PropType,
+                                              (PBYTE)PropValue, &PropSize, 0);
+            ok(crProp == CR_SUCCESS,
+               "the property set at creation did not survive the close: 0x%lx\n",
+               crProp);
+            if (crProp == CR_SUCCESS)
+                ok(!wcscmp(PropValue, TEST_PROPERTY_VALUE),
+                   "the property read back as '%S' after the close\n", PropValue);
+        }
 
         /*
          * And the id can be used again, which is the point of keeping the
