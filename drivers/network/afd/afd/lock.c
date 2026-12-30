@@ -107,13 +107,6 @@ AfdTransferRequestSize(ULONG Code, BOOLEAN Is32Bit)
 }
 
 
-/* TRUE when the transport address entries of Available bytes all fit inside
- * the buffer: one or two entries, each header and address inside the buffer,
- * and the first entry a real address of its type, since the connection-info
- * helpers copy it by the canonical type size. An address of a variable-length
- * type is the exception: it says what it carries and is stored padded to the
- * size of its type. Callers such as msafd pad the request past the address, so
- * trailing bytes are not an error. */
 /* Tells the transport that names its sockets by a path from every other one. The endpoint
  * carries the name of the device it was opened on, which is what its address family came to. */
 BOOLEAN
@@ -124,6 +117,13 @@ AfdIsLocalTransport(PAFD_FCB FCB)
     return RtlEqualUnicodeString(&FCB->TdiDeviceName, &LocalDevice, TRUE);
 }
 
+/* TRUE when the transport address entries of Available bytes all fit inside
+ * the buffer: one or two entries, each header and address inside the buffer,
+ * and the first entry a real address of its type, since the connection-info
+ * helpers copy it by the canonical type size. An address of a variable-length
+ * type is the exception: it says what it carries and is stored padded to the
+ * size of its type. Callers such as msafd pad the request past the address, so
+ * trailing bytes are not an error. */
 BOOLEAN
 AfdTransportAddressFits(PTRANSPORT_ADDRESS Address, ULONG Available, BOOLEAN LocalTransport)
 {
@@ -133,6 +133,13 @@ AfdTransportAddressFits(PTRANSPORT_ADDRESS Address, ULONG Available, BOOLEAN Loc
         return FALSE;
 
     if (Address->TAAddressCount < 1 || Address->TAAddressCount > 2)
+        return FALSE;
+
+    /* A socket named by a path is named by one path. A second entry after a path shorter than
+     * the size of its type is folded into the path when the first entry's length is raised to
+     * that size, and a reader walking the result by TaLengthOfTransportAddress then looks for a
+     * second header past the end of the room that was made for one entry. */
+    if (LocalTransport && Address->TAAddressCount != 1)
         return FALSE;
 
     Offset = FIELD_OFFSET(TRANSPORT_ADDRESS, Address);

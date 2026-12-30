@@ -311,7 +311,12 @@ TdiBuildConnectionInfoInPlace
         {
             TypeSize = TdiAddressSizeFromType( Target->Address[0].AddressType );
             if( TypeSize && Target->Address[0].AddressLength < TypeSize )
+            {
                 Target->Address[0].AddressLength = (USHORT)TypeSize;
+                /* What followed the first entry is inside it now, so there is one entry: a
+                 * reader that walks this by the lengths must not look for a second header. */
+                Target->TAAddressCount = 1;
+            }
         }
     } _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         Status = _SEH2_GetExceptionCode();
