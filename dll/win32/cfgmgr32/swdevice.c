@@ -100,12 +100,6 @@ SwpConfigRetToHResult(
     }
 }
 
-/* cfgmgr32's own, in cfgmgr.c: takes a devnode out of the root bus's list
- * without touching its registry keys. Not exported and in no header, since
- * nothing outside this dll has any business ending a device's presence
- * without uninstalling it. */
-CONFIGRET WINAPI CmpDeregisterDevNode(_In_ DEVINST dnDevInst);
-
 /*
  * @implemented
  */
