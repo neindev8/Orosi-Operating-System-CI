@@ -31,7 +31,8 @@ typedef struct _ACCENT_COLOR
     DWORD Prevalence;                   /* 0, 1 or ACCENT_PREVALENCE_KEEP */
 } ACCENT_COLOR;
 
-/* Measured palettes (Windows 11 26100) for the two accents with data. */
+/* Measured palettes (Windows 11 26100): 0078D4 and E81123 in win11-26100-run1.txt, FF0000 in
+ * win11-26100-ramp2-ff0000.txt. */
 static const BYTE AccentBluePalette[ACCENT_PALETTE_SIZE] =
 {
     0x99, 0xEB, 0xFF, 0x00, 0x4C, 0xC2, 0xFF, 0x00, 0x00, 0x91, 0xF8, 0x00, 0x00, 0x78, 0xD4, 0x00,
@@ -43,13 +44,21 @@ static const BYTE AccentRedPalette[ACCENT_PALETTE_SIZE] =
     0xD2, 0x0E, 0x1E, 0x00, 0x9E, 0x09, 0x12, 0x00, 0x6F, 0x03, 0x06, 0x00, 0x69, 0x79, 0x7E, 0x00,
 };
 
+static const BYTE AccentPureRedPalette[ACCENT_PALETTE_SIZE] =
+{
+    0xFF, 0x92, 0x67, 0x00, 0xFF, 0x65, 0x45, 0x00, 0xFF, 0x15, 0x0B, 0x00, 0xF4, 0x00, 0x00, 0x00,
+    0xD2, 0x00, 0x00, 0x00, 0xA8, 0x00, 0x00, 0x00, 0x77, 0x00, 0x00, 0x00, 0x88, 0x17, 0x98, 0x00,
+};
+
 static __inline BYTE
 AccentMix(BYTE From, BYTE To, UINT Percent)
 {
     return (BYTE)((From * (100 - Percent) + To * Percent + 50) / 100);
 }
 
-/* Entry 3 is the accent; the others are mixes until more colours are measured. */
+/* Entry 3 is the accent. For an unmeasured colour entries 0-2 and 4-6 are mixes and entry 7 is borrowed from the
+ * blue palette; Windows varies entry 7 per colour (F7630C blue, 69797E red, 881798 pure red). Placeholder until
+ * the ramp is measured. */
 static __inline void
 AccentColorDerivePalette(COLORREF Accent, BYTE Palette[ACCENT_PALETTE_SIZE])
 {
@@ -65,6 +74,11 @@ AccentColorDerivePalette(COLORREF Accent, BYTE Palette[ACCENT_PALETTE_SIZE])
     if (Accent == RGB(0xE8, 0x11, 0x23))
     {
         CopyMemory(Palette, AccentRedPalette, ACCENT_PALETTE_SIZE);
+        return;
+    }
+    if (Accent == RGB(0xFF, 0x00, 0x00))
+    {
+        CopyMemory(Palette, AccentPureRedPalette, ACCENT_PALETTE_SIZE);
         return;
     }
     ZeroMemory(Palette, ACCENT_PALETTE_SIZE);
