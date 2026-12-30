@@ -2814,6 +2814,22 @@ PiSurpriseRemoveChildDevices(PDEVICE_NODE ParentDeviceNode)
 }
 
 static
+VOID
+PiDiagStack(
+    _In_ PCSTR Tag,
+    _In_ PDEVICE_OBJECT PhysicalDeviceObject)
+{
+    PDEVICE_OBJECT Device;
+
+    for (Device = PhysicalDeviceObject; Device != NULL; Device = Device->AttachedDevice)
+    {
+        DPRINT1("PNPDIAG %s: DO %p driver %wZ refs %lu\n", Tag, Device,
+                Device->DriverObject ? &Device->DriverObject->DriverName : NULL,
+                (ULONG)Device->ReferenceCount);
+    }
+}
+
+static
 BOOLEAN
 PiDeviceStackIsOpen(
     _In_ PDEVICE_OBJECT PhysicalDeviceObject)
@@ -2904,8 +2920,12 @@ PiCloseRemovedDevice(
         DeviceNode->Child != NULL ||
         PiDeviceStackIsOpen(DeviceNode->PhysicalDeviceObject))
     {
+        DPRINT1("PNPDIAG close-wait %wZ state %d child %p\n", &DeviceNode->InstancePath,
+                (int)DeviceNode->State, DeviceNode->Child);
+        PiDiagStack("close-wait", DeviceNode->PhysicalDeviceObject);
         return;
     }
+    DPRINT1("PNPDIAG closing %wZ\n", &DeviceNode->InstancePath);
 
     if (Parent != NULL && Parent->State == DeviceNodeRemovePendingCloses)
         PiUnlinkDevNode(DeviceNode);
@@ -2943,6 +2963,8 @@ IopRemoveDevice(PDEVICE_NODE DeviceNode)
 
     Status = IopPrepareDeviceForRemoval(DeviceNode->PhysicalDeviceObject, surpriseRemoval);
 
+    DPRINT1("PNPDIAG IopRemoveDevice %wZ surprise %d prep 0x%08lx state %d\n", &DeviceNode->InstancePath,
+            (int)surpriseRemoval, Status, (int)DeviceNode->State);
     if (surpriseRemoval)
     {
         IopSendSurpriseRemoval(DeviceNode->PhysicalDeviceObject);
@@ -3231,6 +3253,7 @@ PipQueryAndRemoveDevice(
         }
         if (PiWaitForStackClose(Entry->DeviceObject))
         {
+            PiDiagStack("veto-open", Entry->DeviceObject);
             Status = PipSetRemovalVeto(RemoveData, Node, PNP_VetoOutstandingOpen);
             goto Cancel;
         }
