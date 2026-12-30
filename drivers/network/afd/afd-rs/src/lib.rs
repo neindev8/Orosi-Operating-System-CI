@@ -23,9 +23,13 @@ const AF_INET6: u16 = 23;
 const SOCKADDR_IN_LENGTH: u32 = 16;
 const SOCKADDR_IN6_LENGTH: u32 = 28;
 
-/// What the TDI address of each family is, laid out for its own alignment.
-const TDI_ADDRESS_LENGTH_IP: u16 = 16;
-const TDI_ADDRESS_LENGTH_IP6: u16 = 28;
+/// What the TDI address of each family is. The header that declares these packs them, so an
+/// address of IPv4 is a port, an address and eight bytes that are not sent, which is fourteen,
+/// and one of IPv6 is a port, a flow label, an address and a scope, which is twenty-six. Those
+/// are the lengths every other caller in this tree puts in a transport address, and the C side
+/// asserts them against the header itself.
+const TDI_ADDRESS_LENGTH_IP: u16 = 14;
+const TDI_ADDRESS_LENGTH_IP6: u16 = 26;
 
 /// The fixed part of a transport address: the count, then the length and type of its one address.
 const TRANSPORT_ADDRESS_HEADER: u32 = 8;
@@ -186,10 +190,34 @@ mod tests {
             AfdSockaddrToTdiAddress(src.as_ptr(), 16, dst.as_mut_ptr(), 64, &mut len as *mut u32)
         };
         assert_eq!(status, AFD_ADDRESS_OK);
-        assert_eq!(len, 24);
-        assert_eq!(&dst[0..8], &[1, 0, 0, 0, 16, 0, 2, 0]);
+        assert_eq!(len, 22);
+        assert_eq!(&dst[0..8], &[1, 0, 0, 0, 14, 0, 2, 0]);
         assert_eq!(&dst[8..14], &[(24700u16 >> 8) as u8, (24700u16 & 0xff) as u8, 127, 0, 0, 1]);
-        assert_eq!(&dst[14..24], &[0u8; 10]);
+        assert_eq!(&dst[14..22], &[0u8; 8]);
+    }
+
+    #[test]
+    fn the_length_an_address_carries_is_the_packed_one() {
+        let mut out = [0u8; 64];
+        let mut len: u32 = 0;
+
+        let four = sockaddr_in(80, [10, 0, 2, 2]);
+        assert_eq!(
+            unsafe { AfdSockaddrToTdiAddress(four.as_ptr(), 16, out.as_mut_ptr(), 64, &mut len) },
+            AFD_ADDRESS_OK
+        );
+        assert_eq!(len, 22, "eight bytes of header and fourteen of address");
+        assert_eq!(u16::from_le_bytes([out[4], out[5]]), 14, "the length field");
+        assert_eq!(u16::from_le_bytes([out[6], out[7]]), AF_INET, "the type field");
+
+        let mut six = [0u8; 28];
+        six[0] = AF_INET6 as u8;
+        assert_eq!(
+            unsafe { AfdSockaddrToTdiAddress(six.as_ptr(), 28, out.as_mut_ptr(), 64, &mut len) },
+            AFD_ADDRESS_OK
+        );
+        assert_eq!(len, 34, "eight bytes of header and twenty-six of address");
+        assert_eq!(u16::from_le_bytes([out[4], out[5]]), 26, "the length field");
     }
 
     #[test]
@@ -201,7 +229,8 @@ mod tests {
             AfdSockaddrToTdiAddress(src.as_ptr(), 24, dst.as_mut_ptr(), 64, &mut len as *mut u32)
         };
         assert_eq!(status, AFD_ADDRESS_OK);
-        assert_eq!(len, 24);
+        /* the length of the address does not grow with the sockaddr it came from */
+        assert_eq!(len, 22);
     }
 
     #[test]

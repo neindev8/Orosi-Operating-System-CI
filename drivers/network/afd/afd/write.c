@@ -811,6 +811,13 @@ AfdConnectedSocketWriteData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
 #define AFD_ADDRESS_TOO_SMALL 2
 #define AFD_TDI_ADDRESS_MAX   64
 
+/* The lengths the crate writes into a transport address are the ones this tree declares, which
+ * are packed. If a header ever stops packing them, the crate is wrong and this build stops. */
+C_ASSERT(TDI_ADDRESS_LENGTH_IP == 14);
+C_ASSERT(TDI_ADDRESS_LENGTH_IP6 == 26);
+C_ASSERT(sizeof(TDI_ADDRESS_IP) == TDI_ADDRESS_LENGTH_IP);
+C_ASSERT(sizeof(TDI_ADDRESS_IP6) == TDI_ADDRESS_LENGTH_IP6);
+
 INT __cdecl AfdSockaddrToTdiAddress(const UCHAR *Source,
                                     ULONG SourceLength,
                                     UCHAR *Destination,
