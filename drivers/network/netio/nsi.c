@@ -592,6 +592,21 @@ NsiGetAllParametersKm(
     return Status;
 }
 
+/* A table that does not serve a section does not refuse it the same way in
+ * every table. Measurement on Windows 11 26100 has the NDIS compartment table
+ * answering STATUS_NOT_SUPPORTED for its dynamic and static sections, while the
+ * interface tables answer STATUS_INVALID_PARAMETER for a section they lack. So
+ * the status belongs to the table, and a provider that says nothing keeps the
+ * one the framework used before this field existed. */
+static NTSTATUS
+NsiAbsentSectionStatus(
+    _In_ const NSI_PROVIDER *Provider)
+{
+    if (Provider->Dispatch.AbsentSectionStatus != STATUS_SUCCESS)
+        return Provider->Dispatch.AbsentSectionStatus;
+    return STATUS_INVALID_PARAMETER;
+}
+
 static NTSTATUS
 NsiGetParameterFromRow(
     _In_ PNSI_PROVIDER Provider,
@@ -615,7 +630,9 @@ NsiGetParameterFromRow(
         case NSI_PARAM_STATIC: SectionSize = Own->Static; break;
         default: return STATUS_INVALID_PARAMETER;
     }
-    if (SectionSize == 0 || DataOffset > SectionSize || DataSize > SectionSize - DataOffset)
+    if (SectionSize == 0)
+        return NsiAbsentSectionStatus(Provider);
+    if (DataOffset > SectionSize || DataSize > SectionSize - DataOffset)
         return STATUS_INVALID_PARAMETER;
     Row = ExAllocatePoolWithTag(NonPagedPool, SectionSize, TAG_NSI);
     if (Row == NULL)
@@ -825,9 +842,17 @@ NsiCacheRead(
             case NSI_PARAM_RW: SectionSize = Own->Rw; break;
             case NSI_PARAM_DYNAMIC: SectionSize = Own->Dynamic; break;
             case NSI_PARAM_STATIC: SectionSize = Own->Static; break;
-            default: SectionSize = 0; break;
+            default:
+                NsiDereferenceProvider(Provider);
+                return STATUS_INVALID_PARAMETER;
         }
-        if (SectionSize == 0 || DataOffset > SectionSize || DataSize > SectionSize - DataOffset)
+        if (SectionSize == 0)
+        {
+            Status = NsiAbsentSectionStatus(Provider);
+            NsiDereferenceProvider(Provider);
+            return Status;
+        }
+        if (DataOffset > SectionSize || DataSize > SectionSize - DataOffset)
         {
             NsiDereferenceProvider(Provider);
             return STATUS_INVALID_PARAMETER;
