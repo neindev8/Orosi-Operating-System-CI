@@ -1,12 +1,14 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_disconnect(void);
 extern void func_poll(void);
 extern void func_send(void);
 extern void func_windowsize(void);
 
 const struct test winetest_testlist[] =
 {
+    { "disconnect", func_disconnect },
     { "poll", func_poll },
     { "send", func_send },
     { "windowsize", func_windowsize },
