@@ -28,14 +28,33 @@ typedef struct _SW_DEVICE_HANDLE
     DEVINST DevInst;
     SW_DEVICE_LIFETIME Lifetime;
     WCHAR InstanceId[MAX_DEVICE_ID_LEN];
-    /* The creation callback runs on another thread, so closing the handle
-     * has to wait for it: the callback is given this handle, and freeing it
-     * underneath a call that is still running would be worse than waiting. */
-    HANDLE CallbackDone;
+    /*
+     * The creation callback runs on another thread and is given this handle,
+     * so the handle outlives whichever of the two finishes first: the caller
+     * holds one count and the callback thread another, and the last to let
+     * go frees it. Waiting for the callback instead would hang a caller that
+     * closes from inside it, which is an ordinary thing to do on a failed
+     * creation - the close would be on the callback thread, waiting for the
+     * call it is inside.
+     */
+    LONG ReferenceCount;
     SW_DEVICE_CREATE_CALLBACK Callback;
     PVOID CallbackContext;
     HRESULT CreateResult;
 } SW_DEVICE_HANDLE, *PSW_DEVICE_HANDLE;
+
+/* Lets go of one count and frees the handle with the last of them. */
+static
+VOID
+SwpReleaseDevice(
+    _In_ PSW_DEVICE_HANDLE Device)
+{
+    if (InterlockedDecrement(&Device->ReferenceCount) == 0)
+        /* If the callback thread is still running, its own count keeps the
+     * handle alive until it returns - including when this close is that
+     * callback. */
+    SwpReleaseDevice(Device);
+}
 
 static
 DWORD
@@ -47,7 +66,10 @@ SwpCreationCallbackThread(
 
     Device->Callback((HSWDEVICE)Device, Device->CreateResult,
                      Device->CallbackContext, Device->InstanceId);
-    SetEvent(Device->CallbackDone);
+
+    /* The callback may have closed the handle; this count is what kept it
+     * alive for the call above. */
+    SwpReleaseDevice(Device);
     return 0;
 }
 
@@ -176,12 +198,9 @@ SwDeviceCreate(
     if (Device == NULL)
         return E_OUTOFMEMORY;
 
-    Device->CallbackDone = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (Device->CallbackDone == NULL)
-    {
-        HeapFree(GetProcessHeap(), 0, Device);
-        return HRESULT_FROM_WIN32(GetLastError());
-    }
+    /* The caller's own count. The callback thread takes a second one when
+     * it is queued. */
+    Device->ReferenceCount = 1;
 
     /*
      * Not created as a phantom: closing a handle leaves the registration
@@ -194,7 +213,6 @@ SwDeviceCreate(
                             CM_CREATE_DEVNODE_NORMAL);
     if (cr != CR_SUCCESS)
     {
-        CloseHandle(Device->CallbackDone);
         HeapFree(GetProcessHeap(), 0, Device);
         return SwpConfigRetToHResult(cr);
     }
@@ -209,7 +227,6 @@ SwDeviceCreate(
     {
         hr = SwpConfigRetToHResult(cr);
         CM_Uninstall_DevNode(DevInst, 0);
-        CloseHandle(Device->CallbackDone);
         HeapFree(GetProcessHeap(), 0, Device);
         return hr;
     }
@@ -270,7 +287,6 @@ SwDeviceCreate(
             WARN("property %lu of %lu was refused: 0x%lx\n", Index, cPropertyCount, cr);
             hr = SwpConfigRetToHResult(cr);
             CM_Uninstall_DevNode(DevInst, 0);
-            CloseHandle(Device->CallbackDone);
             HeapFree(GetProcessHeap(), 0, Device);
             return hr;
         }
@@ -320,6 +336,11 @@ SwDeviceCreate(
      * take it again in the callback, which a callback made from inside the
      * call would deadlock.
      */
+    /* The thread's own count, taken before it can run: once queued, the work
+     * item may be inside the callback before this call returns, and the
+     * callback may close the handle. */
+    InterlockedIncrement(&Device->ReferenceCount);
+
     if (!QueueUserWorkItem(SwpCreationCallbackThread, Device, WT_EXECUTEDEFAULT))
     {
         /* Nothing will report the device if the callback cannot be queued,
@@ -328,8 +349,10 @@ SwDeviceCreate(
              debugstr_w(InstanceId));
         *phSwDevice = NULL;
         CM_Uninstall_DevNode(DevInst, 0);
-        CloseHandle(Device->CallbackDone);
-        HeapFree(GetProcessHeap(), 0, Device);
+        /* Nothing was queued, so the count taken for it goes back, and the
+         * caller's with it: it never received the handle. */
+        InterlockedDecrement(&Device->ReferenceCount);
+        SwpReleaseDevice(Device);
         return HRESULT_FROM_WIN32(GetLastError());
     }
 
@@ -355,14 +378,6 @@ SwDeviceClose(
 
     Device->Signature = 0;
 
-    /* The callback was handed this handle; it must finish with it before the
-     * handle goes away. */
-    if (Device->CallbackDone != NULL)
-    {
-        WaitForSingleObject(Device->CallbackDone, INFINITE);
-        CloseHandle(Device->CallbackDone);
-        Device->CallbackDone = NULL;
-    }
 
     /*
      * The default lifetime ties the device to this handle, so closing it
