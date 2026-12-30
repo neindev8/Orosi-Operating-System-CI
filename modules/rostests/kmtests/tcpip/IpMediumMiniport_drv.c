@@ -40,6 +40,10 @@ typedef struct _IPMEDIUM_ADAPTER
     NDIS_SPIN_LOCK Lock;
     volatile LONG SendsInFlight;
 
+    /* Declared once in MiniportInitializeEx and kept, so that the pointers
+       handed to NDIS stay valid however NDIS chooses to hold them. */
+    NDIS_OFFLOAD Offload;
+
     IPMEDIUM_STATE State;
     IPMEDIUM_OID_RECORD Oids[IPMEDIUM_MAX_OID_RECORDS];
     IPMEDIUM_SEND_RECORD Sends[IPMEDIUM_MAX_SEND_RECORDS];
@@ -135,6 +139,7 @@ IpMediumInitialize(
 {
     NDIS_MINIPORT_ADAPTER_REGISTRATION_ATTRIBUTES Registration;
     NDIS_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES General;
+    NDIS_MINIPORT_ADAPTER_OFFLOAD_ATTRIBUTES OffloadAttributes;
     NET_BUFFER_LIST_POOL_PARAMETERS PoolParameters;
     NDIS_CONFIGURATION_OBJECT ConfigurationObject;
     NDIS_HANDLE Configuration = NULL;
@@ -178,6 +183,7 @@ IpMediumInitialize(
     Adapter->State.ConfiguredMtu = IPMEDIUM_DEFAULT_MTU;
     Adapter->State.ConfiguredReportFrameType = IPMEDIUM_DEFAULT_REPORT_TYPE;
     Adapter->State.ConfiguredFailLookahead = IPMEDIUM_DEFAULT_FAIL_LOOKAHEAD;
+    Adapter->State.ConfiguredTxChecksum = IPMEDIUM_DEFAULT_TX_CHECKSUM;
     if (NdisOpenConfigurationEx(&ConfigurationObject, &Configuration) == NDIS_STATUS_SUCCESS)
     {
         Adapter->State.ConfiguredMtu =
@@ -186,6 +192,8 @@ IpMediumInitialize(
             IpMediumReadParameter(Configuration, L"TestReportFrameType", IPMEDIUM_DEFAULT_REPORT_TYPE);
         Adapter->State.ConfiguredFailLookahead =
             IpMediumReadParameter(Configuration, L"TestFailLookahead", IPMEDIUM_DEFAULT_FAIL_LOOKAHEAD);
+        Adapter->State.ConfiguredTxChecksum =
+            IpMediumReadParameter(Configuration, L"TestTxChecksum", IPMEDIUM_DEFAULT_TX_CHECKSUM);
         NdisCloseConfiguration(Configuration);
     }
 
@@ -236,6 +244,46 @@ IpMediumInitialize(
     Adapter->State.RegisteredMediaConnectState = General.MediaConnectState;
     if (Status != NDIS_STATUS_SUCCESS)
         goto Failed;
+
+    /* What this NIC says it will compute for the protocol above it. The
+       default configuration and the hardware capability are the same object
+       here: nothing turns an item off at run time, so the two can never
+       disagree and a case cannot pass by reading the wrong one.
+       TCP and UDP are offered; the IP header checksum deliberately is not.
+       An implementation that hands the whole frame to the NIC the moment any
+       item is offered would then leave the IP header unchecksummed, and this
+       is the declaration that catches it. */
+    if (Adapter->State.ConfiguredTxChecksum)
+    {
+        Adapter->Offload.Header.Type = NDIS_OBJECT_TYPE_OFFLOAD;
+        Adapter->Offload.Header.Revision = NDIS_OFFLOAD_REVISION_1;
+        Adapter->Offload.Header.Size = NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_1;
+        /* No link layer in front of the datagram, so no encapsulation. */
+        Adapter->Offload.Checksum.IPv4Transmit.Encapsulation = NDIS_ENCAPSULATION_NULL;
+        Adapter->Offload.Checksum.IPv4Transmit.IpOptionsSupported = NDIS_OFFLOAD_SUPPORTED;
+        Adapter->Offload.Checksum.IPv4Transmit.TcpOptionsSupported = NDIS_OFFLOAD_SUPPORTED;
+        Adapter->Offload.Checksum.IPv4Transmit.TcpChecksum = NDIS_OFFLOAD_SUPPORTED;
+        Adapter->Offload.Checksum.IPv4Transmit.UdpChecksum = NDIS_OFFLOAD_SUPPORTED;
+        Adapter->Offload.Checksum.IPv4Transmit.IpChecksum = NDIS_OFFLOAD_NOT_SUPPORTED;
+
+        RtlZeroMemory(&OffloadAttributes, sizeof(OffloadAttributes));
+        OffloadAttributes.Header.Type =
+            NDIS_OBJECT_TYPE_MINIPORT_ADAPTER_OFFLOAD_ATTRIBUTES;
+        OffloadAttributes.Header.Revision =
+            NDIS_MINIPORT_ADAPTER_OFFLOAD_ATTRIBUTES_REVISION_1;
+        OffloadAttributes.Header.Size =
+            NDIS_SIZEOF_MINIPORT_ADAPTER_OFFLOAD_ATTRIBUTES_REVISION_1;
+        OffloadAttributes.DefaultOffloadConfiguration = &Adapter->Offload;
+        OffloadAttributes.HardwareOffloadCapabilities = &Adapter->Offload;
+
+        Adapter->State.RegisteredOffloadStatus =
+            NdisMSetMiniportAttributes(MiniportAdapterHandle,
+                (PNDIS_MINIPORT_ADAPTER_ATTRIBUTES)&OffloadAttributes);
+        Adapter->State.RegisteredTxChecksumDeclared = 1;
+        /* A miniport that cannot declare its offload is still a working
+           miniport, so this does not fail initialization: the test reads
+           the status and says what happened. */
+    }
 
     RtlZeroMemory(&PoolParameters, sizeof(PoolParameters));
     PoolParameters.Header.Type = NDIS_OBJECT_TYPE_DEFAULT;
@@ -421,6 +469,51 @@ IpMediumOidRequest(
                 case OID_GEN_RCV_NO_BUFFER:
                     Value = 0;
                     break;
+                case OID_GEN_STATISTICS:
+                {
+                    /* Mandatory for an NDIS 6 miniport, and a struct rather
+                       than a counter, so it cannot go through the path
+                       below. Refusing it is what stopped Windows 11 binding
+                       IP to this adapter: measured on 26100, the protocol
+                       asked three times, was refused each time, then set no
+                       packet filter and created no IP interface. Every
+                       counter reads zero and SupportedStatistics says so,
+                       which is honest for an adapter that carries only what
+                       a test puts through it and whose frames the test
+                       counts for itself. */
+                    NDIS_STATISTICS_INFO Statistics;
+
+                    if (Length < NDIS_SIZEOF_STATISTICS_INFO_REVISION_1)
+                    {
+                        OidRequest->DATA.QUERY_INFORMATION.BytesNeeded =
+                            NDIS_SIZEOF_STATISTICS_INFO_REVISION_1;
+                        IpMediumRecordOid(Adapter, Oid, OidRequest->RequestType, NULL,
+                                          Length, NDIS_STATUS_BUFFER_TOO_SHORT);
+                        return NDIS_STATUS_BUFFER_TOO_SHORT;
+                    }
+
+                    NdisZeroMemory(&Statistics, sizeof(Statistics));
+                    Statistics.Header.Type = NDIS_OBJECT_TYPE_DEFAULT;
+                    Statistics.Header.Revision = NDIS_STATISTICS_INFO_REVISION_1;
+                    Statistics.Header.Size = NDIS_SIZEOF_STATISTICS_INFO_REVISION_1;
+                    Statistics.SupportedStatistics =
+                        NDIS_STATISTICS_FLAGS_VALID_DIRECTED_FRAMES_RCV |
+                        NDIS_STATISTICS_FLAGS_VALID_BYTES_RCV |
+                        NDIS_STATISTICS_FLAGS_VALID_RCV_DISCARDS |
+                        NDIS_STATISTICS_FLAGS_VALID_RCV_ERROR |
+                        NDIS_STATISTICS_FLAGS_VALID_DIRECTED_FRAMES_XMIT |
+                        NDIS_STATISTICS_FLAGS_VALID_BYTES_XMIT |
+                        NDIS_STATISTICS_FLAGS_VALID_XMIT_ERROR |
+                        NDIS_STATISTICS_FLAGS_VALID_XMIT_DISCARDS;
+
+                    NdisMoveMemory(Buffer, &Statistics,
+                                   NDIS_SIZEOF_STATISTICS_INFO_REVISION_1);
+                    OidRequest->DATA.QUERY_INFORMATION.BytesWritten =
+                        NDIS_SIZEOF_STATISTICS_INFO_REVISION_1;
+                    IpMediumRecordOid(Adapter, Oid, OidRequest->RequestType, NULL,
+                                      Length, NDIS_STATUS_SUCCESS);
+                    return NDIS_STATUS_SUCCESS;
+                }
                 default:
                     /* Recorded and refused. Inventing a value here could
                        make Orosi and Windows agree for the wrong reason. */
@@ -469,6 +562,7 @@ IpMediumSend(
     _In_ ULONG SendFlags)
 {
     PIPMEDIUM_ADAPTER Adapter = MiniportAdapterContext;
+    NDIS_TCP_IP_CHECKSUM_NET_BUFFER_LIST_INFO ChecksumInfo;
     PIPMEDIUM_SEND_RECORD Record;
     PNET_BUFFER_LIST Nbl;
     PNET_BUFFER NetBuffer;
@@ -493,6 +587,18 @@ IpMediumSend(
                 RtlZeroMemory(Record, sizeof(*Record));
                 Record->FrameType = FrameType;
                 Record->DataLength = NET_BUFFER_DATA_LENGTH(NetBuffer);
+                Record->ChecksumInfo = (ULONG64)(ULONG_PTR)
+                    NET_BUFFER_LIST_INFO(Nbl, TcpIpChecksumNetBufferListInfo);
+                Record->LsoInfo = (ULONG64)(ULONG_PTR)
+                    NET_BUFFER_LIST_INFO(Nbl, TcpLargeSendNetBufferListInfo);
+                ChecksumInfo.Value =
+                    NET_BUFFER_LIST_INFO(Nbl, TcpIpChecksumNetBufferListInfo);
+                Record->CsumIsIPv4 = ChecksumInfo.Transmit.IsIPv4;
+                Record->CsumIsIPv6 = ChecksumInfo.Transmit.IsIPv6;
+                Record->CsumTcp = ChecksumInfo.Transmit.TcpChecksum;
+                Record->CsumUdp = ChecksumInfo.Transmit.UdpChecksum;
+                Record->CsumIpHeader = ChecksumInfo.Transmit.IpHeaderChecksum;
+                Record->CsumTcpHeaderOffset = ChecksumInfo.Transmit.TcpHeaderOffset;
 
                 Copy = min(Record->DataLength, IPMEDIUM_SEND_SNAPSHOT);
                 Data = NdisGetDataBuffer(NetBuffer, Copy, Record->Snapshot, 1, 0);

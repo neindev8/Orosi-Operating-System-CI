@@ -46,6 +46,12 @@
 #define IPMEDIUM_DEFAULT_MTU            1500
 #define IPMEDIUM_DEFAULT_REPORT_TYPE    1
 #define IPMEDIUM_DEFAULT_FAIL_LOOKAHEAD 0
+/* Transmit checksum offload, declared through the miniport's offload
+   attributes. On by default: the cases are about a protocol that has been
+   told the NIC will do the work, and every other adapter in the system is
+   already the control for the case where it has not. A case that wants it
+   off installs the adapter with TestTxChecksum 0. */
+#define IPMEDIUM_DEFAULT_TX_CHECKSUM    1
 
 /* NDIS_REQUEST_TYPE as plain values: NDIS_REQUEST_TYPE is kernel only, and
    the user mode half of the test has to read these records too. The driver
@@ -68,6 +74,22 @@ typedef struct _IPMEDIUM_SEND_RECORD
     ULONG FrameType;        /* NetBufferListFrameType, network order */
     ULONG DataLength;       /* the whole frame as the protocol framed it */
     ULONG SnapshotLength;
+    /* The out of band information the protocol attached to the list. Only
+       the low 32 bits of either slot carry fields today; both are recorded
+       whole so that a value out of range shows up instead of being cut. */
+    ULONG64 ChecksumInfo;   /* TcpIpChecksumNetBufferListInfo */
+    ULONG64 LsoInfo;        /* TcpLargeSendNetBufferListInfo */
+    /* The transmit half of the checksum information, taken apart by the
+       driver: the bit layout lives in ndis.h, which the user mode half of
+       the test cannot include, and a second copy of it here would be a copy
+       to keep in step. The raw value above is kept beside these so that a
+       field nobody decoded is still visible. */
+    ULONG CsumIsIPv4;
+    ULONG CsumIsIPv6;
+    ULONG CsumTcp;
+    ULONG CsumUdp;
+    ULONG CsumIpHeader;
+    ULONG CsumTcpHeaderOffset;
     UCHAR Snapshot[IPMEDIUM_SEND_SNAPSHOT];
 } IPMEDIUM_SEND_RECORD, *PIPMEDIUM_SEND_RECORD;
 
@@ -84,6 +106,7 @@ typedef struct _IPMEDIUM_STATE
     ULONG ConfiguredMtu;
     ULONG ConfiguredReportFrameType;
     ULONG ConfiguredFailLookahead;
+    ULONG ConfiguredTxChecksum;
 
     /* registered with NdisMSetMiniportAttributes */
     ULONG RegisteredMediaType;
@@ -97,6 +120,12 @@ typedef struct _IPMEDIUM_STATE
     ULONG RegisteredConnectionType;
     ULONG RegisteredMediaConnectState;
     ULONG RegisteredAttributesStatus;
+    /* What NdisMSetMiniportAttributes answered for the offload declaration,
+       read back because a refused declaration and an ignored one look the
+       same from above. NDIS_STATUS_SUCCESS is 0, so a case that never made
+       the call has to be told apart by RegisteredTxChecksumDeclared. */
+    ULONG RegisteredOffloadStatus;
+    ULONG RegisteredTxChecksumDeclared;
 
     ULONG OidRecordCount;
     ULONG SendRecordCount;
