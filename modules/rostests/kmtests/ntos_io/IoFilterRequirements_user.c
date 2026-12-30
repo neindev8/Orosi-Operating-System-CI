@@ -294,7 +294,8 @@ static VOID CheckReinstall(DEVINST Bus, PCWSTR InfPath)
     ULONG Size = sizeof(HardwareIds);
     HDEVINFO Devices;
     DEVINST Child, Root;
-    BOOL Removed = FALSE;
+    BOOL Removed = FALSE, Reported;
+    DWORD Start;
 
     if (CM_Get_Child(&Child, Bus, 0) != CR_SUCCESS ||
         CM_Get_Device_IDW(Child, Instance, RTL_NUMBER_OF(Instance), 0) != CR_SUCCESS)
@@ -315,10 +316,18 @@ static VOID CheckReinstall(DEVINST Bus, PCWSTR InfPath)
     ok_once(CM_Locate_DevNodeW(&Root, NULL, CM_LOCATE_DEVNODE_NORMAL), (ULONG)CR_SUCCESS);
     ok_once(CM_Reenumerate_DevNode(Root, CM_REENUMERATE_SYNCHRONOUS), (ULONG)CR_SUCCESS);
 
-    ok(CM_Get_Child(&Child, Bus, 0) == CR_SUCCESS &&
-       CM_Get_DevNode_Registry_PropertyW(Child, CM_DRP_HARDWAREID, NULL, HardwareIds, &Size, 0) == CR_SUCCESS &&
-       !wcscmp(HardwareIds, L"KMTEST\\FILTERREQCHILD"),
-       "The uninstalled child was not set up again on a rescan\n");
+    /* The bus reports the child, and its registry key appears, a second or two after the rescan returns */
+    Start = GetTickCount();
+    do
+    {
+        Size = sizeof(HardwareIds);
+        Reported = CM_Get_Child(&Child, Bus, 0) == CR_SUCCESS &&
+                   CM_Get_DevNode_Registry_PropertyW(Child, CM_DRP_HARDWAREID, NULL, HardwareIds, &Size, 0) == CR_SUCCESS &&
+                   !wcscmp(HardwareIds, L"KMTEST\\FILTERREQCHILD");
+        if (!Reported)
+            Sleep(10);
+    } while (!Reported && GetTickCount() - Start < 5000);
+    ok(Reported, "The uninstalled child was not set up again on a rescan\n");
 
     ok(ChildStarted(Bus, 1000), "The uninstalled child was not installed again on a rescan\n");
     if (!ChildStarted(Bus, 0))
