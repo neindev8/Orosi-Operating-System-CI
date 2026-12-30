@@ -121,7 +121,7 @@ VOID TaCopyTransportAddressInPlace( PTRANSPORT_ADDRESS Target,
     RtlCopyMemory( Target, Source, AddrLen );
 }
 
-PTRANSPORT_ADDRESS TaCopyTransportAddress( PTRANSPORT_ADDRESS OtherAddress ) {
+static PTRANSPORT_ADDRESS TaCopyAddress( PTRANSPORT_ADDRESS OtherAddress, BOOLEAN PadToType ) {
     UINT Count, i, SrcOffset, DstOffset, AddrLen;
     PTRANSPORT_ADDRESS A;
     PTA_ADDRESS Src, Dst;
@@ -136,7 +136,8 @@ PTRANSPORT_ADDRESS TaCopyTransportAddress( PTRANSPORT_ADDRESS OtherAddress ) {
     SrcOffset = 0;
     for( i = 0; i < Count; i++ ) {
         Src = (PTA_ADDRESS)((PUCHAR)&OtherAddress->Address[0] + SrcOffset);
-        AddrLen += 2 * sizeof(USHORT) + TaStoredLengthOfAddress( Src );
+        AddrLen += 2 * sizeof(USHORT) +
+                   ( PadToType ? TaStoredLengthOfAddress( Src ) : Src->AddressLength );
         SrcOffset += TaLengthOfAddress( Src );
     }
 
@@ -157,7 +158,8 @@ PTRANSPORT_ADDRESS TaCopyTransportAddress( PTRANSPORT_ADDRESS OtherAddress ) {
         Dst = (PTA_ADDRESS)((PUCHAR)&A->Address[0] + DstOffset);
 
         Dst->AddressType = Src->AddressType;
-        Dst->AddressLength = (USHORT)TaStoredLengthOfAddress( Src );
+        Dst->AddressLength = PadToType ? (USHORT)TaStoredLengthOfAddress( Src )
+                                       : Src->AddressLength;
         /* Only the bytes the caller gave; the padding stays zero */
         RtlCopyMemory( Dst->Address, Src->Address, Src->AddressLength );
 
@@ -166,6 +168,19 @@ PTRANSPORT_ADDRESS TaCopyTransportAddress( PTRANSPORT_ADDRESS OtherAddress ) {
     }
 
     return A;
+}
+
+/* A copy of the address as it arrived. What a socket is told its peer's name is comes from this,
+ * and on Windows that name is as long as the address that was given for the peer. */
+PTRANSPORT_ADDRESS TaCopyTransportAddress( PTRANSPORT_ADDRESS OtherAddress ) {
+    return TaCopyAddress( OtherAddress, FALSE );
+}
+
+/* A copy with each entry as long as its type, for an address this driver hands on to a reader
+ * that makes its room by the type. A path shorter than the type keeps its own characters and the
+ * rest of the room is zero. */
+PTRANSPORT_ADDRESS TaCopyTransportAddressPadded( PTRANSPORT_ADDRESS OtherAddress ) {
+    return TaCopyAddress( OtherAddress, TRUE );
 }
 
 NTSTATUS TdiBuildNullTransportAddressInPlace(PTRANSPORT_ADDRESS A, UINT AddressType)

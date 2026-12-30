@@ -146,7 +146,8 @@ AfdBindSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         FCB->AddressFrom = NULL;
     }
 
-    FCB->LocalAddress = TaCopyTransportAddress( &BindReq->Address );
+    /* Padded: this copy is what the transport is opened with, by the length of its type */
+    FCB->LocalAddress = TaCopyTransportAddressPadded( &BindReq->Address );
 
     if( FCB->LocalAddress )
         Status = TdiBuildConnectionInfo( &FCB->AddressFrom,
