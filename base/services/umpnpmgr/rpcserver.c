@@ -4299,7 +4299,7 @@ PNP_UninstallDevInst(
     NTSTATUS Status;
 
     PNP_REQUIRE_ADMIN(hBinding);
-    if (ulFlags != 0)
+    if (ulFlags & ~PNP_UNINSTALL_KEEP_REGISTRY)
         return CR_INVALID_FLAG;
     if (!IsValidDeviceInstanceID(pDeviceID) || IsRootDeviceInstanceID(pDeviceID))
         return CR_INVALID_DEVINST;
@@ -4328,8 +4328,11 @@ PNP_UninstallDevInst(
     if (!NT_SUCCESS(Status) && Status != STATUS_NO_SUCH_DEVICE)
         return NtStatusToCrError(Status);
 
-    DeleteDeviceInterfaceKeys(pDeviceID);
+    /* The device is out of the tree and still registered: a rescan of the root drops its node */
+    if (ulFlags & PNP_UNINSTALL_KEEP_REGISTRY)
+        return ReenumerateDeviceInstance(L"HTREE\\ROOT\\0", 0);
 
+    DeleteDeviceInterfaceKeys(pDeviceID);
     Error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, REGSTR_PATH_HWPROFILES, 0, KEY_READ | KEY_WRITE, &ProfilesKey);
     if (Error == ERROR_SUCCESS)
     {
