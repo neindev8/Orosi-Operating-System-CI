@@ -16,6 +16,7 @@ const unsigned long PNP_MAX_CM_PATH = 360;
 const unsigned long PNP_MAX_PROP_SIZE = 65534;
 const unsigned long PNP_MAX_PROP_COUNT = 32767;
 const unsigned long PNP_MAX_BUFFER_SIZE = 16000000;
+const unsigned long PNP_UNINSTALL_KEEP_REGISTRY = 0x00000001;
 
 cpp_quote("#ifndef _CFGMGR32_H_")
 typedef unsigned long RESOURCEID;
@@ -592,6 +593,7 @@ interface pnp
         [in] DWORD ulFlags);
 
     /* Function 33 */
+    /* ulFlags is 0, or PNP_UNINSTALL_KEEP_REGISTRY to take the device out of the tree and leave its keys */
     DWORD
     __stdcall
     PNP_UninstallDevInst(
