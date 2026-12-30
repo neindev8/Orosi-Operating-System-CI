@@ -106,6 +106,33 @@ static WCHAR CallbackInstanceId[MAX_DEVICE_ID_LEN];
 static PVOID CallbackContext;
 static LONG CallbackCount;
 static DWORD CallbackThreadId;
+
+/*
+ * Waits for a device to leave the live tree. Removal is asynchronous - about
+ * 1.5 seconds on Windows 11 26100 - so a single lookup right after closing
+ * reads the same as a removal that never happened, which is how both this
+ * suite and another one came to report a defect that was really a timing bug.
+ */
+static CONFIGRET WaitForDeviceGone(_In_ PCWSTR InstanceId, _In_ ULONG TimeoutMs)
+{
+    ULONG Waited;
+    CONFIGRET cr;
+    DEVINST DevInst;
+
+    for (Waited = 0;; Waited += 100)
+    {
+        DevInst = 0;
+        cr = CM_Locate_DevNodeW(&DevInst, (DEVINSTID_W)InstanceId,
+                                CM_LOCATE_DEVNODE_NORMAL);
+        if (cr != CR_SUCCESS || Waited >= TimeoutMs)
+            break;
+        Sleep(100);
+    }
+
+    trace("the device stopped being present after about %lu ms (0x%lx)\n",
+          Waited, cr);
+    return cr;
+}
 static LONG CallbackHadRunOnReturn;
 
 static
@@ -288,22 +315,11 @@ TestCreateAndClose(VOID)
          * phantom lookup after the handle is closed, so a phantom lookup is
          * not what this asserts.
          */
-        /*
-          * The three checks marked below are blocked by one defect outside
-          * this API, measured in TestPresentWithoutDriverRequired and traced
-          * on every run: CM_Query_And_Remove_SubTreeW answers CR_SUCCESS with
-          * no veto and leaves the device present. Closing the handle makes
-          * that call, as Windows does, so the device stays in the live tree,
-          * and the id cannot be created again while it is there. Windows 11
-          * 26100 gives locate CR 13 with phantom CR 0 after closing, and
-          * recreates the same id happily. When the removal path stops
-          * reporting a success it did not perform, these pass.
-          */
-        DevInst = 0;
-        cr = CM_Locate_DevNodeW(&DevInst, ExpectedId, CM_LOCATE_DEVNODE_NORMAL);
-        todo_ros
+        /* Removal is asynchronous, so this waits for it rather than
+         * asserting once. */
+        cr = WaitForDeviceGone(ExpectedId, 5000);
         ok(cr == CR_NO_SUCH_DEVNODE,
-           "after SwDeviceClose the device is still present: "
+           "five seconds after SwDeviceClose the device is still present: "
            "CM_Locate_DevNodeW returned 0x%lx\n", cr);
 
         /* The registration outlives the handle: Windows 11 26100 still finds
@@ -326,7 +342,6 @@ TestCreateAndClose(VOID)
         hSwDevice = NULL;
         hr = SafeCreate(TEST_ENUMERATOR, L"HTREE\\ROOT\\0", &CreateInfo,
                         0, NULL, CreationCallback, NULL, &hSwDevice);
-        todo_ros
         ok(hr == S_OK, "creating %S again returned 0x%08lx\n", ExpectedId, hr);
         if (hr == S_OK && hSwDevice != NULL)
         {
@@ -347,7 +362,6 @@ TestDriverRequiredWithNoDriver(VOID)
 {
     SW_DEVICE_CREATE_INFO CreateInfo;
     HSWDEVICE hSwDevice = NULL;
-    DEVINST DevInst;
     WCHAR ExpectedId[MAX_DEVICE_ID_LEN];
     CONFIGRET cr;
     HRESULT hr;
@@ -415,11 +429,9 @@ TestDriverRequiredWithNoDriver(VOID)
 
     /* Closing takes it out of the live tree; the registration stays, as it
      * does on Windows, so the next run creates the same id over it. */
-    DevInst = 0;
-    cr = CM_Locate_DevNodeW(&DevInst, ExpectedId, CM_LOCATE_DEVNODE_NORMAL);
-    todo_ros
-    ok(cr == CR_NO_SUCH_DEVNODE, "%S is still present (0x%lx)\n",
-       ExpectedId, cr);
+    cr = WaitForDeviceGone(ExpectedId, 5000);
+    ok(cr == CR_NO_SUCH_DEVNODE, "%S is still present five seconds after "
+       "closing (0x%lx)\n", ExpectedId, cr);
 }
 
 static
@@ -489,9 +501,7 @@ TestPresentWithoutDriverRequired(VOID)
         trace("CM_Query_And_Remove_SubTreeW returned 0x%lx, veto type %u, "
               "veto name '%S'\n", crRemove, VetoType, VetoName);
 
-        DevInst = 0;
-        crRemove = CM_Locate_DevNodeW(&DevInst, ExpectedId,
-                                      CM_LOCATE_DEVNODE_NORMAL);
+        crRemove = WaitForDeviceGone(ExpectedId, 5000);
         trace("and a normal lookup then returned 0x%lx\n", crRemove);
     }
 
