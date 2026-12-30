@@ -322,6 +322,62 @@ TestCreateAndClose(VOID)
            "five seconds after SwDeviceClose the device is still present: "
            "CM_Locate_DevNodeW returned 0x%lx\n", cr);
 
+        /*
+         * The hardware ids decide which driver, if any, is matched to the
+         * device, so they are the one thing a creation cannot usefully drop.
+         * A live WireGuard node on this tree has an empty HardwareID, and
+         * this says whether that is written here or passed in that way.
+         */
+        {
+            WCHAR HwId[MAX_DEVICE_ID_LEN] = { 0 };
+            ULONG HwSize = sizeof(HwId);
+            ULONG PropType = 0;
+
+            cr = CM_Get_DevNode_Registry_PropertyW(DevInst, CM_DRP_HARDWAREID,
+                                                   &PropType, HwId, &HwSize, 0);
+            ok(cr == CR_SUCCESS,
+               "reading the hardware ids back returned 0x%lx\n", cr);
+            if (cr == CR_SUCCESS)
+            {
+                ok(PropType == REG_MULTI_SZ,
+                   "the hardware ids came back as type %lu, expected %u\n",
+                   PropType, REG_MULTI_SZ);
+                ok(!wcscmp(HwId, TEST_HWID),
+                   "the hardware ids came back as '%S', expected '%S'\n",
+                   HwId, TEST_HWID);
+            }
+
+            /*
+             * And the call WireGuard's adapter creation fails on, 0x490 on
+             * this tree. Traced rather than asserted: whether Windows creates
+             * the software key for a device with no driver bound is being
+             * measured on Windows 11, and until that is in, an assertion here
+             * would only be a guess with an ok() around it.
+             */
+            {
+                HKEY SoftwareKey = NULL;
+                CONFIGRET crKey;
+
+                crKey = CM_Open_DevNode_Key(DevInst, KEY_ALL_ACCESS, 0,
+                                            RegDisposition_OpenAlways,
+                                            &SoftwareKey,
+                                            CM_REGISTRY_SOFTWARE);
+                trace("the software key with OpenAlways returned 0x%lx\n",
+                      crKey);
+                if (crKey == CR_SUCCESS && SoftwareKey != NULL)
+                    RegCloseKey(SoftwareKey);
+
+                SoftwareKey = NULL;
+                crKey = CM_Open_DevNode_Key(DevInst, KEY_ALL_ACCESS, 0,
+                                            RegDisposition_OpenExisting,
+                                            &SoftwareKey,
+                                            CM_REGISTRY_SOFTWARE);
+                trace("and with OpenExisting, 0x%lx\n", crKey);
+                if (crKey == CR_SUCCESS && SoftwareKey != NULL)
+                    RegCloseKey(SoftwareKey);
+            }
+        }
+
         /* The registration outlives the handle: Windows 11 26100 still finds
          * the node with a phantom lookup after closing, with and without
          * RemoveOnRelease. */
