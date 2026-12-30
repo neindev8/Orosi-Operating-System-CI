@@ -171,17 +171,22 @@ CreationCallback(
 /*
  * Closing the device from inside the creation callback. A caller is told
  * about its device in that callback and is entitled to act on it there,
- * giving up on it included: closing on a failed creation is the obvious case.
+ * giving up on it included: closing on a failed creation is the obvious
+ * case.
  *
- * The close then runs on the callback thread itself, so anything in
- * SwDeviceClose that waits for the callback to finish is waiting for the
- * call it is sitting inside. That wait cannot be satisfied, and on a
- * thread-pool thread it keeps the slot with it.
+ * The close then runs on the callback thread, so anything in SwDeviceClose
+ * that waits for the callback to finish is waiting for the call it is
+ * sitting inside. That wait cannot be satisfied, and on a thread-pool
+ * thread it keeps the slot with it.
  *
- * The create runs on a thread of its own here, because a test that hangs
- * reports nothing and takes the whole leg with it. This one waits with a
- * deadline and says what happened.
+ * What this has to watch is the callback thread, not the creating one.
+ * SwDeviceCreate returns as soon as the callback is queued, so a creation
+ * that leaves its callback stuck forever still returns S_OK promptly: a
+ * test that waits on the creating thread sees nothing wrong. The event
+ * below is set after the close returns, inside the callback, and is the
+ * only thing that says the callback thread got out.
  */
+static HANDLE ClosedInCallback;
 static DWORD CloseInCallbackThreadId;
 
 static VOID WINAPI
@@ -197,15 +202,26 @@ ClosingCallback(
 
     CloseInCallbackThreadId = GetCurrentThreadId();
     pSwDeviceClose(hSwDevice);
+    /* Reached only if the close returned. */
+    SetEvent(ClosedInCallback);
 }
 
-static DWORD WINAPI
-CloseInCallbackThread(_In_ PVOID Parameter)
+static
+VOID
+TestCloseFromCallback(VOID)
 {
     SW_DEVICE_CREATE_INFO CreateInfo;
     HSWDEVICE hSwDevice = NULL;
+    HRESULT hr;
+    DWORD Waited;
 
-    UNREFERENCED_PARAMETER(Parameter);
+    ClosedInCallback = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (ClosedInCallback == NULL)
+    {
+        skip("could not create the event for the close-from-callback case\n");
+        return;
+    }
+    CloseInCallbackThreadId = 0;
 
     ZeroMemory(&CreateInfo, sizeof(CreateInfo));
     CreateInfo.cbSize = sizeof(CreateInfo);
@@ -214,47 +230,41 @@ CloseInCallbackThread(_In_ PVOID Parameter)
     CreateInfo.CapabilityFlags = SWDeviceCapabilitiesNone;
     CreateInfo.pszDeviceDescription = L"close from the callback";
 
-    return (DWORD)pSwDeviceCreate(TEST_ENUMERATOR, L"HTREE\\ROOT\\0",
-                                  &CreateInfo, 0, NULL, ClosingCallback,
-                                  NULL, &hSwDevice);
-}
-
-static
-VOID
-TestCloseFromCallback(VOID)
-{
-    HANDLE Thread;
-    DWORD Waited;
-
-    CloseInCallbackThreadId = 0;
-
-    Thread = CreateThread(NULL, 0, CloseInCallbackThread, NULL, 0, NULL);
-    if (Thread == NULL)
+    hr = pSwDeviceCreate(TEST_ENUMERATOR, L"HTREE\\ROOT\\0", &CreateInfo,
+                         0, NULL, ClosingCallback, NULL, &hSwDevice);
+    ok(hr == S_OK, "creating the device to close from its callback returned "
+       "0x%08lx\n", hr);
+    if (hr != S_OK)
     {
-        skip("could not start the thread for the close-from-callback case\n");
+        CloseHandle(ClosedInCallback);
+        ClosedInCallback = NULL;
         return;
     }
 
-    /* A deadline, not a measurement: ten seconds is far longer than a
-     * creation and its callback take. */
-    Waited = WaitForSingleObject(Thread, 10000);
+    /* A deadline, not a measurement: ten seconds is far longer than a close
+     * takes. If it passes, the callback thread is in a wait it cannot
+     * leave - and the handle must not be touched again, since the thread
+     * still holds it. */
+    Waited = WaitForSingleObject(ClosedInCallback, 10000);
     ok(Waited == WAIT_OBJECT_0,
-       "closing from inside the creation callback did not finish: the wait "
-       "returned 0x%08lx. The close runs on the callback thread, so a wait "
-       "for that callback cannot be satisfied.\n", Waited);
-
-    if (Waited != WAIT_OBJECT_0)
-    {
-        /* A thread left stuck in the pool makes every later check suspect. */
-        skip("the callback thread is stuck; the rest of this case cannot run\n");
-        return;
-    }
+       "closing from inside the creation callback did not return: the wait "
+       "for it gave 0x%08lx. The close runs on the callback thread, so a "
+       "wait for that callback cannot be satisfied.\n", Waited);
 
     ok(CloseInCallbackThreadId != 0, "the creation callback did not run\n");
     ok(CloseInCallbackThreadId != GetCurrentThreadId(),
        "the callback ran on the calling thread, so this case says nothing "
        "about closing from the callback thread\n");
-    CloseHandle(Thread);
+
+    if (Waited != WAIT_OBJECT_0)
+    {
+        /* The stuck thread owns both the event and the handle; leaving them
+         * alone is the only safe thing left. */
+        skip("the callback thread is stuck, so its device is left as it is\n");
+        return;
+    }
+    CloseHandle(ClosedInCallback);
+    ClosedInCallback = NULL;
 }
 
 static
