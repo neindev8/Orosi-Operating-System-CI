@@ -183,15 +183,49 @@ Apply these rules equally to new code, features and bug fixes.
 - Fix a broken change in place. Never build on a change that does not work, and never set it aside to test something else.
 - When a run shows that an attempt does not work or does not fix the bug, revert it before the next attempt; never stack changes that do not work. A session's diff holds only targeted changes, each justified by a run.
 - For races, lost wakeups, deadlocks, lock ordering and hot paths: hold the first hypothesis loosely, get an independent adversarial review, accept only facts verified in the source, and confirm them with a real boot. Treat every second opinion, and your own conclusion, as claims to verify.
-- Before committing, harden the C and C++ files in the diff with cppcheck, run with the build's own include paths and defines. Write the compile database outside the build directory, pass one `--file-filter` per changed file, and use the target defines of the build directory (the amd64 ones are shown):
+- Before committing, harden the C and C++ files in the diff with cppcheck, run with the build's own include paths and defines. Write the compile database outside the build directory, **trim it to the files being checked**, and use the target defines of the build directory (the amd64 ones are shown):
 
   ```sh
-  ninja -C output-Clang-amd64-debug -t compdb > /tmp/compdb.json
-  cppcheck --project=/tmp/compdb.json --file-filter='*/ntoskrnl/alpc/alpcport.c' \
+  ninja -C output-Clang-amd64-debug -t compdb > /tmp/compdb-all.json
+  python3 -c 'import json,sys
+a = json.load(open("/tmp/compdb-all.json"))
+keep = [e for e in a if "ntoskrnl/alpc/alpcport.c" in e["file"]]
+json.dump(keep, open("/tmp/compdb.json", "w"))'
+  cppcheck --project=/tmp/compdb.json \
       -D_WIN32 -D_WIN64 -D_M_AMD64 -D__x86_64__ -D__clang__ -D__GNUC__=4 \
+      -D__BYTE_ORDER__=1234 -D__ORDER_LITTLE_ENDIAN__=1234 -D__ORDER_BIG_ENDIAN__=4321 \
       '-D__has_cpp_attribute(x)=0' '-D__has_builtin(x)=0' '-D__has_attribute(x)=0' '-D__has_feature(x)=0' \
       --enable=warning,performance,portability --platform=win64 --inline-suppr --quiet
   ```
+
+  Trim the database rather than relying on `--file-filter`. cppcheck validates *every*
+  entry when it loads a project, so a full database fails outright on any generated
+  source the current build has not produced yet, and `--file-filter` does not prevent
+  it: that option filters what is checked, not what is validated. On a tree built only
+  in part the result is
+
+  ```
+  cppcheck: error: '.../sdk/include/dxsdk/mediaobj_i.c' from compilation database does not exist
+  cppcheck: error: failed to load project '/tmp/compdb.json'. An error occurred.
+  ```
+
+  and no file is checked at all.
+
+  The three `__ORDER_*`/`__BYTE_ORDER__` defines stand in for what clang defines
+  implicitly and cppcheck does not. Without them a C++ translation unit stops inside
+  the C++ runtime headers with
+
+  ```
+  .../__configuration/platform.h:50:0: error: #error [preprocessorErrorDirective]
+  ```
+
+  which reads like a finding in the file under test and is not. A C file in `ntoskrnl`
+  never reaches those headers, so the defines matter only for `.cpp`, where they are
+  also harmless.
+
+  cppcheck is not installed on the lab machine, and nothing is to be installed on it.
+  Run it as root inside a throwaway `--rm` container from the CI build image, which
+  already has the compile database mounted.
 
   Read only the findings in the changed files, and treat each one as a claim to verify in the source. A confirmed defect is a bug found on the way and is fixed under "Fixing bugs"; a false positive stays as it is, without a suppression.
 
