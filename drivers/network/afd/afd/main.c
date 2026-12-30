@@ -993,6 +993,32 @@ AfdDisconnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         FCB->SendClosed = TRUE;
         FCB->PollState &= ~AFD_EVENT_SEND;
 
+        /* A graceful disconnect does not keep the caller waiting for the
+           transport. The caller asked for the send direction to be closed,
+           not to be told when the last byte reached the peer, and measured
+           on Windows 11 26100 a close with no SO_LINGER set returns in under
+           a tenth of a millisecond however much is still queued. Waiting
+           here meant a socket holding data a stalled peer was not reading
+           never finished closing at all.
+
+           The request is therefore answered now and the disconnect is left
+           pending: the sends still have to drain first, and
+           RetryDisconnectCompletion starts it when they do. Nothing is
+           queued for this request, so the completion path finds no request
+           of ours to finish twice.
+
+           Disconnect data coming back from the transport has nowhere to go
+           once the request is answered. A graceful close carries none, and
+           a caller that wants it has to ask before closing, as it must on
+           Windows. */
+        if (!(FCB->DisconnectFlags & TDI_DISCONNECT_ABORT))
+        {
+            if (IsListEmpty(&FCB->PendingIrpList[FUNCTION_SEND]) && !FCB->SendIrp.InFlightRequest)
+                DoDisconnect(FCB);
+
+            return UnlockAndMaybeComplete(FCB, STATUS_SUCCESS, Irp, 0);
+        }
+
         Status = QueueUserModeIrp(FCB, Irp, FUNCTION_DISCONNECT);
         if (Status == STATUS_PENDING)
         {
