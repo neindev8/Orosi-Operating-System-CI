@@ -183,8 +183,15 @@ SwDeviceCreate(
         return HRESULT_FROM_WIN32(GetLastError());
     }
 
+    /*
+     * Not created as a phantom: closing a handle leaves the registration
+     * behind, so the same instance id is routinely created again, and a
+     * phantom creation refuses any id whose key still exists. Creating it
+     * normally reuses that key and refuses only a device that is already
+     * present, which is the case that really is a duplicate.
+     */
     cr = CM_Create_DevNodeW(&DevInst, InstanceId, Parent,
-                            CM_CREATE_DEVNODE_PHANTOM);
+                            CM_CREATE_DEVNODE_NORMAL);
     if (cr != CR_SUCCESS)
     {
         CloseHandle(Device->CallbackDone);
