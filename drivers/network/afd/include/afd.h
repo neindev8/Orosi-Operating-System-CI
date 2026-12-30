@@ -248,6 +248,26 @@ typedef struct _AFD_STORED_DATAGRAM {
     CHAR Buffer[1];
 } AFD_STORED_DATAGRAM, *PAFD_STORED_DATAGRAM;
 
+/* A connected endpoint whose handle has gone, but whose graceful
+   disconnect has not finished, stays alive so that the data already
+   accepted still reaches the peer. How long that takes is the peer's
+   decision, and a peer that never reads would otherwise hold the
+   endpoint for ever, so two bounds limit what one can cost: how many may
+   be waiting at once, and how long any one of them may wait.
+
+   Neither bound has a documented Windows equivalent. They are ours, a
+   limit on what this driver will hold, not an attempt to reproduce a
+   behaviour, and nothing should be inferred from them about what Windows
+   does. Both are set far above what an ordinary workload reaches: a
+   transfer that drains in seconds never meets them. An endpoint that
+   does meet one is aborted, which is where the transport's own
+   retransmission limit would have left it in any case.
+
+   Both can be set under the service's Parameters key, as
+   MaxOrphanedEndpoints and OrphanLifetimeSeconds. */
+#define AFD_MAX_ORPHANED_ENDPOINTS   4096
+#define AFD_ORPHAN_LIFETIME_SECONDS  600
+
 typedef struct _AFD_FCB {
     SOCK_SHARED_INFO SharedData;
     BOOLEAN Locked, Critical, NonBlocking, OobInline, TdiReceiveClosed, SendClosed;
@@ -309,6 +329,13 @@ typedef struct _AFD_FCB {
     LIST_ENTRY DatagramList;
     LIST_ENTRY PendingConnections;
     LIST_ENTRY AddressListChangeEntry;
+    BOOLEAN Orphaned;
+    BOOLEAN OrphanExpired;
+    LONG OrphanTeardownQueued;
+    LIST_ENTRY OrphanEntry;
+    KTIMER OrphanTimer;
+    KDPC OrphanDpc;
+    PIO_WORKITEM OrphanWorkItem;
 } AFD_FCB, *PAFD_FCB;
 
 /* bind.c */
@@ -438,6 +465,14 @@ VOID OskitDumpBuffer( PCHAR Buffer, UINT Len );
 VOID DestroySocket( PAFD_FCB FCB );
 DRIVER_CANCEL AfdCancelHandler;
 VOID RetryDisconnectCompletion(PAFD_FCB FCB);
+BOOLEAN AfdOrphanEndpoint(PAFD_FCB FCB, PFILE_OBJECT FileObject);
+VOID AfdInitializeOrphans(VOID);
+VOID AfdReadOrphanParameters(VOID);
+
+extern ULONG AfdMaxOrphanedEndpoints;
+extern ULONG AfdOrphanLifetimeSeconds;
+extern ULONG AfdOrphanCountCapHits;
+extern ULONG AfdOrphanLifetimeCapHits;
 BOOLEAN CheckUnlockExtraBuffers(PIO_STACK_LOCATION IrpSp);
 VOID CleanupPendingIrp(PIRP Irp, PIO_STACK_LOCATION IrpSp, PAFD_ACTIVE_POLL Poll);
 

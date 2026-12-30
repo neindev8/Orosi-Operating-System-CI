@@ -59,6 +59,14 @@ static VOID RefillSocketBuffer( PAFD_FCB FCB )
         return;
     }
 
+    /* An endpoint that outlived its handle has no reader, so there is
+       nothing for more data to be received into: refilling would hold a
+       buffer open, and keep handing the transport a window to write
+       through, for a socket nobody can read from again. What arrives
+       meanwhile stays where the transport put it. */
+    if (FCB->Orphaned)
+        return;
+
     FCB->ReceiveRepostActive = TRUE;
 
     do
