@@ -220,8 +220,7 @@ NsiProxyGetParameter(
     const ULONG HeaderSize = FIELD_OFFSET(struct nsiproxy_get_parameter, key);
     struct nsiproxy_get_parameter *In;
     PUCHAR Out = Irp->AssociatedIrp.SystemBuffer;
-    NSI_ROW_SIZES Sizes;
-    ULONG KeySize, SectionSize = 0, DataSize = OutputLength;
+    ULONG KeySize, DataSize = OutputLength;
     NTSTATUS Status;
 
     *Information = 0;
@@ -231,22 +230,17 @@ NsiProxyGetParameter(
     Status = NsiProxyCopyKeyedInput(Irp, InputLength, HeaderSize, HeaderSize, KeySize, (PVOID *)&In);
     if (!NT_SUCCESS(Status))
         return Status;
-    if (NT_SUCCESS(NsiQueryTableSizesKm(&In->module, In->table, &Sizes)))
-    {
-        switch (In->param_type)
-        {
-            case NSI_PARAM_RW: SectionSize = Sizes.Rw; break;
-            case NSI_PARAM_DYNAMIC: SectionSize = Sizes.Dynamic; break;
-            case NSI_PARAM_STATIC: SectionSize = Sizes.Static; break;
-        }
-        if (In->param_type > NSI_PARAM_STATIC || In->data_offset >= SectionSize)
-        {
-            ExFreePoolWithTag(In, TAG_NSIPROXY);
-            return STATUS_INVALID_PARAMETER;
-        }
-        if (DataSize > SectionSize - In->data_offset)
-            DataSize = SectionSize - In->data_offset;
-    }
+    /* The section sizes are not consulted here. Whether a table has the
+       section asked for, and whether the slice asked for fits inside it,
+       is the store's answer to give: it knows what each table refuses
+       with, and measured on Windows 11 26100 those answers differ between
+       tables. Deciding here meant a table never got to say what it
+       refuses with, because a section it does not have has size zero and
+       the offset test rejected it first. It also meant a read running
+       past the end of a section was quietly shortened to fit, so a
+       request that has to be refused came back as a short read that
+       looks like success. The output buffer still bounds what is
+       written, because that is what is passed as the size. */
     RtlZeroMemory(Out, OutputLength);
     Status = NsiGetParameterKm(&In->module, In->table, In->first_arg, In->key, In->key_size,
                                In->param_type, In->data_offset, Out, DataSize);
