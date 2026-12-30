@@ -43,6 +43,33 @@ typedef struct _SW_DEVICE_HANDLE
     HRESULT CreateResult;
 } SW_DEVICE_HANDLE, *PSW_DEVICE_HANDLE;
 
+/*
+ * Gives up on a node this call has created, without erasing the record.
+ *
+ * The node may be new, but the key under it need not be: creating a device
+ * whose instance id was used before reuses the key that close left behind,
+ * with the properties the last creation set. Uninstalling deletes that,
+ * where taking the node out of the tree leaves it - so a creation that fails
+ * half way does not cost the caller what an earlier one wrote.
+ *
+ * Raised by nr-netadaptercx5's review of the same pattern on their series.
+ */
+static
+VOID
+SwpAbandonDevNode(
+    _In_ DEVINST DevInst)
+{
+    CONFIGRET cr;
+
+    cr = CM_Query_And_Remove_SubTreeW(DevInst, NULL, NULL, 0, CM_REMOVE_NO_RESTART);
+    if (cr != CR_SUCCESS)
+        WARN("could not remove the devnode being abandoned: 0x%lx\n", cr);
+
+    cr = CmpDeregisterDevNode(DevInst);
+    if (cr != CR_SUCCESS)
+        WARN("could not deregister the devnode being abandoned: 0x%lx\n", cr);
+}
+
 /* Lets go of one count and frees the handle with the last of them. */
 static
 VOID
@@ -226,7 +253,7 @@ SwDeviceCreate(
     if (cr != CR_SUCCESS)
     {
         hr = SwpConfigRetToHResult(cr);
-        CM_Uninstall_DevNode(DevInst, 0);
+        SwpAbandonDevNode(DevInst);
         HeapFree(GetProcessHeap(), 0, Device);
         return hr;
     }
@@ -286,7 +313,7 @@ SwDeviceCreate(
         {
             WARN("property %lu of %lu was refused: 0x%lx\n", Index, cPropertyCount, cr);
             hr = SwpConfigRetToHResult(cr);
-            CM_Uninstall_DevNode(DevInst, 0);
+            SwpAbandonDevNode(DevInst);
             HeapFree(GetProcessHeap(), 0, Device);
             return hr;
         }
@@ -348,7 +375,7 @@ SwDeviceCreate(
         WARN("the creation callback could not be queued for %s\n",
              debugstr_w(InstanceId));
         *phSwDevice = NULL;
-        CM_Uninstall_DevNode(DevInst, 0);
+        SwpAbandonDevNode(DevInst);
         /* Nothing was queued, so the count taken for it goes back, and the
          * caller's with it: it never received the handle. */
         InterlockedDecrement(&Device->ReferenceCount);
@@ -394,7 +421,13 @@ SwDeviceClose(
          * node outright would delete properties the next creation is
          * entitled to find.
          */
-        CONFIGRET cr = CM_Query_And_Remove_SubTreeW(Device->DevInst, NULL, NULL, 0, 0);
+        /*
+         * Nothing is to be restarted: the caller has closed its device and
+         * the node is on its way out, so letting PnP bring the stack back up
+         * under it would only be work undone.
+         */
+        CONFIGRET cr = CM_Query_And_Remove_SubTreeW(Device->DevInst, NULL, NULL, 0,
+                                                    CM_REMOVE_NO_RESTART);
 
         if (cr != CR_SUCCESS)
             WARN("could not remove %s from the tree: 0x%lx\n",
