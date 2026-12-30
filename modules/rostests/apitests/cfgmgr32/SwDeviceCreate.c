@@ -269,13 +269,19 @@ TestCloseFromCallback(VOID)
     /*
      * The callback thread lets go of the handle after the close inside it
      * returns, and whichever of the two is last is the one that frees. Both
-     * orders are exercised here and neither may free twice or free early:
-     * one would write into a block the other still reads, and nothing in a
-     * check of return values would notice. The heap itself is the witness.
+     * orders are exercised here, and a return value says nothing about
+     * either.
+     *
+     * What this check can see is narrow, and worth stating so that nobody
+     * reads a green run as proof of more: HeapValidate walks the heap and
+     * reports a block freed twice, or metadata damaged by a write that
+     * overran one. It does not see a read of, or a write into, the user
+     * data of a block that was freed once and correctly, because the
+     * allocator bookkeeping it checks is undisturbed by that. A count that
+     * is one too low shows up here only if it leads to a second free.
      *
      * The short sleep is for the thread to get out of the callback and
-     * release; HeapValidate over the whole heap then walks every block and
-     * reports a damaged one.
+     * release before the heap is walked.
      */
     Sleep(500);
     ok(HeapValidate(GetProcessHeap(), 0, NULL),
