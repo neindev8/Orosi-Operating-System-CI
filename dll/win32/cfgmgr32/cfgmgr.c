@@ -7456,6 +7456,40 @@ CM_Uninstall_DevNode_Ex(
 }
 
 
+/* Takes a device out of the tree and leaves its registry keys (a software device that was closed) */
+CONFIGRET
+WINAPI
+CmpDeregisterDevNode(
+    _In_ DEVINST dnDevInst)
+{
+    RPC_BINDING_HANDLE BindingHandle = NULL;
+    LPWSTR lpDevInst;
+    CONFIGRET ret = CR_FAILURE;
+
+    if (dnDevInst == 0)
+        return CR_INVALID_DEVNODE;
+
+    if (!PnpGetLocalHandles(&BindingHandle))
+        return CR_FAILURE;
+
+    lpDevInst = CmpIdFromDevInst(dnDevInst);
+    if (lpDevInst == NULL)
+        return CR_INVALID_DEVNODE;
+
+    RpcTryExcept
+    {
+        ret = PNP_UninstallDevInst(BindingHandle, lpDevInst, PNP_UNINSTALL_KEEP_REGISTRY);
+    }
+    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
+    {
+        ret = RpcStatusToCmStatus(RpcExceptionCode());
+    }
+    RpcEndExcept;
+
+    return ret;
+}
+
+
 /***********************************************************************
  * CM_Unregister_Device_InterfaceA [SETUPAPI.@]
  */
