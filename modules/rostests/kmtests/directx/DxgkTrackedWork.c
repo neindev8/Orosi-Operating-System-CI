@@ -247,30 +247,76 @@ static VOID DxgkTrackedWorkTestDispatchSafety(VOID)
     DxgkTrackedWorkTestExpectEvent(&CancelContext, 0, DxgkTrackedWorkTestEventComplete);
 }
 
+/* The *Locked reservation and accounting primitives expect the caller to hold the adapter's submit lock,
+   so they assert DISPATCH_LEVEL; these wrappers take that IRQL for the call, as the adapter does. */
+static BOOLEAN DxgkTrackedWorkTestTryAcquireReservation(_Inout_ volatile LONG *ActiveReservations, _In_ BOOLEAN Stopping, _Out_ PBOOLEAN ClearDrainedEvent)
+{
+    KIRQL OldIrql;
+    BOOLEAN Result;
+
+    KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+    Result = DxgkSubmitReservationCoreTryAcquireLocked(ActiveReservations, Stopping, ClearDrainedEvent);
+    KeLowerIrql(OldIrql);
+    return Result;
+}
+
+static BOOLEAN DxgkTrackedWorkTestReleaseReservation(_Inout_ volatile LONG *ActiveReservations, _Out_ PBOOLEAN SetDrainedEvent)
+{
+    KIRQL OldIrql;
+    BOOLEAN Result;
+
+    KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+    Result = DxgkSubmitReservationCoreReleaseLocked(ActiveReservations, SetDrainedEvent);
+    KeLowerIrql(OldIrql);
+    return Result;
+}
+
+static BOOLEAN DxgkTrackedWorkTestTryPrecharge(_Inout_ PDXGK_SUBMISSION_ACCOUNTING Accounting, _Inout_ volatile LONG *DeviceCount, _Inout_ volatile LONG *ProcessCount, _In_ LONG DeviceLimit, _In_ LONG ProcessLimit)
+{
+    KIRQL OldIrql;
+    BOOLEAN Result;
+
+    KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+    Result = DxgkSubmissionAccountingTryPrechargeLocked(Accounting, DeviceCount, ProcessCount, DeviceLimit, ProcessLimit);
+    KeLowerIrql(OldIrql);
+    return Result;
+}
+
+static BOOLEAN DxgkTrackedWorkTestCommitAccounting(_Inout_ PDXGK_SUBMISSION_ACCOUNTING Accounting, _Inout_ volatile LONG *DeviceCount, _Inout_ volatile LONG *ProcessCount)
+{
+    KIRQL OldIrql;
+    BOOLEAN Result;
+
+    KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+    Result = DxgkSubmissionAccountingCommitLocked(Accounting, DeviceCount, ProcessCount);
+    KeLowerIrql(OldIrql);
+    return Result;
+}
+
 static VOID DxgkTrackedWorkTestReservationDrainInvariant(VOID)
 {
     LONG ActiveReservations = 0;
     BOOLEAN ChangeEvent;
 
     ok_bool_true(DxgkSubmitReservationCoreIsDrainedLocked(&ActiveReservations), "zero reservations begin drained");
-    ok_bool_true(DxgkSubmitReservationCoreTryAcquireLocked(&ActiveReservations, FALSE, &ChangeEvent), "first reservation is admitted");
+    ok_bool_true(DxgkTrackedWorkTestTryAcquireReservation(&ActiveReservations, FALSE, &ChangeEvent), "first reservation is admitted");
     ok_bool_true(ChangeEvent, "zero-to-one transition clears the drained event");
     ok_eq_long(ActiveReservations, 1);
     ok_bool_false(DxgkSubmitReservationCoreIsDrainedLocked(&ActiveReservations), "one reservation is not drained");
-    ok_bool_true(DxgkSubmitReservationCoreTryAcquireLocked(&ActiveReservations, FALSE, &ChangeEvent), "second reservation is admitted");
+    ok_bool_true(DxgkTrackedWorkTestTryAcquireReservation(&ActiveReservations, FALSE, &ChangeEvent), "second reservation is admitted");
     ok_bool_false(ChangeEvent, "nonzero admission leaves the event clear");
     ok_eq_long(ActiveReservations, 2);
-    ok_bool_true(DxgkSubmitReservationCoreReleaseLocked(&ActiveReservations, &ChangeEvent), "first reservation releases");
+    ok_bool_true(DxgkTrackedWorkTestReleaseReservation(&ActiveReservations, &ChangeEvent), "first reservation releases");
     ok_bool_false(ChangeEvent, "nonfinal release leaves the event clear");
     ok_eq_long(ActiveReservations, 1);
-    ok_bool_true(DxgkSubmitReservationCoreReleaseLocked(&ActiveReservations, &ChangeEvent), "final reservation releases");
+    ok_bool_true(DxgkTrackedWorkTestReleaseReservation(&ActiveReservations, &ChangeEvent), "final reservation releases");
     ok_bool_true(ChangeEvent, "one-to-zero transition signals the drained event");
     ok_eq_long(ActiveReservations, 0);
     ok_bool_true(DxgkSubmitReservationCoreIsDrainedLocked(&ActiveReservations), "final release is drained");
-    ok_bool_false(DxgkSubmitReservationCoreTryAcquireLocked(&ActiveReservations, TRUE, &ChangeEvent), "stopping blocks a new reservation");
+    ok_bool_false(DxgkTrackedWorkTestTryAcquireReservation(&ActiveReservations, TRUE, &ChangeEvent), "stopping blocks a new reservation");
     ok_bool_false(ChangeEvent, "rejected admission leaves the drained event signaled");
     ok_eq_long(ActiveReservations, 0);
-    ok_bool_false(DxgkSubmitReservationCoreReleaseLocked(&ActiveReservations, &ChangeEvent), "reservation count cannot underflow");
+    ok_bool_false(DxgkTrackedWorkTestReleaseReservation(&ActiveReservations, &ChangeEvent), "reservation count cannot underflow");
     ok_bool_false(ChangeEvent, "underflow rejection leaves the event unchanged");
     ok_eq_long(ActiveReservations, 0);
 }
@@ -287,11 +333,11 @@ static VOID DxgkTrackedWorkTestSubmissionAccounting(VOID)
     ProcessCount = 0;
     DxgkSubmissionAccountingInitialize(&Accounting);
     ok_eq_long(DxgkSubmissionAccountingGetState(&Accounting), DxgkSubmissionUnaccounted);
-    ok_bool_true(DxgkSubmissionAccountingTryPrechargeLocked(&Accounting, &DeviceCount, &ProcessCount, 2, 3), "prepared submission is precharged");
+    ok_bool_true(DxgkTrackedWorkTestTryPrecharge(&Accounting, &DeviceCount, &ProcessCount, 2, 3), "prepared submission is precharged");
     ok_eq_long(DxgkSubmissionAccountingGetState(&Accounting), DxgkSubmissionPrecharged);
     ok_eq_long(DeviceCount, 1);
     ok_eq_long(ProcessCount, 1);
-    ok_bool_true(DxgkSubmissionAccountingCommitLocked(&Accounting, &DeviceCount, &ProcessCount), "precharged submission commits");
+    ok_bool_true(DxgkTrackedWorkTestCommitAccounting(&Accounting, &DeviceCount, &ProcessCount), "precharged submission commits");
     ok_eq_long(DxgkSubmissionAccountingGetState(&Accounting), DxgkSubmissionCommitted);
     ok_eq_long(DeviceCount, 1);
     ok_eq_long(ProcessCount, 1);
@@ -304,13 +350,13 @@ static VOID DxgkTrackedWorkTestSubmissionAccounting(VOID)
     ok_eq_long(ProcessCount, 0);
 
     DxgkSubmissionAccountingInitialize(&Accounting);
-    ok_bool_true(DxgkSubmissionAccountingTryPrechargeLocked(&Accounting, &DeviceCount, &ProcessCount, 2, 3), "queued prepared submission is precharged");
+    ok_bool_true(DxgkTrackedWorkTestTryPrecharge(&Accounting, &DeviceCount, &ProcessCount, 2, 3), "queued prepared submission is precharged");
     ok_bool_true(DxgkSubmissionAccountingRelease(&Accounting, &DeviceCount, &ProcessCount), "prepared cancellation releases its precharge");
     ok_eq_long(DeviceCount, 0);
     ok_eq_long(ProcessCount, 0);
 
     DxgkSubmissionAccountingInitialize(&Accounting);
-    ok_bool_true(DxgkSubmissionAccountingCommitLocked(&Accounting, &DeviceCount, &ProcessCount), "non-precharged internal submission commits");
+    ok_bool_true(DxgkTrackedWorkTestCommitAccounting(&Accounting, &DeviceCount, &ProcessCount), "non-precharged internal submission commits");
     ok_eq_long(DeviceCount, 1);
     ok_eq_long(ProcessCount, 1);
     ok_bool_true(DxgkSubmissionAccountingRelease(&Accounting, &DeviceCount, &ProcessCount), "immediately completed internal submission releases");
@@ -320,7 +366,7 @@ static VOID DxgkTrackedWorkTestSubmissionAccounting(VOID)
     DeviceCount = 2;
     ProcessCount = 1;
     DxgkSubmissionAccountingInitialize(&Accounting);
-    ok_bool_false(DxgkSubmissionAccountingTryPrechargeLocked(&Accounting, &DeviceCount, &ProcessCount, 2, 4), "device limit rejects admission");
+    ok_bool_false(DxgkTrackedWorkTestTryPrecharge(&Accounting, &DeviceCount, &ProcessCount, 2, 4), "device limit rejects admission");
     ok_eq_long(DxgkSubmissionAccountingGetState(&Accounting), DxgkSubmissionUnaccounted);
     ok_eq_long(DeviceCount, 2);
     ok_eq_long(ProcessCount, 1);
@@ -330,8 +376,8 @@ static VOID DxgkTrackedWorkTestSubmissionAccounting(VOID)
     ProcessCount = 1;
     DxgkSubmissionAccountingInitialize(&Accounting);
     DxgkSubmissionAccountingInitialize(&OtherAccounting);
-    ok_bool_true(DxgkSubmissionAccountingTryPrechargeLocked(&Accounting, &DeviceCount, &ProcessCount, 2, 2), "second device consumes the final process slot");
-    ok_bool_false(DxgkSubmissionAccountingTryPrechargeLocked(&OtherAccounting, &OtherDeviceCount, &ProcessCount, 2, 2), "process limit spans distinct devices");
+    ok_bool_true(DxgkTrackedWorkTestTryPrecharge(&Accounting, &DeviceCount, &ProcessCount, 2, 2), "second device consumes the final process slot");
+    ok_bool_false(DxgkTrackedWorkTestTryPrecharge(&OtherAccounting, &OtherDeviceCount, &ProcessCount, 2, 2), "process limit spans distinct devices");
     ok_eq_long(DeviceCount, 1);
     ok_eq_long(OtherDeviceCount, 0);
     ok_eq_long(ProcessCount, 2);
