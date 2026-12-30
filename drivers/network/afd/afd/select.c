@@ -622,6 +622,15 @@ static BOOLEAN UpdatePollWithFCB( PAFD_ACTIVE_POLL Poll, PFILE_OBJECT FileObject
         FileObject = (PFILE_OBJECT)AFD_HANDLES(Poll->Irp)[i].Handle;
         FCB = FileObject->FsContext;
 
+        /* A poll holds a reference to each file object it watches, so one
+           of them can outlive the handle it came from, and an endpoint
+           that outlived its handle has let go of its file object. Polls
+           naming it are finished when its handle goes, so this is not
+           expected to be reached; it is checked because the alternative
+           if it ever is, at this IRQL, is a bugcheck with nothing to say
+           which poll it came from. */
+        if( !FCB ) continue;
+
         PollReq->Handles[i].Status = PollReq->Handles[i].Events & FCB->PollState;
         if( PollReq->Handles[i].Status ) {
             AFD_DbgPrint(MID_TRACE,("Signalling %p with %x\n",
@@ -642,6 +651,11 @@ VOID PollReeval( PAFD_DEVICE_EXTENSION DeviceExt, PFILE_OBJECT FileObject ) {
 
     AFD_DbgPrint(MID_TRACE,("Called: DeviceExt %p FileObject %p\n",
                             DeviceExt, FileObject));
+
+    /* An endpoint that outlived its handle has no file object left, and
+       no select of its own either: everything that could have been
+       waiting on it was finished when the handle went. */
+    if( !FileObject ) return;
 
     KeAcquireSpinLock( &DeviceExt->Lock, &OldIrql );
 
