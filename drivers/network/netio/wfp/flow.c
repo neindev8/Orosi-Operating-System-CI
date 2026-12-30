@@ -1822,9 +1822,6 @@ WfpFindStreamEndpoint(
     return Found;
 }
 
-/* Mark the TCP flow a handle names as aborted, and return its endpoint: from then on the stream
-   data of the flow is dropped, the data being classified included, while the stack tears the
-   connection down. FALSE when the handle names no TCP flow. */
 /* A callout has set a classify option on the traffic of this endpoint. The engine keeps it with the
    endpoint's flows, which is where the information belongs and where the parts of the engine that
    will act on it look.
@@ -1881,6 +1878,9 @@ WfpRecordClassifyOption(
     KeReleaseSpinLock(&WfpLock, OldIrql);
 }
 
+/* Mark the TCP flow a handle names as aborted, and return its endpoint: from then on the stream
+   data of the flow is dropped, the data being classified included, while the stack tears the
+   connection down. FALSE when the handle names no TCP flow. */
 BOOLEAN
 WfpAbortStreamFlow(
     _In_ UINT64 FlowId,

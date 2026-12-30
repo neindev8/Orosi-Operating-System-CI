@@ -396,6 +396,8 @@ FwpsClassifyOptionSet0(
     }
     if (newValue->type != FWP_UINT32)
     {
+        /* UNMEASURED: every option here carries a 32-bit value, so another type is a caller's
+           mistake rather than something to act on. What Windows answers is queued for measurement. */
         return STATUS_INVALID_PARAMETER;
     }
 
@@ -407,6 +409,9 @@ FwpsClassifyOptionSet0(
         case FWP_CLASSIFY_OPTION_MCAST_BCAST_LIFETIME:
             break;
         default:
+            /* UNMEASURED: an option this engine does not know. Refused rather than accepted
+               silently, so a caller is not told that something took effect which never will.
+               What Windows answers is queued for measurement. */
             return STATUS_NOT_SUPPORTED;
     }
 
@@ -418,11 +423,15 @@ FwpsClassifyOptionSet0(
 
 /* What the stack knows about a packet list beyond the packet itself. Measured on Windows 11 26100
    for traffic with no IPsec: the query is accepted with no flags, with the inbound bit and with the
-   outbound bit, and reports eight zero bytes; the two IPsec bits together are refused with
-   STATUS_FWP_INVALID_FLAGS, being mutually exclusive; and bits the query does not define are
-   ignored rather than refused. This stack has no IPsec at all, so zero is not a placeholder but the
-   answer: nothing in it was secured. The one field it can fill is whether the list was injected,
-   which the engine knows from the tag it put on the packet. */
+   outbound bit, and reports eight zero bytes; the two directions together are refused with
+   STATUS_FWP_INVALID_FLAGS, one packet list arriving or departing but not both; and bits the query
+   does not define are ignored rather than refused. This stack has no IPsec at all, so zero is not a
+   placeholder but the answer: nothing in it was secured. The one field it can fill is whether the
+   list was injected, which the engine knows from the tag it put on the packet.
+   UNMEASURED: that Windows reports a list carrying an injection tag as reinjected. The measurement
+   covered traffic that was not injected, where both it and this engine report zero. The field names
+   what it holds and the engine knows the answer, so it is filled rather than left at zero; a run
+   that injects a list is queued for the next measurement. */
 NTSTATUS
 NTAPI
 FwpsGetPacketListSecurityInformation0(
@@ -437,8 +446,8 @@ FwpsGetPacketListSecurityInformation0(
     {
         return STATUS_INVALID_PARAMETER;
     }
-    if ((queryFlags & FWPS_PACKET_LIST_INFORMATION_QUERY_IPSEC_INBOUND) != 0 &&
-        (queryFlags & FWPS_PACKET_LIST_INFORMATION_QUERY_IPSEC_OUTBOUND) != 0)
+    if ((queryFlags & FWPS_PACKET_LIST_INFORMATION_QUERY_INBOUND) != 0 &&
+        (queryFlags & FWPS_PACKET_LIST_INFORMATION_QUERY_OUTBOUND) != 0)
     {
         /* one packet list arrives or departs; it cannot do both */
         return STATUS_FWP_INVALID_FLAGS;

@@ -959,6 +959,7 @@ WfpClassifyIpPacket(
     UINT Copied;
     ULONG Source;
     ULONG Destination;
+    UINT Present;
     BOOLEAN Accepted;
 
     if (!WfpShimPacketActive())
@@ -982,6 +983,18 @@ WfpClassifyIpPacket(
     {
         IPPacket->WfpAccepted = TRUE;
         return TRUE;
+    }
+
+    /* the length is the sender's claim, and a packet carrying 40 bytes may claim 65535. Allocate
+       for what is actually there, so a claim costs nothing. */
+    NdisQueryPacket(IPPacket->NdisPacket, NULL, NULL, NULL, &Present);
+    if (Present > IPPacket->Position)
+    {
+        Present -= IPPacket->Position;
+        if (Length > Present)
+        {
+            Length = Present;
+        }
     }
 
     Buffer = ExAllocatePoolWithTag(NonPagedPoolNx, Length, PACKET_BUFFER_TAG);
@@ -1017,6 +1030,12 @@ WfpClassifyIpPacket(
     Packet.LocalAddress = Outbound ? Source : Destination;
     Packet.RemoteAddress = Outbound ? Destination : Source;
     Packet.HeaderSize = (ULONG)(Header[0] & 0x0F) * 4;
+    if (Packet.HeaderSize > Copied)
+    {
+        /* the header length is the sender's claim as well; a classify reads no further than what
+           was copied */
+        Packet.HeaderSize = Copied;
+    }
     Packet.Data = Buffer;
     Packet.Length = Copied;
     Packet.Tag = IPPacket->WfpTag;

@@ -33,8 +33,8 @@ static const FWP_CLASSIFY_OPTION_TYPE Options[OPTION_COUNT] = {
     FWP_CLASSIFY_OPTION_MCAST_BCAST_LIFETIME
 };
 
-/* flags 1 and 2 are the inbound and outbound IPsec queries and are mutually exclusive; the last
-   value asks for everything inbound, and its high bits are not a flag this stack knows */
+/* flags 1 and 2 are the inbound and outbound directions, which one packet list cannot both be; the
+   last value asks for everything inbound, and its high bits are not a flag this stack knows */
 static const UINT32 QueryFlags[FLAG_COUNT] = { 0, 1, 2, 3, FWPS_PACKET_LIST_INFORMATION_QUERY_ALL_INBOUND };
 
 typedef struct _OPTION_RESULT
@@ -345,8 +345,8 @@ CheckInformation(VOID)
     }
 
     /* Measured on Windows 11 26100 for traffic with no IPsec: flags 0, 1 and 2 are accepted and
-       report eight zero bytes; both IPsec bits at once are refused with STATUS_FWP_INVALID_FLAGS,
-       because inbound and outbound are mutually exclusive; and bits the query does not define are
+       report eight zero bytes; both directions at once are refused with STATUS_FWP_INVALID_FLAGS,
+       one list arriving or departing but not both; and bits the query does not define are
        ignored rather than refused. */
     for (Index = 0; Index < FLAG_COUNT; Index++)
     {
