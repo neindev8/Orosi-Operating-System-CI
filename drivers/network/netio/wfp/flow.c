@@ -266,6 +266,31 @@ WfpFlowToGroup(
            Flow->RemoteAddress == 0xffffffff;
 }
 
+/* Whether the state of this endpoint is one that ends of its own accord.
+
+   Only the state of a CONNECTIONLESS endpoint does. Everything the lifetimes above were measured
+   and written for is a datagram: a state made because a datagram was authorised, ended because no
+   datagram used it for a while, and made again by the next datagram, which is authorised afresh.
+   A connection has none of that shape. Its state is made when the connection is established and
+   ends when the connection closes, and nothing renews it in between - the only place that marks a
+   state as used is the datagram lookup below, which a connection reaches exactly once, when it is
+   established. Ageing a connection's state would therefore end it about one lifetime after it was
+   established whether or not it was carrying anything: every callout holding a flow context on it
+   would be told the flow was over while the connection was still up, and the stream path would
+   then find no flow for that endpoint and let the rest of the connection past without classifying
+   it at all.
+   Only UDP is named here, rather than everything that is not TCP, because UDP is what was
+   measured. Nothing else reaches this list today: a state is made either by the datagram path or
+   by a connection being established. If another connectionless protocol is ever given state here,
+   it belongs in this test, with its own measurement. */
+static
+BOOLEAN
+WfpFlowExpires(
+    _In_ const WFP_FLOW *Flow)
+{
+    return Flow->Protocol == IPPROTO_UDP;
+}
+
 static
 ULONG64
 WfpFlowLifetime(
@@ -369,7 +394,7 @@ WfpSweepFlows(
     {
         NextEntry = Entry->Flink;
         Flow = CONTAINING_RECORD(Entry, WFP_FLOW, Link);
-        if (Now - Flow->LastActivity >= WfpFlowLifetime(Flow))
+        if (WfpFlowExpires(Flow) && Now - Flow->LastActivity >= WfpFlowLifetime(Flow))
         {
             WfpUnlinkFlowLocked(Flow, &FreeList, &Removed);
         }
@@ -505,7 +530,7 @@ WfpFindFlowLocked(
             /* A state that has gone unused for its whole life is over: it is taken away here, so
                that the datagram which found it is authorised afresh and gets a new one. Windows
                ends such a state on the next send rather than on a timer, which is what this is. */
-            if (Now - Flow->LastActivity >= WfpFlowLifetime(Flow))
+            if (WfpFlowExpires(Flow) && Now - Flow->LastActivity >= WfpFlowLifetime(Flow))
             {
                 WfpUnlinkFlowLocked(Flow, FreeList, Removed);
                 return 0;
