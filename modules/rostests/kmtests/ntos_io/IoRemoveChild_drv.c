@@ -18,6 +18,7 @@ typedef struct _FIXTURE_PARENT
     PDEVICE_OBJECT Child;
     PIO_WORKITEM WorkItem;
     PIO_WORKITEM FailWorkItem;
+    volatile LONG WorkPending;
     BOOLEAN FailAfterChildRemove;
     BOOLEAN ChildPresent;
     BOOLEAN ChildReferenced;
@@ -48,6 +49,17 @@ typedef struct _FIXTURE_CHILD
 
 static WCHAR ServicePath[260];
 
+static VOID FixtureQueue(PFIXTURE_PARENT Parent, PIO_WORKITEM Item, PIO_WORKITEM_ROUTINE Routine)
+{
+    InterlockedIncrement(&Parent->WorkPending);
+    IoQueueWorkItem(Item, Routine, DelayedWorkQueue, Parent);
+}
+
+static VOID FixtureWorkDone(PFIXTURE_PARENT Parent)
+{
+    InterlockedDecrement(&Parent->WorkPending);
+}
+
 static VOID FixtureRecord(PFIXTURE_PARENT Parent, PCWSTR Name, ULONG Value)
 {
     RtlWriteRegistryValue(RTL_REGISTRY_ABSOLUTE, Parent->ValuePath, Name, REG_DWORD, &Value, sizeof(Value));
@@ -70,6 +82,7 @@ static VOID NTAPI FixtureReportChildMissing(PDEVICE_OBJECT DeviceObject, PVOID C
     Parent->ChildReferenced = TRUE;
     Parent->ChildPresent = FALSE;
     IoInvalidateDeviceRelations(Parent->Pdo, BusRelations);
+    FixtureWorkDone(Parent);
 }
 
 static VOID NTAPI FixtureOpenGrandchild(PDEVICE_OBJECT DeviceObject, PVOID Context)
@@ -91,6 +104,7 @@ static VOID NTAPI FixtureOpenGrandchild(PDEVICE_OBJECT DeviceObject, PVOID Conte
 
     Parent->ChildPresent = FALSE;
     IoInvalidateDeviceRelations(Parent->Pdo, BusRelations);
+    FixtureWorkDone(Parent);
 }
 
 static VOID NTAPI FixtureFailParent(PDEVICE_OBJECT DeviceObject, PVOID Context)
@@ -101,6 +115,7 @@ static VOID NTAPI FixtureFailParent(PDEVICE_OBJECT DeviceObject, PVOID Context)
 
     Parent->FailParent = TRUE;
     IoInvalidateDeviceState(Parent->Pdo);
+    FixtureWorkDone(Parent);
 }
 
 static NTSTATUS FixtureChildQueryId(PIRP Irp)
@@ -173,7 +188,7 @@ static NTSTATUS FixtureGrandchildPnp(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 
         case IRP_MN_START_DEVICE:
             FixtureRecord(Parent, L"GrandchildStarts", ++Parent->GrandchildStarts);
-            IoQueueWorkItem(Parent->WorkItem, FixtureOpenGrandchild, DelayedWorkQueue, Parent);
+            FixtureQueue(Parent, Parent->WorkItem, FixtureOpenGrandchild);
             return FixtureComplete(Irp, STATUS_SUCCESS);
 
         case IRP_MN_QUERY_REMOVE_DEVICE:
@@ -279,7 +294,7 @@ static NTSTATUS FixtureChildPnp(PDEVICE_OBJECT DeviceObject, PIRP Irp)
             FixtureRecord(Parent, L"ChildStarts", ++Parent->ChildStarts);
             if (Parent->Nested)
                 return FixtureComplete(Irp, FixtureCreateGrandchild(DeviceObject, Parent));
-            IoQueueWorkItem(Parent->WorkItem, FixtureReportChildMissing, DelayedWorkQueue, Parent);
+            FixtureQueue(Parent, Parent->WorkItem, FixtureReportChildMissing);
             return FixtureComplete(Irp, STATUS_SUCCESS);
 
         case IRP_MN_QUERY_REMOVE_DEVICE:
@@ -292,7 +307,7 @@ static NTSTATUS FixtureChildPnp(PDEVICE_OBJECT DeviceObject, PIRP Irp)
         case IRP_MN_SURPRISE_REMOVAL:
             FixtureRecord(Parent, L"ChildSurprises", ++Parent->ChildSurprises);
             if (Parent->Nested)
-                IoQueueWorkItem(Parent->FailWorkItem, FixtureFailParent, DelayedWorkQueue, Parent);
+                FixtureQueue(Parent, Parent->FailWorkItem, FixtureFailParent);
             return FixtureComplete(Irp, STATUS_SUCCESS);
 
         case IRP_MN_REMOVE_DEVICE:
@@ -304,7 +319,7 @@ static NTSTATUS FixtureChildPnp(PDEVICE_OBJECT DeviceObject, PIRP Irp)
                 Parent->ChildDeleted = TRUE;
                 IoDeleteDevice(DeviceObject);
                 if (Parent->FailAfterChildRemove)
-                    IoQueueWorkItem(Parent->FailWorkItem, FixtureFailParent, DelayedWorkQueue, Parent);
+                    FixtureQueue(Parent, Parent->FailWorkItem, FixtureFailParent);
             }
             return STATUS_SUCCESS;
 
@@ -398,6 +413,13 @@ static NTSTATUS FixtureParentPnp(PDEVICE_OBJECT DeviceObject, PIRP Irp)
             {
                 Parent->ChildReferenced = FALSE;
                 ObDereferenceObject(Parent->Child);
+            }
+            /* A queued or running work item must not be freed under the worker. */
+            while (Parent->WorkPending != 0)
+            {
+                LARGE_INTEGER Delay;
+                Delay.QuadPart = -10 * 1000 * 10;
+                KeDelayExecutionThread(KernelMode, FALSE, &Delay);
             }
             IoFreeWorkItem(Parent->WorkItem);
             IoFreeWorkItem(Parent->FailWorkItem);
