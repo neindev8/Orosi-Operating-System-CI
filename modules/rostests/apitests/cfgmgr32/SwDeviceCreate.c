@@ -168,6 +168,95 @@ CreationCallback(
     SetEvent(CallbackDone);
 }
 
+/*
+ * Closing the device from inside the creation callback. A caller is told
+ * about its device in that callback and is entitled to act on it there,
+ * giving up on it included: closing on a failed creation is the obvious case.
+ *
+ * The close then runs on the callback thread itself, so anything in
+ * SwDeviceClose that waits for the callback to finish is waiting for the
+ * call it is sitting inside. That wait cannot be satisfied, and on a
+ * thread-pool thread it keeps the slot with it.
+ *
+ * The create runs on a thread of its own here, because a test that hangs
+ * reports nothing and takes the whole leg with it. This one waits with a
+ * deadline and says what happened.
+ */
+static DWORD CloseInCallbackThreadId;
+
+static VOID WINAPI
+ClosingCallback(
+    _In_ HSWDEVICE hSwDevice,
+    _In_ HRESULT CreateResult,
+    _In_opt_ PVOID pContext,
+    _In_opt_ PCWSTR pszDeviceInstanceId)
+{
+    UNREFERENCED_PARAMETER(CreateResult);
+    UNREFERENCED_PARAMETER(pContext);
+    UNREFERENCED_PARAMETER(pszDeviceInstanceId);
+
+    CloseInCallbackThreadId = GetCurrentThreadId();
+    pSwDeviceClose(hSwDevice);
+}
+
+static DWORD WINAPI
+CloseInCallbackThread(_In_ PVOID Parameter)
+{
+    SW_DEVICE_CREATE_INFO CreateInfo;
+    HSWDEVICE hSwDevice = NULL;
+
+    UNREFERENCED_PARAMETER(Parameter);
+
+    ZeroMemory(&CreateInfo, sizeof(CreateInfo));
+    CreateInfo.cbSize = sizeof(CreateInfo);
+    CreateInfo.pszInstanceId = L"NrgCloseInCb";
+    CreateInfo.pszzHardwareIds = TEST_HWID;
+    CreateInfo.CapabilityFlags = SWDeviceCapabilitiesNone;
+    CreateInfo.pszDeviceDescription = L"close from the callback";
+
+    return (DWORD)pSwDeviceCreate(TEST_ENUMERATOR, L"HTREE\\ROOT\\0",
+                                  &CreateInfo, 0, NULL, ClosingCallback,
+                                  NULL, &hSwDevice);
+}
+
+static
+VOID
+TestCloseFromCallback(VOID)
+{
+    HANDLE Thread;
+    DWORD Waited;
+
+    CloseInCallbackThreadId = 0;
+
+    Thread = CreateThread(NULL, 0, CloseInCallbackThread, NULL, 0, NULL);
+    if (Thread == NULL)
+    {
+        skip("could not start the thread for the close-from-callback case\n");
+        return;
+    }
+
+    /* A deadline, not a measurement: ten seconds is far longer than a
+     * creation and its callback take. */
+    Waited = WaitForSingleObject(Thread, 10000);
+    ok(Waited == WAIT_OBJECT_0,
+       "closing from inside the creation callback did not finish: the wait "
+       "returned 0x%08lx. The close runs on the callback thread, so a wait "
+       "for that callback cannot be satisfied.\n", Waited);
+
+    if (Waited != WAIT_OBJECT_0)
+    {
+        /* A thread left stuck in the pool makes every later check suspect. */
+        skip("the callback thread is stuck; the rest of this case cannot run\n");
+        return;
+    }
+
+    ok(CloseInCallbackThreadId != 0, "the creation callback did not run\n");
+    ok(CloseInCallbackThreadId != GetCurrentThreadId(),
+       "the callback ran on the calling thread, so this case says nothing "
+       "about closing from the callback thread\n");
+    CloseHandle(Thread);
+}
+
 static
 VOID
 TestParameters(VOID)
@@ -783,6 +872,7 @@ START_TEST(SwDeviceCreate)
     TestCreateAndClose();
     TestDriverRequiredWithNoDriver();
     TestPresentWithoutDriverRequired();
+    TestCloseFromCallback();
 
     CloseHandle(CallbackDone);
     FreeLibrary(hCfgMgr);
