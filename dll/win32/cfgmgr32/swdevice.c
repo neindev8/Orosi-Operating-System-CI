@@ -100,6 +100,12 @@ SwpConfigRetToHResult(
     }
 }
 
+/* cfgmgr32's own, in cfgmgr.c: takes a devnode out of the root bus's list
+ * without touching its registry keys. Not exported and in no header, since
+ * nothing outside this dll has any business ending a device's presence
+ * without uninstalling it. */
+CONFIGRET WINAPI CmpDeregisterDevNode(_In_ DEVINST dnDevInst);
+
 /*
  * @implemented
  */
@@ -383,6 +389,19 @@ SwDeviceClose(
 
         if (cr != CR_SUCCESS)
             WARN("could not remove %s from the tree: 0x%lx\n",
+                 debugstr_w(Device->InstanceId), cr);
+
+        /*
+         * A remove request only brings the node to the removed state. The
+         * root bus goes on listing it, so it is still located as a present
+         * device and the same instance id cannot be created again - which
+         * is the whole point of closing it. Deregistering is what takes it
+         * out of the bus's list, and it leaves the key and the properties
+         * alone, which is what the next creation needs to find.
+         */
+        cr = CmpDeregisterDevNode(Device->DevInst);
+        if (cr != CR_SUCCESS)
+            WARN("could not deregister %s: 0x%lx\n",
                  debugstr_w(Device->InstanceId), cr);
     }
 
