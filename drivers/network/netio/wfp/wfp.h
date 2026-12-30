@@ -130,6 +130,7 @@ typedef struct _WFP_PENDING_OPTIONS
 {
     LIST_ENTRY Link;
     ULONG64 EndpointId;
+    ULONG64 Recorded;
     BOOLEAN MulticastStateSet;
     BOOLEAN LooseSourceMapping;
     ULONG MulticastState;

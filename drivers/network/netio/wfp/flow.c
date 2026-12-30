@@ -132,6 +132,11 @@ WfpFindFlowContextLocked(
     return Flow != NULL ? WfpFindContextLocked(Flow, LayerId, Callout) : NULL;
 }
 
+/* Called from the sweep as well as from endpoint close, so at DISPATCH_LEVEL, which the whole
+   path is good for: a callout's flow delete function is contracted to run there and must be
+   non-paged, and WfpDereferenceCallout only takes WfpLock and, on the last reference, frees a
+   WFP_CALLOUT that its one allocation site takes from NonPagedPoolNx. Nothing here wants PASSIVE.
+   The lock is not held: every caller releases it before releasing what it unlinked. */
 VOID
 WfpDeleteFlowContext(
     _In_ PWFP_FLOW_CONTEXT FlowContext)
@@ -255,6 +260,11 @@ FwpsFlowRemoveContext0(
 #define WFP_MCAST_LIFETIME    30
 #define WFP_SWEEP_SECONDS     15
 
+/* A request made at an authorisation is taken by the state that authorisation creates, which
+   happens in the same classify sequence. One still here long after that is an orphan: the
+   authorisation it belonged to never made a state, because the endpoint closed under it. */
+#define WFP_PENDING_SECONDS   30
+
 static
 BOOLEAN
 WfpFlowToGroup(
@@ -374,9 +384,10 @@ WfpSweepFlows(
     _In_opt_ PVOID Argument1,
     _In_opt_ PVOID Argument2)
 {
+    PWFP_PENDING_OPTIONS Pending;
     PWFP_FLOW_CONTEXT Removed = NULL;
     PLIST_ENTRY Entry, NextEntry;
-    LIST_ENTRY FreeList;
+    LIST_ENTRY FreeList, StaleList;
     ULONG64 Now;
     PWFP_FLOW Flow;
     KIRQL OldIrql;
@@ -387,6 +398,7 @@ WfpSweepFlows(
     UNREFERENCED_PARAMETER(Argument2);
 
     InitializeListHead(&FreeList);
+    InitializeListHead(&StaleList);
     Now = KeQueryInterruptTime();
 
     KeAcquireSpinLock(&WfpLock, &OldIrql);
@@ -399,11 +411,34 @@ WfpSweepFlows(
             WfpUnlinkFlowLocked(Flow, &FreeList, &Removed);
         }
     }
+
+    /* A request whose state was never made has no owner and nothing else to take it away: the
+       endpoint it was for is already gone, so its close took away the states it had and found
+       nothing of this one. Age is all there is to go on. */
+    for (Entry = WfpPendingOptions.Flink; Entry != &WfpPendingOptions; Entry = NextEntry)
+    {
+        NextEntry = Entry->Flink;
+        Pending = CONTAINING_RECORD(Entry, WFP_PENDING_OPTIONS, Link);
+        if (Now - Pending->Recorded >= (ULONG64)WFP_PENDING_SECONDS * 10000000)
+        {
+            RemoveEntryList(&Pending->Link);
+            InsertTailList(&StaleList, &Pending->Link);
+        }
+    }
     KeReleaseSpinLock(&WfpLock, OldIrql);
+
+    while (!IsListEmpty(&StaleList))
+    {
+        Pending = CONTAINING_RECORD(RemoveHeadList(&StaleList), WFP_PENDING_OPTIONS, Link);
+        ExFreePoolWithTag(Pending, WFP_TAG);
+    }
 
     WfpReleaseFlows(&FreeList, Removed);
 }
 
+/* netio defines no DriverUnload and cannot be unloaded, so this timer runs for the life of the
+   system and is never cancelled. If netio is ever given an unload, it must cancel this timer and
+   KeFlushQueuedDpcs before anything frees WfpFlows. */
 VOID
 WfpFlowStartup(VOID)
 {
@@ -2093,35 +2128,22 @@ WfpFindStreamEndpoint(
     return Found;
 }
 
-/* A callout has set a classify option on the traffic of this endpoint. The engine keeps it with the
-   endpoint's flows, which is where the information belongs and where the parts of the engine that
-   will act on it look.
-   What is acted upon today: nothing of the three that would need state to expire on a timer - a
-   unicast lifetime, a multicast/broadcast lifetime, and the multicast state - because this engine
-   keeps datagram state for as long as the endpoint lives rather than on a timer, and inventing a
-   shorter life for it here would change when callouts are called without anything asking for it.
-   A loose source mapping needs nothing: datagram state here is already found for a datagram from
-   any source, which is what the option asks for. The values are recorded rather than discarded so
-   that the timer work, when it happens, has them and so that a reader can see what a callout asked
-   for; none of them is reported back as having taken effect. */
-VOID
-WfpRecordClassifyOption(
+/* One look at what the endpoint has. Takes the record it is given if it needs one, and says
+   whether what was asked for has a home now: FALSE only when a record is needed and none was
+   given, which is the one case worth looking a second time for. */
+static
+BOOLEAN
+WfpRecordOptionOnce(
     _In_ ULONG64 EndpointId,
     _In_ ULONG Option,
-    _In_ ULONG Value)
+    _In_ ULONG Value,
+    _Inout_ PWFP_PENDING_OPTIONS *SpareOut)
 {
-    PWFP_PENDING_OPTIONS Spare, Waiting = NULL;
+    PWFP_PENDING_OPTIONS Spare = *SpareOut, Waiting = NULL;
     BOOLEAN Found = FALSE;
     PLIST_ENTRY Entry;
     PWFP_FLOW Flow;
     KIRQL OldIrql;
-
-    if (EndpointId == 0)
-    {
-        return;
-    }
-
-    Spare = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Spare), WFP_TAG);
 
     KeAcquireSpinLock(&WfpLock, &OldIrql);
     for (Entry = WfpFlows.Flink; Entry != &WfpFlows; Entry = Entry->Flink)
@@ -2154,7 +2176,7 @@ WfpRecordClassifyOption(
 
     /* Nothing of that endpoint exists yet: the authorisation that is asking has not created its
        state, so what it asked for waits here for that state to be made. */
-    if (!Found && Spare != NULL)
+    if (!Found)
     {
         for (Entry = WfpPendingOptions.Flink; Entry != &WfpPendingOptions; Entry = Entry->Flink)
         {
@@ -2165,7 +2187,7 @@ WfpRecordClassifyOption(
             }
             Waiting = NULL;
         }
-        if (Waiting == NULL)
+        if (Waiting == NULL && Spare != NULL)
         {
             RtlZeroMemory(Spare, sizeof(*Spare));
             Spare->EndpointId = EndpointId;
@@ -2173,6 +2195,11 @@ WfpRecordClassifyOption(
             Waiting = Spare;
             Spare = NULL;
         }
+    }
+
+    if (Waiting != NULL)
+    {
+        Waiting->Recorded = KeQueryInterruptTime();
         switch (Option)
         {
             case FWP_CLASSIFY_OPTION_MULTICAST_STATE:
@@ -2193,6 +2220,54 @@ WfpRecordClassifyOption(
         }
     }
     KeReleaseSpinLock(&WfpLock, OldIrql);
+
+    *SpareOut = Spare;
+    return Found || Waiting != NULL;
+}
+
+/* A callout has set a classify option on the traffic of this endpoint. The engine keeps it with the
+   state of that endpoint, which is where the information belongs and where the parts of the engine
+   that act on it look.
+   What is acted upon: a unicast lifetime and a multicast/broadcast lifetime, which decide how long
+   the state of a connectionless endpoint lives (WfpFlowLifetime). A loose source mapping needs
+   nothing, because state here is already found for a datagram from any source, which is what the
+   option asks for. A multicast state is recorded and nothing acts on it; it is not reported back as
+   having taken effect.
+   A callout sets these during the authorisation, which is before the state that authorisation
+   creates exists, so when the endpoint has no state yet what was asked for waits in
+   WfpPendingOptions for the first state made for that endpoint to take it.
+   UNMEASURED, and worth knowing before anyone relies on it: an option is applied to EVERY state of
+   the endpoint, not only to the one being authorised, so a connectionless socket already talking
+   to one peer gives a second peer's state the lifetime asked for at the first peer's
+   authorisation. That follows from "the state of that endpoint", and the runs on Windows do not
+   settle it: the one that set a lifetime at the authorisation used a single peer, and the one with
+   several destinations set no lifetime. A run that sets a lifetime at the authorisation of the
+   first of two peers, and then measures how long the second peer's state lives, is what would say
+   whether Windows scopes a request to the one state or to the endpoint. */
+VOID
+WfpRecordClassifyOption(
+    _In_ ULONG64 EndpointId,
+    _In_ ULONG Option,
+    _In_ ULONG Value)
+{
+    PWFP_PENDING_OPTIONS Spare = NULL;
+
+    if (EndpointId == 0)
+    {
+        return;
+    }
+
+    /* Twice at most: the first look says whether a record is needed at all, pool cannot be taken
+       with the lock held, and the look is made again after taking it because the state this was
+       asked for may have been created in between. */
+    if (!WfpRecordOptionOnce(EndpointId, Option, Value, &Spare))
+    {
+        Spare = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Spare), WFP_TAG);
+        if (Spare != NULL)
+        {
+            (VOID)WfpRecordOptionOnce(EndpointId, Option, Value, &Spare);
+        }
+    }
 
     if (Spare != NULL)
     {
