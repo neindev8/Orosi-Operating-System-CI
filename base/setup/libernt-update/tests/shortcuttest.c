@@ -7,7 +7,7 @@
  */
 
 /*
- * Regression for Pam's review of ae40ee1347: the shortcut target used to be
+ * Regression for the review of ae40ee1347: the shortcut target used to be
  * built as Root+Target without a separator; this tree's BS_TARGET.Root has
  * no trailing backslash ('C:' online, stripped for images), so the .lnk
  * destination came out drive-relative ('C:Orosi\...').

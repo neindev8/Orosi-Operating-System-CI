@@ -11,7 +11,7 @@
  *     HvMarkCellDirty set a zero-length range and left its block clean, which is
  *     exactly what tripped ASSERT(HvIsCellDirty(Hive, Cell)) on the checked kernel.
  *   - a cell that spans several blocks: the buggy code marked only its first block.
- * Fails on 25c67ffe3b4 (pre-fix), passes on 014bc3d0dab (Stanley 3fd048291d).
+ * Fails on 25c67ffe3b4 (pre-fix), passes on 014bc3d0dab (3fd048291d).
  */
 
 #include <stdio.h>

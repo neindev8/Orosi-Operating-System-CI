@@ -5,7 +5,7 @@
  *              the legacy interface contract, modesetting on the QEMU
  *              bochs-display framebuffer, and init/teardown with self-owned
  *              code only (no vendor driver content).
- * COPYRIGHT:   Copyright 2026 Pam (pam-mvzy3ngz)
+ * COPYRIGHT:   Copyright 2026 Leeway Open Software
  */
 
 #include <ntddk.h>

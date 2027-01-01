@@ -1,8 +1,8 @@
 # LRM-RS — Driver Verifier contract stages + differential
 
 Leeway experimental (LRM-RS lead). `src/vf.rs` is a **clean-room** Rust of the Driver-Verifier
-decision logic the C enforces on a *verified* driver (Dwight's `ntoskrnl/vf/vfirql.c`,
-`ntoskrnl/vf/vfpool.c`, `ntoskrnl/nvs/nt/ntdrvmgmt.c`, observed via Ryan's
+decision logic the C enforces on a *verified* driver (`ntoskrnl/vf/vfirql.c`,
+`ntoskrnl/vf/vfpool.c`, `ntoskrnl/nvs/nt/ntdrvmgmt.c`, observed via the
 `OBSERVED-CONTRACTS-SPECIAL-POOL-VERIFIER.md`). OUR code: contracts observed, no source copied
 (owner decision 2026-11-14, hybrid). **C reference pinned at `feat/special-pool 5f5f92ed47a`**
 (stage 5 / 2a not yet compile-confirmed in CI, so the diff is pinned, not tracking the branch head).
@@ -10,7 +10,7 @@ decision logic the C enforces on a *verified* driver (Dwight's `ntoskrnl/vf/vfir
 Bug check: `DRIVER_VERIFIER_DETECTED_VIOLATION` (0xC4). Its parameter layout is
 `(SubCode, Irql, P3, P4)` — sub-code in **P1** (unlike special pool's 0xC1, which carries the
 sub-code in P4). `MI_VERIFIER_IMPLEMENTED_LEVEL = DRIVER_VERIFIER_SPECIAL_POOLING(0x1) |
-DRIVER_VERIFIER_TRACK_POOL_ALLOCATIONS(0x8) = 0x9` (god's "level 0x9").
+DRIVER_VERIFIER_TRACK_POOL_ALLOCATIONS(0x8) = 0x9` (the "level 0x9").
 
 ## Stage 2a — IRQL rules at the lock/wait calls (DONE)
 `vf.rs` mirrors `vfirql.c` exactly. Each rule bug-checks 0xC4 with `(SubCode, Irql, Object, Extra)`:

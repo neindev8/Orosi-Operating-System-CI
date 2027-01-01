@@ -1,7 +1,7 @@
 # LRM-RS — Special Pool engine contract + differential
 
 Leeway experimental (LRM-RS lead). `src/lib.rs` is a **clean-room** Rust implementation of the
-SAME NT special-pool ENGINE contract as Dwight's C (`nvs/pool/special/special.c` +
+SAME NT special-pool ENGINE contract as the C engine (`nvs/pool/special/special.c` +
 `poolspecial.h`, `feat/special-pool a42b006aab7`). OUR code: ARM3/NT behaviour and contracts may
 be read, never copied (owner decision 2026-11-14, hybrid). The C engine is the differential
 reference and the in-kernel fallback; a production swap needs the owner's OK. `no_std`, no heap,
@@ -30,7 +30,7 @@ By construction panic-free: wrapping/checked arithmetic, all page access bounded
 `from_raw_parts(_mut)` over the caller's page (the one `unsafe` surface, documented).
 
 ## Differential (`run-lrm-diff.sh`)
-Links Dwight's `special.c` UNMODIFIED (compiled against a host `poolenv.h` stand-in) beside the
+Links `special.c` UNMODIFIED (compiled against a host `poolenv.h` stand-in) beside the
 Rust staticlib and compares Select / Place / (Prepare+Owns+Check) over the reused `t_special.c`
 cases + a deterministic fuzz, including **cross-engine** checks (C prepares, Rust checks, and vice
 versa — the page-address pattern must agree) and the **exact corrupt address** on free. Latest:
@@ -42,7 +42,7 @@ equivalence. CI job `lrm-equivalence` runs it against the real `feat/special-poo
 ## Orchestration (`src/mm.rs`) + full-stack differential (`run-lrm-fullstack.sh`)
 `mm.rs` is the clean-room Rust of the glue in `ntspecial.c` (recovered from `feat/special-pool
 3feb1c4f6a2`): `MmUseSpecialPool`, the full `MmAllocateSpecialPool`/`MmFreeSpecialPool`, and the
-free-time 0xC1 classifier, over the `GuardRegion` FFI trait (an abstraction of Stanley's
+free-time 0xC1 classifier, over the `GuardRegion` FFI trait (an abstraction of the
 `MiGuard*`, `nvs/sys/sysguard.c`). `GuardState` mirrors `MI_GUARD_KIND` exactly (Outside 0,
 GuardPage 1, Live 2, Freed 3). Bug checks are returned as a `BugCheck` value (code + four params),
 never a direct trap, so the kernel shim raises `KeBugCheckEx` and the host asserts.
@@ -60,7 +60,7 @@ never a direct trap, so the kernel shim raises `KeBugCheckEx` and the host asser
   `expool.h`. `CACHE_ALIGNED_POOL_MASK=4` and `POOL_NX_ALLOCATION=0x200` are the public NT
   POOL_TYPE/WDM values (not in the private headers); the full-stack harness feeds the identical
   value to BOTH sides, so the equivalence is value-independent of those two constants.
-- `SpecialType`/overruns follow the **C reference** (`ntspecial.c`), not Ryan's inverted doc row:
+- `SpecialType`/overruns follow the **C reference** (`ntspecial.c`), not the inverted doc row:
   `MmSpecialPoolCatchOverruns` default 1 = overruns = block at page END;
   `MiSpecialPoolUnderruns = (CatchOverruns==0)`.
 
@@ -82,9 +82,9 @@ the SP_SHA-fetched `ntoskrnl/nvs/nt/ntspecial.c` for full pinning.
 Within `tools/rust-poc` the lnrspoc `.cargo/config.toml` targets the kernel, so the host build
 stages the crate out (`run-lrm-diff.sh`). `special.c` is compiled unmodified by assembling
 `include/{poolspecial.h,poolenv.h}` + `special/special.c` so its relative includes resolve to the
-host `poolenv.h` stand-in. `difftest/dw/` vendors Dwight's recovered `special.c`+`poolspecial.h`
+host `poolenv.h` stand-in. `difftest/dw/` vendors the recovered `special.c`+`poolspecial.h`
 (provenance: feat/special-pool a42b006aab7) and `dw/nt/ntspecial.c` (provenance: feat/special-pool
-3feb1c4f6a2, god-dropped) for the local run; CI uses the real files. The full-stack stub headers
+3feb1c4f6a2, dropped) for the local run; CI uses the real files. The full-stack stub headers
 (`stub/nvs/nt/mint.h`, `stub/nvs/pool/ex/expool.h`) are our minimal faithful stand-ins that
 reproduce only what `ntspecial.c` uses (`ExpPoolHeapFromType` + the `EX_POOL_*` macros verbatim),
 since the real `mint.h`/`expool.h` pull in the whole MM tree and cannot build on the host.

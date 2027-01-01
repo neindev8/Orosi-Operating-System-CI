@@ -418,7 +418,7 @@ static void w11_create(FileDialogImpl *This, HWND hwnd)
                                    &IID_INameSpaceTreeControl, (void **)&This->w11_nstc)))
     {
         if (SUCCEEDED(INameSpaceTreeControl_Initialize(This->w11_nstc, hwnd, &rc,
-                                                        NSTCS_HASEXPANDOS | NSTCS_ROOTHASEXPANDO | /* no NSTCS_SINGLECLICKEXPAND: the Windows 11 behaviour, as the cabinet (Pam) */
+                                                        NSTCS_HASEXPANDOS | NSTCS_ROOTHASEXPANDO | /* no NSTCS_SINGLECLICKEXPAND: the Windows 11 behaviour, as the cabinet */
                                                         NSTCS_FULLROWSELECT | NSTCS_SHOWSELECTIONALWAYS | NSTCS_AUTOHSCROLL)))
         {
             INameSpaceTreeControl_SetTheme(This->w11_nstc, L"Explorer");

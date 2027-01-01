@@ -92,7 +92,7 @@ void ThemeLoad(bool dark, int dpi)
     g_theme.Dark = dark;
     g_theme.Dpi = dpi < 96 ? 96 : dpi;
 
-    /* Tokens from the owner-approved proposal (shared/libernt/disk-utility/mockups) */
+    /* Tokens from the owner-approved proposal */
     if (!dark)
     {
         g_theme.Win = RGB(0xEE, 0xF1, 0xF6);   g_theme.Side = RGB(0xE6, 0xEA, 0xF1);

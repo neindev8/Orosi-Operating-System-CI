@@ -108,14 +108,14 @@ NTSTATUS NTAPI LrmRsSelfTest(PULONG Detail);
  *
  * The code value LEEWAY_RUST_PANIC (0x4C524D00) is the single generated symbol from
  * sdk/include/reactos/mc/bugcodes.mc (reachable here via <ntoskrnl.h>); it is NOT re-#defined to
- * avoid a duplicate, divergent definition (Dwight review).
+ * avoid a duplicate, divergent definition (review).
  */
 DECLSPEC_NORETURN VOID LrmRsFatalStop(ULONG Reason, const UCHAR *File, SIZE_T FileLen, ULONG Line);
 
 /* Set TRUE (InterlockedExchange8) by LrmRsFatalStop before KeBugCheckEx. Once set, the ntspecial.c
  * special-pool wrappers FAIL the allocation (caller falls back to the normal pool) and IGNORE frees -
  * no allocator runs on the Rust region again, so the bug check's own machinery never re-takes a lock
- * the panicking thread may hold (Dwight review P3; god 2026-11-14). Volatile: acquire-ordered reads on
+ * the panicking thread may hold (review P3, 2026-11-14). Volatile: acquire-ordered reads on
  * x86/x64, so a CPU already inside a wrapper observes it. */
 extern BOOLEAN volatile LrmRsPanicked;
 

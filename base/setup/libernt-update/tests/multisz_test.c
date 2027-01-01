@@ -69,7 +69,7 @@ main(void)
                   "prepended when no autocheck entry exists");
 
     {
-        /* Pam review B6: a foreign entry BEFORE the autocheck block must not
+        /* review B6: a foreign entry BEFORE the autocheck block must not
          * push the app ahead of the filesystem checks. */
         WCHAR InForeignFirst[] = L"something\0autocheck\0autochk *\0";
         Chars = BsMultiSzAdd(Out, RTL_NUMBER_OF(Out), InForeignFirst,

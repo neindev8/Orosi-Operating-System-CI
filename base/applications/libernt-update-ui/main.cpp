@@ -4,7 +4,7 @@
  * PURPOSE:     Orosi Update window: status header, packages, history, roll back
  * COPYRIGHT:   Copyright 2026 Leeway Open Software
  *
- * Layout and calls: shared/leeway/libernt-update/ui/DESIGN.md. Same frame, fonts and palette as SystemSettings.
+ * Same frame, fonts and palette as SystemSettings.
  */
 
 #include "state.h"

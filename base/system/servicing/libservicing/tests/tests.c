@@ -1533,7 +1533,7 @@ static void TestPlanHashFailClosed(void)
     char *plan = NULL;
     PSECURITY_DESCRIPTOR Sd = NULL;
 
-    Section("H1: an existing but unhashable target fails the plan closed (Pam review)");
+    Section("H1: an existing but unhashable target fails the plan closed (review)");
     CHECK(OpenImage(&t, L"planhash"));
     InstallTrust(&t);
     InstallApplierStub(&t);
@@ -1692,7 +1692,7 @@ TestAttemptOwnership(void)
 static void
 TestSystemDefer(void)
 {
-    /* Route rule (god kv-optA): a replace under a system root always plans at boot, without
+    /* Route rule (decision kv-optA): a replace under a system root always plans at boot, without
      * trusting the lock probe. Each scenario runs in a fresh image and flips
      * LNUPDATE_SYSTEM_DIRS itself; the rest of the suite runs with the rule disabled. */
     LN_TARGET t;

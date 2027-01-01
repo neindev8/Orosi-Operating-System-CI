@@ -29,7 +29,7 @@
 #include <psapi.h>
 #include <stdio.h>
 
-/* overhead helpers (god report): current working set in KB, and QPC delta in ms. */
+/* overhead helpers (overhead report): current working set in KB, and QPC delta in ms. */
 static ULONGLONG ws_kb(void)
 {
     PROCESS_MEMORY_COUNTERS pmc; pmc.cb = sizeof(pmc);
@@ -326,7 +326,7 @@ int wmain(void)
     }
     wprintf(L"\n");
 
-    /* --- OVERHEAD (god report): working set + per-query wall time; no disk writes --- */
+    /* --- OVERHEAD (overhead report): working set + per-query wall time; no disk writes --- */
     {
         LARGE_INTEGER f, t0, t1;
         const WCHAR *cls[4] = { L"Win32_OperatingSystem", L"Win32_Processor", L"Win32_Process", L"Win32_Service" };

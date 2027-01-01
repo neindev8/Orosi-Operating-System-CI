@@ -221,7 +221,7 @@ MmAllocateSpecialPool(
      * so the caller falls back to the normal pool. The C oracle must NOT serve it - it has no record of
      * the Rust-issued slots on this region (double hand-out / corrupt free / nested 0xC1), and it would
      * re-take a lock the panicking thread may still hold. LrmRsPanicked is volatile (acquire-ordered on
-     * x86/x64), set with InterlockedExchange8 before the bug check (Dwight review P3; god 2026-11-14). */
+     * x86/x64), set with InterlockedExchange8 before the bug check (review P3, 2026-11-14). */
     if (LrmRsPanicked)
         return NULL;
 
@@ -288,7 +288,7 @@ static VOID NTAPI
 MiSpecialPoolPanicLoad(_In_opt_ PVOID Context)
 {
     /* Pin to a processor OTHER than the trigger's (passed as Context), so mode 3 is genuine cross-CPU
-     * contention rather than possibly co-scheduled on the trigger's CPU (Stanley SHOULD 1). On a
+     * contention rather than possibly co-scheduled on the trigger's CPU (review SHOULD 1). On a
      * single-processor box there is no other CPU, so we run wherever we are. */
     ULONG TriggerCpu = (ULONG)(ULONG_PTR)Context;
     KAFFINITY Active = KeQueryActiveProcessors();
@@ -327,7 +327,7 @@ MiSpecialPoolForcePanic(_In_ ULONG ConcurrentLoad)
             ZwClose(Thread);
 
         /* Bounded wait until the load thread's allocation counter moves, so we take the lock with real
-         * concurrent contention and not before it has started (Stanley SHOULD 1). ~1 s cap. */
+         * concurrent contention and not before it has started (review SHOULD 1). ~1 s cap. */
         for (Spins = 0; MiSpecialPoolPanicLoadCount == 0 && Spins < 1000; Spins++)
         {
             LARGE_INTEGER Delay;
@@ -339,12 +339,12 @@ MiSpecialPoolForcePanic(_In_ ULONG ConcurrentLoad)
     if (MiSpecialPoolRegion != NULL)
     {
         MI_SPIN_ACQUIRE(&MiSpecialPoolRegion->Lock, &OldIrql);   /* never released: we panic holding it */
-        DbgPrint("Driver Verifier: LRM-RS force-panic REGION LOCK HELD\n");   /* Stanley N1: affirmative lock-held evidence */
+        DbgPrint("Driver Verifier: LRM-RS force-panic REGION LOCK HELD\n");   /* review N1: affirmative lock-held evidence */
     }
     else
     {
         /* Special pool is off: there is no region lock to hold, so modes 2/3 are NOT the lock-held
-         * case. Say so loudly so the lab cannot record a false PASS (Stanley SHOULD 2). */
+         * case. Say so loudly so the lab cannot record a false PASS (review SHOULD 2). */
         DbgPrint("Driver Verifier: LRM-RS force-panic REGION LOCK NOT HELD (special pool is off)\n");
     }
 

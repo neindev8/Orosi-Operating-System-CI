@@ -7,11 +7,11 @@
  *
  * Design authority: hive BUGCHECK-PRESENTATION-SPEC.md (SS4-SS6), DESIGN.md SS3-SS6,
  * palette data generated from mockups/out/palettes16.json. The report, profile,
- * surface and renderer entry points are Ryan mvx2's FROZEN S1 contract in
+ * surface and renderer entry points are the FROZEN S1 contract in
  * <internal/crashscr.h> (bd81ffea); this header adds only presentation-private
  * constant data and helpers and redefines none of those types.
  *
- * Crash-path rules (DESIGN.md SS7, charter SS3/SS5, Ryan red-pen): HIGH_LEVEL,
+ * Crash-path rules (DESIGN.md SS7, charter SS3/SS5, review red-pen): HIGH_LEVEL,
  * other CPUs frozen, no heap, no pageable data, NO float (fixed point only),
  * bounds-checked blits, no recursion, locals <= 1 KB per frame and call depth
  * <= 4 in the renderer (build the renderer sources with -Wframe-larger-than=1024).

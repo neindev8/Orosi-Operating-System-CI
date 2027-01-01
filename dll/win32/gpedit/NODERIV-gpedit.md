@@ -2,7 +2,7 @@
 
 **Scope:** `sdk/include/psdk/gpedit.h`, `dll/win32/gpedit/*` (the local
 `IGroupPolicyObject` coclass and the Registry.pol engine), lane
-`ci/post1062-gpo`. **Author:** Meredith (Leeway Open Software), 2026-12-07.
+`ci/post1062-gpo`. **Author:** Leeway Open Software, 2026-12-07.
 
 No ReactOS, Wine, Samba, or other implementation was opened or consulted. No
 Microsoft header, source or documentation text was copied. The header and code
@@ -47,4 +47,4 @@ there would write SYSTEM's own hive (S-1-5-18, `HKEY_CURRENT_USER` of the servic
 not the logged-on user's. User policy is deferred to a user-context applier
 (logon / `RegOpenCurrentUser` on impersonation). The user refresh events are still
 created so userenv's `RefreshPolicy(FALSE)` IPC succeeds, but their signals are not
-acted on until the user-context applier lands. (Dwight GPO-2 review MUST 2, option b.)
+acted on until the user-context applier lands. (GPO-2 review MUST 2, option b.)

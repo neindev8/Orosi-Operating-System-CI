@@ -3,8 +3,8 @@
 //! LRM-RS — Driver Verifier contract stages (clean-room Rust).
 //!
 //! Clean-room Rust of the Driver-Verifier decision logic that the C enforces on a *verified*
-//! driver (Dwight's `ntoskrnl/vf/vfirql.c`, `ntoskrnl/vf/vfpool.c` and `nvs/nt/ntdrvmgmt.c`,
-//! observed via Ryan's `OBSERVED-CONTRACTS-SPECIAL-POOL-VERIFIER.md` and the C reference pinned at
+//! driver (`ntoskrnl/vf/vfirql.c`, `ntoskrnl/vf/vfpool.c` and `nvs/nt/ntdrvmgmt.c`,
+//! observed via `OBSERVED-CONTRACTS-SPECIAL-POOL-VERIFIER.md` and the C reference pinned at
 //! `feat/special-pool 5f5f92ed47a`). OUR code — contracts observed, no source copied (owner rule).
 //!
 //! The pure decision cores return the exact `DRIVER_VERIFIER_DETECTED_VIOLATION` (0xC4) bug check

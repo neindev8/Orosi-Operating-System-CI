@@ -37,7 +37,7 @@
  * Windows directory ("\??\C:\Windows" or its ARC form) — NOT the volume
  * root. A compile-time \SystemRoot\Orosi\Servicing made the applier look
  * for the plan under the Windows directory, find nothing, and silently exit
- * (found by Dwight's online run 4). The host shim provides the same g_*
+ * (found by online run 4). The host shim provides the same g_*
  * globals via ShimSetFakeRoot. */
 #ifdef S1_HOST_APPLIER
 #include "s1host_shim.h"
@@ -232,7 +232,7 @@ S1ReadWholeFile(
  * rename needs directory rights (DELETE on the temp, add-file on the
  * parent) that the BootExecute context does not reliably hold at smss
  * time: Orosi denied the well-formed rename with STATUS_ACCESS_DENIED
- * (Dwight's run 6). A whole-file rewrite needs only write access to the
+ * (run 6). A whole-file rewrite needs only write access to the
  * file, which the protected servicing DACL always grants the writer; a
  * crash mid-write leaves the file torn but recoverable (the plan stays
  * pending and the two-attempt rule reverts from the backup). */
@@ -439,7 +439,7 @@ S1MoveFileEx(
     if (Status == STATUS_ACCESS_DENIED)
     {
         /* The BootExecute context can hold file rights without directory
-         * rights, and the rename walks the parent (Dwight's run 6): fall
+         * rights, and the rename walks the parent (run 6): fall
          * back to a whole-file copy plus a best-effort delete of the
          * source. A crash between the two leaves both files present,
          * which every reader of this pair already tolerates. */
@@ -639,7 +639,7 @@ S1CiPrefix(
  * HarddiskVolumeN" / "Harddisk<n>\Partition<p>" / "CdRom<n>" / "Floppy<n>"
  * — never by guessing the last component, so a Windows directory nested
  * deeper than one level or oddly named ("Win(1)", "HarddiskTools") still
- * resolves to the volume, and an unrecognized shape fails closed (Pam's
+ * resolves to the volume, and an unrecognized shape fails closed (the
  * review of 970c9a4e9c). Pure string logic, separated so host tests pin
  * it. */
 static BOOL
@@ -987,7 +987,7 @@ S1BootLogAppend(
 /* BootExecute processes have no console and NtDisplayString only reaches
  * the boot video (invisible under the graphical splash and absent from
  * the KD serial); DbgPrint lands in the kernel debugger on debug builds,
- * which is the reliable channel for a native applier (Dwight's diag run).
+ * which is the reliable channel for a native applier (the diag run).
  * The same line also goes to logs\boot.log for machines without a debugger. */
 /* Boot-class dirty check (B1 review M4): nothing may be written to the volume before it. S1Log appends to
  * logs\boot.log, which would mark the volume dirty, so until S1LogFlushDeferred() the lines are kept in memory
@@ -1374,7 +1374,7 @@ S1BuildBackupPath(
 }
 
 /* ------------------------------------------------------- boot class: swap
- * S1-BOOT-CLASS-DESIGN.md + fs-review/S1-BOOT-CLASS-REVIEW.md + fs-review/S1-B1-REVIEW.md (Stanley).
+ * S1-BOOT-CLASS-DESIGN.md + fs-review/S1-BOOT-CLASS-REVIEW.md + fs-review/S1-B1-REVIEW.md.
  * ntfs_new has no journal: a rename is not atomic across a power cut and a file can end up missing or in
  * \found.NNN. So nothing here trusts order or atomicity: every state is decided by CONTENT HASH, a device-level
  * volume flush follows each durable step, and "X is missing or unknown" is a normal state resolved by COPYING the
@@ -2059,7 +2059,7 @@ S1ApplyOperation(
          * Both builds prefix the volume root — the real one resolved from
          * \SystemRoot at boot, the fake root under the host shim — so the
          * host E2E composes paths exactly like the guest (the shim used to
-         * hide this, Dwight's run 7). */
+         * hide this, run 7). */
         WCHAR FullTarget[MAX_PATH * 4];
 
         if (swprintf(FullTarget, RTL_NUMBER_OF(FullTarget), L"%s%s",
@@ -2313,7 +2313,7 @@ NtProcessStartup(
 
     /* 1. No plan is a successful no-op — but say which no-op it is, so a
      * vanished servicing tree does not look identical to a healthy idle
-     * boot (Pam's review: the failure modes must be distinguishable). */
+     * boot (the review: the failure modes must be distinguishable). */
     Status = S1ReadWholeFile(S1_PLAN_PATH, &PlanData, &PlanSize);
     if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
     {
@@ -2409,7 +2409,7 @@ NtProcessStartup(
     S1Log(L"S1: plan verified against manifest");
 
     /* 4. Boot attempt accounting, written and flushed before any work
-     * (reconciliation with Meredith: a mid-run power cut must still count). */
+     * (reconciliation with the core author: a mid-run power cut must still count). */
     {
         NTSTATUS LoadSt = S1AttemptLoad(Plan.TransactionId, &Attempt);
         WCHAR Line[96];
@@ -2448,7 +2448,7 @@ NtProcessStartup(
         S1JournalOrHalt(&Journal, Plan.TransactionId, "rollback-prepared", -1,
                         "started", Reason);
         {
-            /* Best-effort revert (Pam review R2): continue after a failure
+            /* Best-effort revert (review R2): continue after a failure
              * so one corrupt backup cannot block restoring the remaining
              * operations; the first failure is journaled and exits 1 after
              * the loop instead of halting mid-rollback. */
@@ -2542,7 +2542,7 @@ NtProcessStartup(
                      (unsigned long)i, (unsigned long)OpStatus);
             S1Log(Line);
             /* Immediate rollback of the operations already applied
-             * (best-effort, Pam review R1/R2): keep reverting after a
+             * (best-effort, review R1/R2): keep reverting after a
              * failure so one bad backup cannot block the rest; the first
              * failure is journaled and exits 1 below. */
             {

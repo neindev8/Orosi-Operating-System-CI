@@ -58,7 +58,7 @@ BsServiceInstall(
     {
         /* Already registered: idempotent re-run, and the requested start
          * type is enforced either way, so a failed re-install self-test
-         * cannot leave an enabled service behind (Pam review B6). */
+         * cannot leave an enabled service behind (review B6). */
         ChangeServiceConfigW(Service, SERVICE_NO_CHANGE,
                              Enable ? SERVICE_DEMAND_START : SERVICE_DISABLED,
                              SERVICE_NO_CHANGE, NULL, NULL, NULL, NULL,

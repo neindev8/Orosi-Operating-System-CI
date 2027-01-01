@@ -135,7 +135,7 @@ LrmRsSelfTest(PULONG Detail)
         return STATUS_INVALID_DEVICE_STATE;
     }
 
-    /* Every C entry into Rust is gated on LrmRsPanicked (Dwight review SHOULD 1): once the Rust side
+    /* Every C entry into Rust is gated on LrmRsPanicked (review SHOULD 1): once the Rust side
      * has fatally stopped, do not re-enter it, even on this test's own private region. No hang risk
      * today (a panic bug-checks the box), but the invariant holds uniformly. */
     if (LrmRsPanicked)
@@ -306,7 +306,7 @@ LrmRsSelfTest(PULONG Detail)
  * Set before the panic bug check; the ntspecial.c special-pool wrappers read it and, once set, fail
  * the allocation (caller falls back to the normal pool) and ignore frees - no allocator runs on the
  * Rust region again, so the bug check's own machinery never re-takes a lock the panicking thread may
- * hold (Dwight review P3; god 2026-11-14). Written with InterlockedExchange8 and declared volatile so
+ * hold (review P3, 2026-11-14). Written with InterlockedExchange8 and declared volatile so
  * a CPU already inside a wrapper observes it with acquire ordering (acquire on x86/x64).
  */
 BOOLEAN volatile LrmRsPanicked = FALSE;
@@ -315,7 +315,7 @@ BOOLEAN volatile LrmRsPanicked = FALSE;
  * LRM-RS panic policy target. The Rust panic handler (lib.rs on_panic) and the lrm_fatal! forwarder
  * reach here; we flag that Rust has stopped and raise the controlled LEEWAY_RUST_PANIC bug check with
  * the source location. This is the one place that knows the numeric code + parameter layout. The code
- * is FIXED (reason is carried in P1, never ORed into the code - Dwight review P2: triage and the
+ * is FIXED (reason is carried in P1, never ORed into the code - review P2: triage and the
  * bugcodes.mc registration key on the single value). It never returns (KeBugCheckEx does not), does
  * not unwind (the Rust side is panic = "abort"), allocates nothing, and is safe at any IRQL: File,
  * when non-NULL, is a &'static str in the image's read-only data. See LRM-RS-PANIC-POLICY.md.

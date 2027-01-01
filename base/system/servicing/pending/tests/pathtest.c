@@ -6,7 +6,7 @@
  */
 
 /*
- * Regression for Dwight's online run 4: the boot applier hardcoded
+ * Regression for the online run 4: the boot applier hardcoded
  * \SystemRoot\Orosi\Servicing, but \SystemRoot names the Windows
  * DIRECTORY ("\??\C:\Windows" or its ARC form), so the plan was searched
  * under the Windows directory, never found, and the applier silently

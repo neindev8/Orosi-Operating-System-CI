@@ -146,7 +146,7 @@ BsInventorySave(
         return ERROR_FILENAME_EXCED_RANGE;
 
     /* Narrow UTF-8, exactly what BsInventoryLoad parses back, written
-     * atomically through a temp file (Pam review note). Every string is
+     * atomically through a temp file (review note). Every string is
      * JSON-escaped: recorded paths contain backslashes the parser rejects
      * as invalid escapes when they are written raw. */
     if (wcstombs(VersionNarrow, BS_VERSION, sizeof(VersionNarrow)) == (size_t)-1 ||
@@ -432,7 +432,7 @@ BsHasServiceBinary(
 }
 
 /* The service SCM entry points at a fixed binary path; a bundle that marks
- * a service must actually deliver that binary there (Pam review B6). */
+ * a service must actually deliver that binary there (review B6). */
 static BOOL
 BsHasServiceAtPath(
     _In_ const BS_BUNDLE *Bundle,
@@ -613,7 +613,7 @@ BsInstall(
 
     /* The service is created (or forced) DISABLED now; it is enabled only
      * after the self-test passes, and a failed self-test leaves it
-     * disabled (Pam review B4/B6). */
+     * disabled (review B4/B6). */
     if (ServiceWanted && !Target->IsImage)
     {
         Error = BsServiceInstall(Target, FALSE, &ServiceInstalled);
@@ -689,7 +689,7 @@ BsUninstall(
     /* installed.json is data from the last install, not an authority: the
      * servicing tree must still satisfy the protected-DACL rule and every
      * recorded path must pass the same validation as at install time
-     * before anything is deleted (Pam review B2). */
+     * before anything is deleted (review B2). */
     {
         WCHAR Tree[BS_MAX_PATH_BUF];
 

@@ -70,7 +70,7 @@ BsMultiSzAdd(
     }
 
     /* Insert after the last autocheck/autochk entry, never before the first
-     * one: SMSS must run the filesystem checks first (Pam review B6). */
+     * one: SMSS must run the filesystem checks first (review B6). */
     {
         size_t Tail = (size_t)(Write - AfterAutoChk);
         size_t AppLen = wcslen(App) + 1;

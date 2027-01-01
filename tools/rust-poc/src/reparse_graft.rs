@@ -4,7 +4,7 @@
 //!
 //! The first real lnrspoc payload: an alloc-free, lock-free, panic-free validator over an
 //! untrusted `REPARSE_DATA_BUFFER`, mirroring the **shipped C** correction
-//! `IopValidateMountPointBuffer` (Stanley, `fix/io3-name-grafting` `1d45eab8da4`). The C
+//! `IopValidateMountPointBuffer` (`fix/io3-name-grafting` `1d45eab8da4`). The C
 //! fix is the production path and THE contract; this Rust is differentially tested against
 //! it. It removes the IO-3 defect class — offset/length arithmetic on attacker-influenced
 //! bytes — by construction (every read is bounds-checked via `rd_u16`/`rd_u32`, every range
@@ -86,7 +86,7 @@ fn range_within(offset: u32, length: u32, cap: u32) -> bool {
 /// harness and the fuzz target exercise exactly the kernel logic with no `unsafe`.
 /// Returns `STATUS_SUCCESS` or `STATUS_IO_REPARSE_DATA_INVALID` only.
 pub fn validate_mount_point(buf: &[u8]) -> NtStatus {
-    // A kernel buffer never exceeds u32, but fail cleanly rather than truncate (Dwight NIT).
+    // A kernel buffer never exceeds u32, but fail cleanly rather than truncate (review NIT).
     let len = match u32::try_from(buf.len()) {
         Ok(v) => v,
         Err(_) => return STATUS_IO_REPARSE_DATA_INVALID,

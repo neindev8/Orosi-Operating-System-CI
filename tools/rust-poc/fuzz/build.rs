@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 Leeway Open Software
-//! Build the vendored C special-pool engine (Dwight's `special.c`) for the LRM-RS differential
+//! Build the vendored C special-pool engine (`special.c`) for the LRM-RS differential
 //! fuzz targets, so each target can call the C engine as the oracle beside the Rust engine.
 //!
 //! `special.c` is compiled UNMODIFIED against the host `poolenv.h` stand-in, assembled into the

@@ -917,7 +917,7 @@ LuhAnimEnd(
         Anim->FineTimer = FALSE;
     }
 
-    /* Pam's harness reads this line: a late frame is an interval over twice the target. */
+    /* the harness reads this line: a late frame is an interval over twice the target. */
     StringCchPrintfA(Line, ARRAYSIZE(Line),
                      "anim %s frames=%lu longest-ms=%lu late=%lu target-ms=%lu compose-ms=%lu present-ms=%lu",
                      Anim->Name ? Anim->Name : "?", Anim->Frames,

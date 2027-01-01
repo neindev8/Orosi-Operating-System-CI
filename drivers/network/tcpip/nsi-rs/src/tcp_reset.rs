@@ -113,7 +113,7 @@ pub unsafe extern "C" fn tcpip_nsi_tcp_reset_decide(
 mod tests {
     use super::*;
 
-    /// The key Kevin captured on Win11 26100: 127.0.0.1:49698 to 127.0.0.1:49697.
+    /// The key captured on Win11 26100: 127.0.0.1:49698 to 127.0.0.1:49697.
     const CAPTURED: [u8; 56] = [
         0x02, 0x00, 0xc2, 0x22, 0x7f, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
         0x02, 0x00, 0xc2, 0x21, 0x7f, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,

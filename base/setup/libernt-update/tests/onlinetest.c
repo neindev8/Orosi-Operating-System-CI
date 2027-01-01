@@ -11,7 +11,7 @@
  * every online destination validation would have failed the same way,
  * because the online root is the bare drive ("C:") while
  * GetVolumeInformationW/BsFinalPath demand ("C:\") or reject a drive path,
- * and the canonical-name guard is an --image-only concept (Pam review E1).
+ * and the canonical-name guard is an --image-only concept (review E1).
  *
  * UNELEVATED on the host: BsTargetInitOnline must now pass the volume check
  * and stop at the SeRestore privilege (ERROR_PRIVILEGE_NOT_HELD) instead of
@@ -91,7 +91,7 @@ main(void)
 
     /* 3. The reparse walk must inspect real components: a pre-planted
      *    junction on the destination directory is refused, online and in
-     *    image mode. (Pam's review: without the separator the walk was
+     *    image mode. (the review: without the separator the walk was
      *    vacuous.) */
     {
         char DirA2[MAX_PATH];

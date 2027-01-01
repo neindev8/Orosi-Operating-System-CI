@@ -95,7 +95,7 @@ BsSelfTestSimulatedTransaction(
 }
 
 /* The inventory must be the record of THIS bundle: its manifest digest is
- * the identity of what was installed (Pam review note). */
+ * the identity of what was installed (review note). */
 static DWORD
 BsSelfTestManifest(
     _In_ const BS_BUNDLE *Bundle,
@@ -207,7 +207,7 @@ BsCertRsa2048Key(
 }
 
 /* When the CLI has installed the trusted development certificate, the
- * pinned key must be the key OF THAT CERTIFICATE (Pam review B3). */
+ * pinned key must be the key OF THAT CERTIFICATE (review B3). */
 static DWORD
 BsSelfTestTrustCert(
     _In_ const BS_TARGET *Target)

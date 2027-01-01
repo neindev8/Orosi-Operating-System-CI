@@ -1,4 +1,4 @@
-# MSPC handoff status
+# Handoff status
 
 ## Delivered on 2026-12-06
 
@@ -26,7 +26,7 @@ Reran the GUI suite against each installed executable with PATH restricted to Wi
 | x64-ieee | 14,992 KiB | 8893863523a54dcc43c55e6535bbcc53886c51e2b6b163c2141d1f80d078b2cb |
 | x86-ieee | 13,508 KiB | 1481556b3973f5912f7c300bf81c6991c7d83f8683292e2895dead63f7999035 |
 
-Memory observations are individual GUI test runs. Physical older hardware, manual assistive-technology listening and end-to-end installation into the MSPC product image remain outside this host's verification.
+Memory observations are individual GUI test runs. Physical older hardware, manual assistive-technology listening and end-to-end installation into the product image remain outside this host's verification.
 
 ## Windows 11 layout revision
 
@@ -39,6 +39,6 @@ Batched control movement and visibility changes, deferred painting while configu
 
 ## Transparency effects
 
-The window asks for a system backdrop (Mica) on the frame and, where the theme provides the ContentLight/ContentDark Liquid material, shows that backdrop through the content area: the client background, labels and keypad are painted in the material colour and the compositor turns it into glass. Effects turn off by themselves when the system Transparency effects setting (EnableTransparency) is off, composition is unavailable, high contrast is on, or the theme has no composited material; the result is then the previous opaque window. The Options menu has a Transparency effects item; the choice is stored as the Transparency DWORD under HKCU\Software\Orosi\Calculator (default on). Observed on the Orosi VM (CI 49164857416, 2e4b7f4a): on shows the backdrop with readable translucent keys in light and dark; the in-app switch off and system Transparency effects off both give the previous opaque window, and those two light shots are byte-identical. Shots and hashes: hive/shared/libernt/apps/Calculator/shots/2026-12-13/transparency/results.md. Not observed: the menu click itself, high contrast, real Windows 11.
+The window asks for a system backdrop (Mica) on the frame and, where the theme provides the ContentLight/ContentDark Liquid material, shows that backdrop through the content area: the client background, labels and keypad are painted in the material colour and the compositor turns it into glass. Effects turn off by themselves when the system Transparency effects setting (EnableTransparency) is off, composition is unavailable, high contrast is on, or the theme has no composited material; the result is then the previous opaque window. The Options menu has a Transparency effects item; the choice is stored as the Transparency DWORD under HKCU\Software\Orosi\Calculator (default on). Observed on the Orosi VM (CI 49164857416, 2e4b7f4a): on shows the backdrop with readable translucent keys in light and dark; the in-app switch off and system Transparency effects off both give the previous opaque window, and those two light shots are byte-identical. Not observed: the menu click itself, high contrast, real Windows 11.
 
 Review fix: the glass uses one opacity (228) for both themes, above the light material (187) so text of windows behind is no longer legible through the keys, and below the dark material (250) so the dark window shows the backdrop at all. The material is read and applied through the shared dwmsettings.h helpers when the build has them, with the same property contract spelled out locally for the standalone build.

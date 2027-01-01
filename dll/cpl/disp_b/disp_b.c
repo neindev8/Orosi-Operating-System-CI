@@ -1262,7 +1262,7 @@ GfxOglInit(HWND hwnd)
         }
     }
     SendDlgItemMessageW(hwnd, IDC_GFX_OGL, CB_SETCURSEL, sel, 0);
-    /* god: if only one implementation existed, show it disabled rather than a fake choice.
+    /* If only one implementation existed, show it disabled rather than a fake choice.
      * Default + Software always give >= 2, so in practice this stays enabled. */
     EnableWindow(GetDlgItem(hwnd, IDC_GFX_OGL), gfxOglCount > 1);
 }

@@ -119,7 +119,7 @@ const uint8_t *
 BsDevPublicKeyBytes(VOID);
 
 /* Loads the bundle manifest ONCE, verifies the signature over those exact
- * bytes and parses the same buffer (Pam review B1: no second read of a file
+ * bytes and parses the same buffer (review B1: no second read of a file
  * that could change in between). */
 DWORD
 BsBundleLoad(

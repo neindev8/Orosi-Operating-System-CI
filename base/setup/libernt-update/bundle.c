@@ -208,7 +208,7 @@ BsBundleLoad(
 
     /* Read the manifest once; verify the signature over, hash and parse that
      * same buffer. Reading it again for the signature would leave the bytes
-     * actually used uncovered (Pam review B1). */
+     * actually used uncovered (review B1). */
     if (swprintf(ManifestPath, RTL_NUMBER_OF(ManifestPath),
                  L"%s\\bootstrap-manifest.json", BundlePath) < 0 ||
         swprintf(SignaturePath, RTL_NUMBER_OF(SignaturePath),

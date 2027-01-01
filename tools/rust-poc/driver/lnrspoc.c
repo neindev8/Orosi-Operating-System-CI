@@ -19,7 +19,7 @@
 #ifdef LNRSPOC_TEST_IOCTLS
 #include <wdmsec.h>   /* IoCreateDeviceSecure */
 /* Test-only device is privileged (it can stop the box). Restrict it to SYSTEM + Builtin
- * Administrators, full access (Stanley SHOULD 3). */
+ * Administrators, full access (review SHOULD 3). */
 DECLARE_CONST_UNICODE_STRING(LnrspocSddl, L"D:P(A;;GA;;;SY)(A;;GA;;;BA)");
 static const GUID LNRSPOC_DEVCLASS_GUID =
     { 0x6c6e7273, 0x706f, 0x6301, { 0x8e, 0x72, 0x4c, 0x52, 0x4d, 0x52, 0x53, 0x00 } };
@@ -74,7 +74,7 @@ static const GUID LNRSPOC_DEVCLASS_GUID =
  * which deliberately panics in Rust and must stop the machine with LEEWAY_RUST_PANIC (0x4C524D00,
  * P1=0x01). Input: one ULONG mode - 0 = PASSIVE/no lock; 1 = at DISPATCH_LEVEL; 2 = holding the REAL
  * special-pool region lock; 3 = region lock + a concurrent special-pool workload on another CPU (SMP2);
- * 4 = holding a driver spin lock at DISPATCH (extra). Modes 2/3 are the exact lock-held cases (god A);
+ * 4 = holding a driver spin lock at DISPATCH (extra). Modes 2/3 are the exact lock-held cases (decision A);
  * run every mode on SMP1 and SMP2. Returns STATUS_NOT_SUPPORTED on any other kernel. NEVER returns on
  * a force-panic kernel. Disposable VM only; FILE_WRITE_ACCESS. */
 #define IOCTL_LNRSPOC_LRM_FORCEPANIC \
@@ -466,7 +466,7 @@ DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
     RtlInitUnicodeString(&devName, LNRSPOC_DEVICE_NAME);
 #ifdef LNRSPOC_TEST_IOCTLS
     /* Privileged test build: create the device with an explicit SYSTEM+Administrators-only ACL so a
-     * normal user cannot open it and drive the destructive IOCTLs (Stanley SHOULD 3). */
+     * normal user cannot open it and drive the destructive IOCTLs (review SHOULD 3). */
     status = IoCreateDeviceSecure(DriverObject, 0, &devName, FILE_DEVICE_UNKNOWN,
                                   FILE_DEVICE_SECURE_OPEN, FALSE, &LnrspocSddl,
                                   (LPCGUID)&LNRSPOC_DEVCLASS_GUID, &g_DeviceObject);

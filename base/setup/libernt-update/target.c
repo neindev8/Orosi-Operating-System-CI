@@ -9,7 +9,7 @@
 #include <sddl.h>
 #include <aclapi.h>
 
-/* Same rule as libservicing CheckSecure (Pam review B1): owner SYSTEM or
+/* Same rule as libservicing CheckSecure (review B1): owner SYSTEM or
  * Administrators, and a PROTECTED DACL made only of allow ACEs for SYSTEM
  * and Administrators. The SDDL below also pins the owner so the check holds
  * no matter which account creates the tree. */
@@ -221,7 +221,7 @@ BsTargetValidateReal(
      * component would be appended drive-relative ("C:Orosi"), the walk
      * would inspect nothing, and Deepest would never advance — leaving the
      * reparse check vacuous online and the canonical compare vacuous in
-     * image mode (Pam's review of the online relaxation). */
+     * image mode (the review of the online relaxation). */
     wcscpy(Cur, Target->Root);
     wcscat(Cur, L"\\");
     wcscpy(Deepest, Target->Root);
@@ -253,7 +253,7 @@ BsTargetValidateReal(
     }
 
     /* Everything below guards the offline --image flow: it proves the image
-     * root is not the live system in disguise (Pam review E1). Online, the
+     * root is not the live system in disguise (review E1). Online, the
      * root IS the live system drive ("C:"), BsFinalPath rejects a bare
      * drive path, and the canonical-name comparison has no meaning — the
      * prefix allowlist in BsValidateTargetRelPath is the whole check. */
@@ -412,7 +412,7 @@ BsTargetInitImage(
      * canonicalized), any volume root, any ancestor of the Windows
      * directory, and anything inside the Windows directory. Without this,
      * a wrong --image would copy into the real C:\Windows before the hive
-     * load fails against the locked live hive (Pam reviews E1). */
+     * load fails against the locked live hive (reviews E1). */
     if (RootLen >= 4 &&
         (wcsncmp(Target->Root, L"\\??\\", 4) == 0 ||
          wcsncmp(Target->Root, L"\\\\?\\", 4) == 0 ||
@@ -565,7 +565,7 @@ BsCopyFileToTarget(
         return GetLastError();
     /* Copy to a temp name next to the destination, verify the hash, then
      * rename over the destination: an interruption never leaves a partial
-     * binary in place (Pam review B4). */
+     * binary in place (review B4). */
     Out = CreateFileW(Temp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
                       FILE_ATTRIBUTE_NORMAL, NULL);
     if (Out == INVALID_HANDLE_VALUE)
@@ -670,7 +670,7 @@ BsDeleteTargetFile(
     DWORD Error;
 
     /* installed.json is data, not an authority: revalidate every path the
-     * same way as at install time before deleting (Pam review B2). */
+     * same way as at install time before deleting (review B2). */
     Error = BsValidateTargetRelPath(Target, RelativePath);
     if (Error != ERROR_SUCCESS)
         return Error;

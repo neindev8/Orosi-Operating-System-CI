@@ -4,7 +4,7 @@
 //! Differential libFuzzer target for the LRM-RS special-pool ENGINE (R-? fuzz task).
 //!
 //! Drives the SAME NT contract on both engines for a fuzzer-chosen operation and asserts they
-//! agree: Dwight's C engine (`special.c`, compiled by build.rs as the oracle) vs the Rust engine
+//! agree: the C engine (`special.c`, compiled by build.rs as the oracle) vs the Rust engine
 //! (`lrm_rs::rust_pool_special_*`). Covers select / place / (prepare + owns + check, clean and
 //! one-byte-corrupted). Any divergence — return value, written offset, block pointer, record
 //! bytes, check status, or the EXACT corrupt address — fails the run; so does any panic. This is
