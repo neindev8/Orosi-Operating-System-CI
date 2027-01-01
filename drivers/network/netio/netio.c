@@ -1752,6 +1752,21 @@ WskConnect(_In_ PWSK_SOCKET SocketParam, _In_ PSOCKADDR RemoteAddress, _Reserved
         goto err_out;
     }
 
+    /* As in WskBind: an address of another family would be read as though it were this socket's
+     * family rather than refused.
+     *
+     * Asked here, before anything is allocated or associated, so the refusal has nothing to undo.
+     * Asking it lower down - after the context and the associate - and unwinding afterwards is
+     * not the same thing: the socket was measurably left unusable by that, and the next connect
+     * on it failed for a reason that had nothing to do with its caller. A check that changes no
+     * state cannot get its own cleanup wrong. */
+    if (RemoteAddress != NULL && RemoteAddress->sa_family != Socket->family)
+    {
+        DPRINT1("%s: address family %u on an AF %u socket\n",
+                __FUNCTION__, RemoteAddress->sa_family, Socket->family);
+        goto err_out;
+    }
+
     status = STATUS_INSUFFICIENT_RESOURCES;
     NetioContext = NetioContextAllocate(Socket, Irp);
     if (NetioContext == NULL)
@@ -1765,16 +1780,6 @@ WskConnect(_In_ PWSK_SOCKET SocketParam, _In_ PSOCKADDR RemoteAddress, _Reserved
         goto err_out_free_nc;
     }
     Socket->ConnectionFileAssociated = TRUE;
-
-    if (RemoteAddress != NULL && RemoteAddress->sa_family != Socket->family)
-    {
-        /* As in WskBind: an address of another family would be read as though it were this
-         * socket's family rather than refused. */
-        DPRINT1("%s: address family %u on an AF %u socket\n",
-                __FUNCTION__, RemoteAddress->sa_family, Socket->family);
-        status = STATUS_INVALID_PARAMETER;
-        goto err_out;
-    }
 
     status = STATUS_INSUFFICIENT_RESOURCES;
     TargetConnectionInfo = TdiConnectionInfoFromSocketAddress(RemoteAddress);
