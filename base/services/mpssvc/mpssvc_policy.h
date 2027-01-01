@@ -125,3 +125,11 @@ MpsLoadFirewallRulesFromKey(
     _In_ HKEY Key,
     _In_ UINT32 ProfileBit,
     _In_ BOOL AllowInboundExceptions);
+
+DWORD
+MpsStageFirewallRulesFromKey(
+    _In_ HANDLE Engine,
+    _In_ const GUID *SubLayerKey,
+    _In_ HKEY Key,
+    _In_ UINT32 ProfileBit,
+    _In_ BOOL AllowInboundExceptions);

@@ -498,6 +498,18 @@ START_TEST(mpssvc)
         ok(ConnectLoopback(Listener, Port, &WsaError), "Connect after the Public session closed failed: %d\n", WsaError);
 
         SetPortRule(TestKey, L"Block", L"v2.10|Action=Block|Active=TRUE|Dir=Out|Protocol=6|RPort=%u|", Port);
+        Error = FwpmTransactionBegin0(Second, 0);
+        ok(Error == ERROR_SUCCESS, "Transaction begin returned %lu\n", Error);
+        if (Error == ERROR_SUCCESS)
+        {
+            Error = MpsStageFirewallRulesFromKey(Second, &TestSubLayer, TestKey, MPS_PROFILE_PRIVATE, TRUE);
+            ok(Error == ERROR_SUCCESS, "Staging returned %lu\n", Error);
+            ok(ConnectLoopback(Listener, Port, &WsaError), "Uncommitted block visible: %d\n", WsaError);
+            Error = FwpmTransactionAbort0(Second);
+            ok(Error == ERROR_SUCCESS, "Transaction abort returned %lu\n", Error);
+            ok(ConnectLoopback(Listener, Port, &WsaError), "Aborted block visible: %d\n", WsaError);
+        }
+
         Error = MpsLoadFirewallRulesFromKey(Second, &TestSubLayer, TestKey, MPS_PROFILE_PRIVATE, TRUE);
         ok(Error == ERROR_SUCCESS, "Reload MpsLoadFirewallRulesFromKey returned %lu\n", Error);
         ok(!ConnectLoopback(Listener, Port, &WsaError), "Reloaded block rule was not enforced\n");

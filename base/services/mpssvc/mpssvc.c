@@ -152,18 +152,25 @@ MpsReadPolicyDword(
     _In_ HKEY PolicyKey,
     _In_ PCWSTR Profile,
     _In_ PCWSTR Name,
-    _In_ DWORD Default)
+    _In_ DWORD Default,
+    _Out_ BOOL *Setting)
 {
     DWORD Value, Size = sizeof(Value);
+    DWORD Error = RegGetValueW(PolicyKey, Profile, Name, RRF_RT_REG_DWORD, NULL, &Value, &Size);
 
-    if (RegGetValueW(PolicyKey, Profile, Name, RRF_RT_REG_DWORD, NULL, &Value, &Size) != ERROR_SUCCESS)
-        return Default;
-    return Value;
+    if (Error == ERROR_FILE_NOT_FOUND || Error == ERROR_PATH_NOT_FOUND)
+        Value = Default;
+    else if (Error != ERROR_SUCCESS)
+        return Error;
+    else if (Size != sizeof(Value))
+        return ERROR_INVALID_DATA;
+    *Setting = Value != 0;
+    return ERROR_SUCCESS;
 }
 
 /* {Domain,Standard,Public}Profile, as Windows keeps them. Nothing set means off, so a system
    without a firewall policy behaves as before */
-static VOID
+static DWORD
 MpsReadProfileSettings(
     _In_opt_ HKEY PolicyKey,
     _In_ UINT32 ProfileBit,
@@ -172,18 +179,24 @@ MpsReadProfileSettings(
     PCWSTR Profile = ProfileBit == MPS_PROFILE_DOMAIN ? L"DomainProfile" :
                      ProfileBit == MPS_PROFILE_PRIVATE ? L"StandardProfile" : L"PublicProfile";
 
-    ZeroMemory(Settings, sizeof(*Settings));
-    if (PolicyKey == NULL)
-        return;
-    Settings->Enabled = MpsReadPolicyDword(PolicyKey, Profile, L"EnableFirewall", 0) != 0;
-    Settings->BlockInbound = MpsReadPolicyDword(PolicyKey, Profile, L"DefaultInboundAction", 1) != 0;
-    Settings->NoExceptions = MpsReadPolicyDword(PolicyKey, Profile, L"DoNotAllowExceptions", 0) != 0;
+    DWORD Error;
+
+    if (!PolicyKey)
+        return ERROR_INVALID_HANDLE;
+    Error = MpsReadPolicyDword(PolicyKey, Profile, L"EnableFirewall", 0, &Settings->Enabled);
+    if (Error == ERROR_SUCCESS)
+        Error = MpsReadPolicyDword(PolicyKey, Profile, L"DefaultInboundAction", 1, &Settings->BlockInbound);
+    if (Error == ERROR_SUCCESS)
+        Error = MpsReadPolicyDword(PolicyKey, Profile, L"DoNotAllowExceptions", 0, &Settings->NoExceptions);
+    return Error;
 }
 
 static DWORD
 MpsOpenAndLoadEngine(
     _In_opt_ HKEY PolicyKey,
-    _Out_ HANDLE *Engine)
+    _In_ BOOL Initial,
+    _Out_ HANDLE *Engine,
+    _Out_ BOOL *Retry)
 {
     HANDLE NewEngine = NULL;
     MPS_PROFILE_SETTINGS Settings;
@@ -191,65 +204,75 @@ MpsOpenAndLoadEngine(
     DWORD Error;
 
     *Engine = NULL;
+    *Retry = TRUE;
+    Profile = MpsActiveProfile();
+    Error = MpsReadProfileSettings(PolicyKey, Profile, &Settings);
+    if (Error != ERROR_SUCCESS)
+        return Error;
 
     Error = MpsOpenEngine(FWPM_SESSION_FLAG_DYNAMIC, &NewEngine);
     if (Error != ERROR_SUCCESS)
         return Error;
 
-    Error = MpsAddLoopbackPermit(NewEngine, &FWPM_SUBLAYER_MPSSVC_WF);
-
-    /* the rules and the default inbound action hold only while the active profile is on */
-    Profile = MpsActiveProfile();
-    MpsReadProfileSettings(PolicyKey, Profile, &Settings);
     MpsLog(L"profile %u: enabled %d, block inbound %d, no exceptions %d\n",
            Profile, Settings.Enabled, Settings.BlockInbound, Settings.NoExceptions);
+    Error = FwpmTransactionBegin0(NewEngine, 0);
+    if (Error != ERROR_SUCCESS)
+    {
+        FwpmEngineClose0(NewEngine);
+        return Error;
+    }
+
+    Error = MpsAddLoopbackPermit(NewEngine, &FWPM_SUBLAYER_MPSSVC_WF);
+    if (Error == ERROR_SUCCESS && Settings.Enabled && Settings.BlockInbound)
+        Error = MpsAddDefaultInboundBlock(NewEngine, &FWPM_SUBLAYER_MPSSVC_WF);
     if (Error == ERROR_SUCCESS && Settings.Enabled)
     {
         HKEY RulesKey;
 
-        if (Settings.BlockInbound)
-            Error = MpsAddDefaultInboundBlock(NewEngine, &FWPM_SUBLAYER_MPSSVC_WF);
-        if (Error == ERROR_SUCCESS &&
-            RegOpenKeyExW(PolicyKey, MPS_RULES_SUBKEY, 0, KEY_QUERY_VALUE, &RulesKey) == ERROR_SUCCESS)
+        Error = RegOpenKeyExW(PolicyKey, MPS_RULES_SUBKEY, 0, KEY_QUERY_VALUE, &RulesKey);
+        if (Error == ERROR_FILE_NOT_FOUND)
+            Error = ERROR_SUCCESS;
+        else if (Error == ERROR_SUCCESS)
         {
-            Error = MpsLoadFirewallRulesFromKey(NewEngine, &FWPM_SUBLAYER_MPSSVC_WF, RulesKey, Profile,
-                                                !Settings.NoExceptions);
+            Error = MpsStageFirewallRulesFromKey(NewEngine, &FWPM_SUBLAYER_MPSSVC_WF, RulesKey,
+                                                 Profile, !Settings.NoExceptions);
             RegCloseKey(RulesKey);
         }
     }
 
+    if (Error == ERROR_SUCCESS)
+        Error = FwpmTransactionCommit0(NewEngine);
     if (Error != ERROR_SUCCESS)
     {
+        FwpmTransactionAbort0(NewEngine);
         FwpmEngineClose0(NewEngine);
-        NewEngine = NULL;
-        if (!Settings.Enabled)
+        if (!Initial || !Settings.Enabled || !Settings.BlockInbound)
             return Error;
 
-        /* fail closed: a profile that is on keeps loopback and its default inbound action
-           even when its rules could not be loaded; whatever of the block could be added stays */
-        MpsLog(L"profile %u: policy not loaded (%lu), only loopback and the default action apply\n",
-               Profile, Error);
+        MpsLog(L"profile %u: policy failed (%lu), applying inbound block only\n", Profile, Error);
         Error = MpsOpenEngine(FWPM_SESSION_FLAG_DYNAMIC, &NewEngine);
         if (Error != ERROR_SUCCESS)
             return Error;
-        Error = MpsAddLoopbackPermit(NewEngine, &FWPM_SUBLAYER_MPSSVC_WF);
+        Error = FwpmTransactionBegin0(NewEngine, 0);
+        if (Error == ERROR_SUCCESS)
+        {
+            Error = MpsAddDefaultInboundBlock(NewEngine, &FWPM_SUBLAYER_MPSSVC_WF);
+            if (Error == ERROR_SUCCESS)
+                Error = MpsAddLoopbackPermit(NewEngine, &FWPM_SUBLAYER_MPSSVC_WF);
+            if (Error == ERROR_SUCCESS)
+                Error = FwpmTransactionCommit0(NewEngine);
+            if (Error != ERROR_SUCCESS)
+                FwpmTransactionAbort0(NewEngine);
+        }
         if (Error != ERROR_SUCCESS)
         {
             FwpmEngineClose0(NewEngine);
             return Error;
         }
-        if (Settings.BlockInbound)
-        {
-            /* without its block the new engine would leave inbound open: keep the old one */
-            Error = MpsAddDefaultInboundBlock(NewEngine, &FWPM_SUBLAYER_MPSSVC_WF);
-            if (Error != ERROR_SUCCESS)
-            {
-                MpsLog(L"default inbound block not added (%lu), the previous filters stay\n", Error);
-                FwpmEngineClose0(NewEngine);
-                return Error;
-            }
-        }
     }
+    else
+        *Retry = FALSE;
 
     *Engine = NewEngine;
     return ERROR_SUCCESS;
@@ -351,7 +374,7 @@ MpsServiceMain(
     DWORD Error;
     DWORD WaitResult;
     BOOL StopRequested = FALSE;
-    BOOL WatchPolicy;
+    BOOL WatchPolicy, Retry;
     BOOL ComReady;
 
     UNREFERENCED_PARAMETER(ArgumentCount);
@@ -402,7 +425,7 @@ MpsServiceMain(
 
     WatchPolicy = MpsWatchPolicy(&PolicyKey, ChangeEvent);
     if (Error == ERROR_SUCCESS)
-        Error = MpsOpenAndLoadEngine(PolicyKey, &Engine);
+        Error = MpsOpenAndLoadEngine(PolicyKey, TRUE, &Engine, &Retry);
 
     if (Error == ERROR_SUCCESS)
     {
@@ -417,12 +440,13 @@ MpsServiceMain(
             WaitResult = WaitForMultipleObjects(WatchPolicy ? 3 : 2,
                                                 WaitHandles,
                                                 FALSE,
-                                                INFINITE);
+                                                WatchPolicy && !Retry ? INFINITE : 30000);
             if (WaitResult == WAIT_OBJECT_0)
             {
                 StopRequested = TRUE;
             }
-            else if (WaitResult == WAIT_OBJECT_0 + 1 || WaitResult == WAIT_OBJECT_0 + 2)
+            else if (WaitResult == WAIT_OBJECT_0 + 1 || WaitResult == WAIT_OBJECT_0 + 2 ||
+                     WaitResult == WAIT_TIMEOUT)
             {
                 HANDLE NewEngine = NULL;
 
@@ -439,7 +463,7 @@ MpsServiceMain(
                 if (!WatchPolicy || WaitResult == WAIT_OBJECT_0 + 2)
                     WatchPolicy = MpsWatchPolicy(&PolicyKey, ChangeEvent);
 
-                if (MpsOpenAndLoadEngine(PolicyKey, &NewEngine) == ERROR_SUCCESS)
+                if (MpsOpenAndLoadEngine(PolicyKey, FALSE, &NewEngine, &Retry) == ERROR_SUCCESS)
                 {
                     if (Engine != NULL)
                         FwpmEngineClose0(Engine);

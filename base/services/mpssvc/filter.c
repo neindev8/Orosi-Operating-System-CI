@@ -328,7 +328,7 @@ MpsAddDefaultInboundBlock(
 /* The rules of the active profile; with AllowInboundExceptions FALSE (DoNotAllowExceptions)
    the inbound allow rules are left out */
 DWORD
-MpsLoadFirewallRulesFromKey(
+MpsStageFirewallRulesFromKey(
     _In_ HANDLE Engine,
     _In_ const GUID *SubLayerKey,
     _In_ HKEY Key,
@@ -346,16 +346,8 @@ MpsLoadFirewallRulesFromKey(
     Error = RegQueryInfoKeyW(Key, NULL, NULL, NULL, NULL, NULL, NULL, &ValueCount, NULL, NULL, NULL, NULL);
     if (Error != ERROR_SUCCESS)
         return Error;
-    /* past the limit the first rules still apply: a policy too large never opens the firewall */
     if (ValueCount > MPS_MAX_RULE_VALUES)
-    {
-        MpsLog(L"%lu rules, only the first %u are read\n", ValueCount, MPS_MAX_RULE_VALUES);
-        ValueCount = MPS_MAX_RULE_VALUES;
-    }
-
-    Error = FwpmTransactionBegin0(Engine, 0);
-    if (Error != ERROR_SUCCESS)
-        return Error;
+        return ERROR_BUFFER_OVERFLOW;
 
     for (Index = 0; Index < ValueCount; Index++)
     {
@@ -369,16 +361,6 @@ MpsLoadFirewallRulesFromKey(
         DWORD RuleError;
 
         Error = RegEnumValueW(Key, Index, ValueName, &NameLength, NULL, &Type, (LPBYTE)Text, &DataSize);
-        if (Error == ERROR_NO_MORE_ITEMS)
-        {
-            Error = ERROR_SUCCESS;
-            break;
-        }
-        if (Error == ERROR_MORE_DATA)
-        {
-            Error = ERROR_SUCCESS;
-            continue;
-        }
         if (Error != ERROR_SUCCESS)
             break;
         if (Type != REG_SZ || DataSize < sizeof(WCHAR) ||
@@ -410,18 +392,39 @@ MpsLoadFirewallRulesFromKey(
         }
         else if (RuleError != ERROR_NOT_SUPPORTED)
         {
-            /* one rule that cannot be applied is left out, the others still apply */
-            if (!Failed++)
-                MpsLog(L"rule %s not applied, error %lu\n", ValueName, RuleError);
+            Failed++;
+            MpsLog(L"rule %s not applied, error %lu\n", ValueName, RuleError);
+            Error = RuleError;
+            break;
         }
     }
 
+    MpsLog(L"profile %u: %lu rules staged, %lu failed, load error %lu\n", ProfileBit, Applied, Failed, Error);
+    return Error;
+}
+
+DWORD
+MpsLoadFirewallRulesFromKey(
+    _In_ HANDLE Engine,
+    _In_ const GUID *SubLayerKey,
+    _In_ HKEY Key,
+    _In_ UINT32 ProfileBit,
+    _In_ BOOL AllowInboundExceptions)
+{
+    DWORD Error;
+
+    if (Engine == NULL || SubLayerKey == NULL || Key == NULL)
+        return ERROR_INVALID_PARAMETER;
+
+    Error = FwpmTransactionBegin0(Engine, 0);
+    if (Error != ERROR_SUCCESS)
+        return Error;
+
+    Error = MpsStageFirewallRulesFromKey(Engine, SubLayerKey, Key, ProfileBit, AllowInboundExceptions);
     if (Error == ERROR_SUCCESS)
         Error = FwpmTransactionCommit0(Engine);
     if (Error != ERROR_SUCCESS)
         FwpmTransactionAbort0(Engine);
-
-    MpsLog(L"profile %u: %lu rules applied, %lu failed, load error %lu\n", ProfileBit, Applied, Failed, Error);
     return Error;
 }
 
