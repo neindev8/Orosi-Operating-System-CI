@@ -24,7 +24,8 @@ Usage:
   lbi-provenance.py --check FILE
 
 Defaults follow the WS-C example: source refs/heads/leeway/main, upstream
-up/main-nt10, ledger shared/libernt/upstream-review (relative to CWD).
+up/main-nt10; the ledger directory comes from --ledger or LBI_LEDGER_DIR and
+is left out of the manifest when neither is given.
 The --lbi-json switch binds the manifest to one WS-B allocated attempt: the
 build's lbi.json supplies the label, the attempt UUID, the source commit
 cross-check and the inputs digest; manifest_ref is derived as
@@ -38,6 +39,7 @@ refuses to mint one. ledger_ref is recorded verbatim
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -106,8 +108,10 @@ def patch_id(repo, sha):
 
 def picked_table_stats(repo, ledger):
     """Per-batch stats from PICKED-<id>.txt files, with a patch-id sample."""
-    import glob, os
+    import glob
     batches = []
+    if not ledger:
+        return batches
     for path in sorted(glob.glob(os.path.join(ledger, "PICKED-*.txt"))):
         batch_id = re.search(r"PICKED-(\w+)\.txt$", path).group(1)
         pairs = []
@@ -263,7 +267,7 @@ def main():
     ap.add_argument("--source-remote", default="origin")
     ap.add_argument("--upstream-url",
                     default="https://github.com/LiberNT/LiberNT.git")
-    ap.add_argument("--ledger", default="shared/libernt/upstream-review")
+    ap.add_argument("--ledger", default=os.environ.get("LBI_LEDGER_DIR"))
     ap.add_argument("--cmake-cache")
     ap.add_argument("--arch")
     ap.add_argument("--build-type")
