@@ -171,6 +171,68 @@ TestAbortWithNothingWaiting(void)
     closesocket(Client);
 }
 
+/* tcpip3 found, reading ReceiveActivity's close block (afd/read.c:467-482), that our own two
+ * paths disagree about a local abort. The poll event is chosen from LastReceiveStatus:
+ *
+ *      STATUS_SUCCESS           -> AFD_EVENT_DISCONNECT
+ *      STATUS_CONNECTION_RESET  -> AFD_EVENT_ABORT
+ *      anything else            -> AFD_EVENT_CLOSE
+ *
+ * A local abort is "anything else". A blocking receive is told 10053, because both
+ * STATUS_CONNECTION_ABORTED and STATUS_LOCAL_DISCONNECT translate to WSAECONNABORTED - but msafd
+ * turns only AFD_EVENT_ABORT into that error in its select reply, so the poll side would report a
+ * clean close with error 0 on the very same socket.
+ *
+ * Measuring only the receive would let a repair land that leaves the poll side calling an aborted
+ * connection a graceful one. So ask both of the same socket, in the same run, and print both
+ * whatever they say - this is the question, not a pass or fail to be asserted here. */
+static void
+TestWhatAnAbortTellsSelect(void)
+{
+    SOCKET Client, Peer;
+    NTSTATUS Status;
+    CHAR Buffer[64];
+    struct timeval Timeout;
+    fd_set Readable, Failed;
+    int Result, Error;
+
+    Client = MakePair(&Peer);
+    if (Client == INVALID_SOCKET)
+    {
+        skip("a connected pair could not be made, error %d\n", WSAGetLastError());
+        return;
+    }
+
+    Status = AbortTheConnection(Peer);
+    trace("the abort was answered 0x%08lx\n", Status);
+
+    /* Ask the poll side first, while the receive is still untaken: select must say something
+     * about a socket whose connection has just been aborted under it. */
+    FD_ZERO(&Readable);
+    FD_ZERO(&Failed);
+    FD_SET(Peer, &Readable);
+    FD_SET(Peer, &Failed);
+    Timeout.tv_sec = 2;
+    Timeout.tv_usec = 0;
+
+    Result = select(0, &Readable, NULL, &Failed, &Timeout);
+    trace("select answered %d: readable %d, failed %d\n",
+          Result,
+          FD_ISSET(Peer, &Readable) ? 1 : 0,
+          FD_ISSET(Peer, &Failed) ? 1 : 0);
+
+    if (Result == 0)
+        trace("select said nothing at all about an aborted socket\n");
+
+    /* Then the receive, on the same socket, so the two answers can be compared directly. */
+    Result = recv(Peer, Buffer, sizeof(Buffer), 0);
+    Error = (Result == SOCKET_ERROR) ? WSAGetLastError() : 0;
+    trace("and a receive on the same socket returned %d, error %d\n", Result, Error);
+
+    closesocket(Peer);
+    closesocket(Client);
+}
+
 START_TEST(disconnect)
 {
     WSADATA Data;
@@ -183,6 +245,7 @@ START_TEST(disconnect)
 
     TestAbortUnderAParkedReceive();
     TestAbortWithNothingWaiting();
+    TestWhatAnAbortTellsSelect();
 
     WSACleanup();
 }
