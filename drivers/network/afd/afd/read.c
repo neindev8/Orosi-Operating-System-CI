@@ -578,6 +578,18 @@ AfdDisconnectEvent(
         return STATUS_SUCCESS;
     }
 
+    /* Only an established connection has a stream to withdraw. A connect
+       that was refused produces a disconnect indication as well, and the
+       connect completion is what reports the error for it; treating that
+       indication as an inbound reset here signals FD_CLOSE a second time,
+       on a socket that never had a connection at all. */
+    if ((FCB->SharedData.State & SOCKET_STATE_MASK) != SOCKET_STATE_CONNECTED)
+    {
+        SocketStateUnlock(FCB);
+        ExReleaseRundownProtection(&FCB->DisconnectRundown);
+        return STATUS_SUCCESS;
+    }
+
     FCB->TdiReceiveClosed = TRUE;
     FCB->LastReceiveStatus = STATUS_CONNECTION_RESET;
 
