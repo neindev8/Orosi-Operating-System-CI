@@ -27,6 +27,7 @@ DEFINE_GUID(WFPENUM_FILTER1,   0x6a0c5e31, 0x2b8d, 0x4c1e, 0x9f, 0x47, 0x03, 0xd
 DEFINE_GUID(WFPENUM_FILTER2,   0x6a0c5e31, 0x2b8d, 0x4c1e, 0x9f, 0x47, 0x03, 0xd2, 0x5a, 0x71, 0xe8, 0x07);
 DEFINE_GUID(WFPENUM_FILTER3,   0x6a0c5e31, 0x2b8d, 0x4c1e, 0x9f, 0x47, 0x03, 0xd2, 0x5a, 0x71, 0xe8, 0x08);
 DEFINE_GUID(WFPENUM_UNKNOWN,   0x6a0c5e31, 0x2b8d, 0x4c1e, 0x9f, 0x47, 0x03, 0xd2, 0x5a, 0x71, 0xe8, 0x09);
+DEFINE_GUID(WFPENUM_HUGE,      0x6a0c5e31, 0x2b8d, 0x4c1e, 0x9f, 0x47, 0x03, 0xd2, 0x5a, 0x71, 0xe8, 0x0a);
 
 #define WFPENUM_PORT 47400
 
@@ -784,6 +785,35 @@ TestFilterEnum(
 
 static
 VOID
+TestProviderHugeBlob(
+    _In_ HANDLE Engine)
+{
+    static const UINT8 Data[4] = { 'a', 'b', 'c', 'd' };
+    FWPM_PROVIDER0 Provider;
+    NTSTATUS Status;
+
+    /* A provider data size the caller chooses, close to MAXULONG, with a real but tiny buffer
+     * behind it. WfpMgmtSize bounds that figure only at MAXULONG, and the add then has a header
+     * and a service name added to it before the allocation, so on a 32-bit kernel the sum wraps
+     * and the copies that follow run off the end of the block.
+     * The refusal is asserted, not which refusal: a 32-bit kernel rejects the arithmetic, while a
+     * 64-bit one computes the sum correctly and simply cannot satisfy a four-gigabyte nonpaged
+     * request. Both are refusals. Only a success - or a machine that does not come back - is
+     * wrong, and a machine that does not come back is the thing this case exists to notice. */
+    RtlZeroMemory(&Provider, sizeof(Provider));
+    Provider.providerKey = WFPENUM_HUGE;
+    Provider.displayData.name = L"WfpEnum oversized provider";
+    Provider.displayData.description = L"refused, never allocated";
+    Provider.providerData.size = 0xFFFFFF00;
+    Provider.providerData.data = (UINT8 *)Data;
+    Provider.serviceName = L"WfpEnumSvc";
+    Status = FwpmProviderAdd0(Engine, &Provider, NULL);
+    ok(!NT_SUCCESS(Status), "a provider blob of 0x%lx bytes was accepted: 0x%08lx\n",
+       (ULONG)Provider.providerData.size, Status);
+}
+
+static
+VOID
 TestSessions(
     _In_ HANDLE Engine)
 {
@@ -842,6 +872,11 @@ RunTests(
         TestFilterEnum(Engine);
         TestSessions(Engine);
     }
+
+    /* Outside the AddObjects guard on purpose: this case adds its own provider under its
+     * own key and depends on none of the objects above, so it should still run - and still
+     * be able to report - on a run where building those objects went wrong. */
+    TestProviderHugeBlob(Engine);
 
     /* a dynamic session: its objects go with it */
     Status = FwpmEngineClose0(Engine);

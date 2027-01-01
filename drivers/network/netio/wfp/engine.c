@@ -1137,7 +1137,7 @@ FwpmProviderAdd0(
 {
     PWFP_PROVIDER Provider;
     PWFP_SESSION Session;
-    SIZE_T Header, MgmtSize, ServiceBytes = 0;
+    SIZE_T Header, MgmtSize, ServiceBytes = 0, Total;
     BOOLEAN Implicit;
     NTSTATUS Status;
     KIRQL OldIrql;
@@ -1169,7 +1169,20 @@ FwpmProviderAdd0(
     }
 
     Header = ALIGN_UP_BY(sizeof(*Provider), sizeof(UINT64));
-    Provider = ExAllocatePoolWithTag(NonPagedPoolNx, Header + MgmtSize + ServiceBytes, WFP_TAG);
+
+    /* WfpMgmtSize bounds MgmtSize only at MAXULONG, which on a 32-bit kernel is the whole of
+     * SIZE_T, and the provider data size folded into it is the caller's UINT32. This sum can
+     * therefore wrap and hand back a block far smaller than WfpMgmtFill and the service-name
+     * copy below go on to fill. The caller chooses that length, so it is a pool overflow
+     * reachable from user mode rather than merely a short allocation. Check each addition and
+     * refuse; ntintsafe.h carries no RtlSizeTAdd in this tree, so the checks are written out,
+     * with the status WfpMgmtSize already uses for the same thing above. */
+    if ((MgmtSize > (SIZE_T)-1 - Header) || (ServiceBytes > (SIZE_T)-1 - (Header + MgmtSize)))
+    {
+        return WfpEndOperation(Implicit, STATUS_INTEGER_OVERFLOW);
+    }
+    Total = Header + MgmtSize + ServiceBytes;
+    Provider = ExAllocatePoolWithTag(NonPagedPoolNx, Total, WFP_TAG);
     if (Provider == NULL)
     {
         return WfpEndOperation(Implicit, STATUS_INSUFFICIENT_RESOURCES);
