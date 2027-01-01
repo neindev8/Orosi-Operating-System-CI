@@ -50,7 +50,15 @@ ReadBook(PHONEBOOK *Book, LPCWSTR Path, BOOL Common)
     if (!GetFileAttributesExW(Book->Path, GetFileExInfoStandard, &Info))
     {
         DWORD Error = GetLastError();
-        if (Error == ERROR_FILE_NOT_FOUND || Error == ERROR_PATH_NOT_FOUND)
+
+        /* Absence means two different things here, and which one depends on who
+         * named the file. The two default books are missing on any machine with
+         * no RAS entries, so their absence IS no entries. A book the caller
+         * named is a path the caller believes in: answering "no entries" for a
+         * path that is not there hides the mistake, and RasValidateEntryName
+         * would go on to call every name free in a book it never opened, which
+         * is the answer that invites a write. */
+        if ((Error == ERROR_FILE_NOT_FOUND || Error == ERROR_PATH_NOT_FOUND) && !Path)
             return ERROR_SUCCESS;
         return ERROR_CANNOT_OPEN_PHONEBOOK;
     }
