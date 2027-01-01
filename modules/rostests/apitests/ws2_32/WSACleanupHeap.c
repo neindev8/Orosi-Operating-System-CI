@@ -766,6 +766,190 @@ RunCase(ULONG Case)
             break;
         }
 
+        case 24: /* the same parked receive, closed EXPLICITLY, with the stop only afterwards */
+        {
+            HANDLE Parked;
+
+            /* Case 12 parks a receive and lets WSACleanup close the socket under it, and is told
+             * its call was interrupted. Case 16 closes the very same socket with closesocket and
+             * is told the connection was reset. Same socket, same parked call - so the answer
+             * turns on HOW the close was reached, not on which socket went first.
+             *
+             * This case closes it explicitly and only then stops Winsock, so the close that ends
+             * the parked call is the ordinary one and the stop has nothing left to close. If this
+             * answers like case 16, the difference lives in the cleanup path's own close. */
+            Client = MakePair(&Peer);
+            if (Client == INVALID_SOCKET)
+                break;
+
+            Parked = ParkACall(ReceiveForever, Peer);
+            if (!Parked)
+                break;
+
+            closesocket(Peer);
+
+            WaitForTheParkedCall(Parked, "receive under an explicit close before the stop");
+            SayWhatItWasTold("receive under an explicit close before the stop");
+
+            WSACleanup();
+
+            closesocket(Client);
+            break;
+        }
+
+        case 25: /* the case 12 question asked ten times, to see whether the answer is stable */
+        {
+            WSADATA Data;
+            ULONG Reset = 0, Interrupted = 0, Other = 0;
+            ULONG Round;
+
+            /* Everything else about case 12 and case 16 is now known to be identical: the same
+             * socket, the same parked call through the same helper, and the same path through
+             * WSPCloseSocket - the trace shows neither early-out firing and no disconnect issued
+             * in either. The one difference left is that the stop closes the peer's partner
+             * microseconds after the parked socket, where an explicit close leaves it open.
+             *
+             * If that second close is racing the first one's answer, this will not give the same
+             * reply ten times. A stable answer means something decides it, and we are looking in
+             * the wrong place for a race. */
+            for (Round = 0; Round < 10; Round++)
+            {
+                HANDLE Parked;
+
+                /* The previous round's stop took the count to zero, so start it again */
+                if (Round > 0 && WSAStartup(MAKEWORD(2, 2), &Data) != 0)
+                    break;
+
+                Client = MakePair(&Peer);
+                if (Client == INVALID_SOCKET)
+                    break;
+
+                Parked = ParkACall(ReceiveForever, Peer);
+                if (!Parked)
+                    break;
+
+                WSACleanup();
+
+                if (WaitForSingleObject(Parked, 10000) != WAIT_OBJECT_0)
+                {
+                    printf("round %lu: the parked receive never came back\n", Round);
+                    ExitProcess(7);
+                }
+                CloseHandle(Parked);
+
+                printf("round %lu: the parked receive was told %ld\n", Round, ParkedError);
+                if (ParkedError == WSAECONNRESET)
+                    Reset++;
+                else if (ParkedError == WSAEINTR)
+                    Interrupted++;
+                else
+                    Other++;
+            }
+
+            printf("ten rounds: %lu reset, %lu interrupted, %lu something else\n",
+                   Reset, Interrupted, Other);
+            break;
+        }
+
+        case 26: /* whether stopping Winsock frees a socket that still has a call parked on it */
+        {
+            HANDLE Parked;
+            PVOID Blocks[256];
+            ULONG Index2, Damaged = 0;
+            SIZE_T Size;
+
+            /* msafd frees its SOCKET_INFORMATION into the PROCESS heap - `GlobalHeap =
+             * GetProcessHeap()` - so a test can police it directly.
+             *
+             * The trace says the stop reaches that free with the socket's reference count at 1,
+             * where an ordinary closesocket leaves it at 3: the wrapper holds one and the parked
+             * call holds another. At 1 the closing dereference is the last one, so the structure
+             * is released while a receive is still sitting inside it.
+             *
+             * Freed memory that nobody reuses stays readable and the fault is invisible, which is
+             * why the existing cases pass. So: take the block back with a pattern of our own, and
+             * see whether anything writes through it afterwards. */
+            if (!HeapSetInformation(NULL, HeapEnableTerminationOnCorruption, NULL, 0))
+                printf("termination on corruption could not be armed, error %lu\n",
+                       GetLastError());
+
+            Client = MakePair(&Peer);
+            if (Client == INVALID_SOCKET)
+            {
+                printf("no connected pair, error %d\n", WSAGetLastError());
+                break;
+            }
+
+            Parked = ParkACall(ReceiveForever, Peer);
+            if (!Parked)
+            {
+                printf("no thread to park the receive on, error %lu\n", GetLastError());
+                break;
+            }
+
+            printf("a receive is parked; stopping Winsock under it\n");
+            WSACleanup();
+
+            /* Reclaim whatever was just released. The structure's size is msafd's business, so
+             * cover a range rather than guess it, and mark every byte. */
+            ZeroMemory(Blocks, sizeof(Blocks));
+            for (Index2 = 0; Index2 < 256; Index2++)
+            {
+                /* Two earlier runs caught nothing, and the reason was the net, not the defect:
+                 * the structure is 800 bytes, and neither range contained 800 - the first stepped
+                 * 192 + 64k, which goes 768 then 832, and the second was powers of two. An
+                 * allocator hands a freed block back to a request of its own size first, so ask
+                 * for exactly that, with its two neighbours in case the heap rounds. */
+                Size = (Index2 % 4 == 1) ? 768 : ((Index2 % 4 == 2) ? 832 : 800);
+                Blocks[Index2] = HeapAlloc(GetProcessHeap(), 0, Size);
+                if (Blocks[Index2])
+                    FillMemory(Blocks[Index2], Size, 0x5A);
+            }
+
+            /* Now let the parked receive come out, on a socket whose structure is gone. */
+            if (WaitForSingleObject(Parked, 10000) != WAIT_OBJECT_0)
+            {
+                printf("the parked receive never came back\n");
+                ExitProcess(7);
+            }
+            CloseHandle(Parked);
+            printf("the parked receive was told %ld\n", ParkedError);
+
+            for (Index2 = 0; Index2 < 256; Index2++)
+            {
+                PUCHAR Bytes = Blocks[Index2];
+
+                if (!Bytes)
+                    continue;
+
+                for (Size = 0;
+                     Size < (SIZE_T)((Index2 % 4 == 1) ? 768 : ((Index2 % 4 == 2) ? 832 : 800));
+                     Size++)
+                {
+                    if (Bytes[Size] != 0x5A)
+                    {
+                        if (Damaged == 0)
+                            printf("block %lu byte %Iu was changed from 5A to %02X after the "
+                                   "stop\n", Index2, Size, Bytes[Size]);
+                        Damaged++;
+                        break;
+                    }
+                }
+            }
+
+            if (!HeapValidate(GetProcessHeap(), 0, NULL))
+            {
+                printf("the process heap no longer validates after the stop\n");
+                ExitProcess(12);
+            }
+
+            printf("%lu of 256 reclaimed block(s) were written through after the stop\n", Damaged);
+            if (Damaged != 0)
+                ExitProcess(13);
+
+            break;
+        }
+
         case 6: /* four of them at once, which is what the close tests do */
             for (Index = 0; Index < 4; Index++)
             {
@@ -856,6 +1040,9 @@ static PCSTR CaseNames[] =
     "what a blocking receive cancelled where it waits is answered with",
     "what an overlapped receive cancelled the same way is answered with",
     "what a blocking connect cancelled where it waits is answered with",
+    "what a receive closed explicitly, with the stop only afterwards, is answered with",
+    "whether the stop answers a parked receive the same way ten times running",
+    "whether the stop frees a socket that still has a call parked on it",
 };
 
 START_TEST(WSACleanupHeap)
