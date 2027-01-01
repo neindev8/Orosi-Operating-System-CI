@@ -375,3 +375,126 @@ restore:
     Command[ARRAYSIZE(Command) - 1] = UNICODE_NULL;
     RunNetsh(Command, Output, sizeof(Output), &ExitCode);
 }
+
+/* Whether the interface is on DHCP, which is how we see whether a refused command was
+   nevertheless carried out. */
+static
+BOOL
+IsOnDhcp(
+    _In_ PCWSTR FriendlyName)
+{
+    IP_ADAPTER_ADDRESSES *Adapters = NULL, *Adapter;
+    ULONG Length = 0, Error;
+    BOOL OnDhcp = FALSE;
+
+    Error = GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_ANYCAST,
+                                 NULL, NULL, &Length);
+    if (Error != ERROR_BUFFER_OVERFLOW)
+        return FALSE;
+    Adapters = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Length);
+    if (Adapters == NULL)
+        return FALSE;
+    Error = GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_ANYCAST,
+                                 NULL, Adapters, &Length);
+    if (Error == NO_ERROR)
+    {
+        for (Adapter = Adapters; Adapter != NULL; Adapter = Adapter->Next)
+        {
+            if (Adapter->FriendlyName == NULL || wcscmp(Adapter->FriendlyName, FriendlyName) != 0)
+                continue;
+            OnDhcp = (Adapter->Flags & IP_ADAPTER_DHCP_ENABLED) != 0;
+            break;
+        }
+    }
+    HeapFree(GetProcessHeap(), 0, Adapters);
+    return OnDhcp;
+}
+
+/* An argument whose tag is not one this command knows.
+ *
+ * Measured on Win11 26100.1742 (job j122, net/win11-26100-netsh-unknown-tag.txt): such an
+ * argument is refused BY NAME - "'nonsense' is not a valid argument for this command." - and the
+ * command is not carried out. That refusal exits 0, which is worth asserting plainly because the
+ * refusals either side of it do not: a duplicated tag and a value a known tag cannot take both
+ * exit 1. Each case here puts the interface back on a static address first, so that "was it
+ * carried out" is about that case and not about the one before it. */
+static
+BOOL
+SetStatic(
+    _In_ PCWSTR FriendlyName)
+{
+    WCHAR Command[512];
+    char Output[2048];
+    DWORD ExitCode;
+
+    _snwprintf(Command, ARRAYSIZE(Command) - 1,
+               L"interface ip set address name=\"%ls\" static 10.0.2.15 255.255.255.0",
+               FriendlyName);
+    if (!RunNetsh(Command, Output, sizeof(Output), &ExitCode))
+        return FALSE;
+    return !IsOnDhcp(FriendlyName);
+}
+
+START_TEST(interface_tags)
+{
+    WCHAR Name[256];
+    WCHAR Command[512];
+    char Output[4096];
+    DWORD ExitCode;
+
+    if (!FirstInterfaceName(Name, ARRAYSIZE(Name)))
+    {
+        skip("No interface to configure\n");
+        return;
+    }
+    if (!SetStatic(Name))
+    {
+        skip("Cannot put the interface on a static address\n");
+        return;
+    }
+
+    /* An unknown tag, after the valid ones. */
+    _snwprintf(Command, ARRAYSIZE(Command) - 1,
+               L"interface ip set address name=\"%ls\" source=dhcp nonsense=7", Name);
+    ok(RunNetsh(Command, Output, sizeof(Output), &ExitCode), "could not run netsh\n");
+    ok(strstr(Output, "'nonsense' is not a valid argument") != NULL,
+       "an unknown argument was not refused by name: %s\n", Output);
+    ok(strstr(Output, "acceptable value for addr") == NULL,
+       "an unknown argument was taken for the address: %s\n", Output);
+    ok(ExitCode == 0, "an unknown argument gave exit %lu, where Windows gives 0\n", ExitCode);
+    ok(!IsOnDhcp(Name),
+       "an unknown argument was refused and the command carried out anyway\n");
+
+    /* The same with the unknown tag first: position makes no difference there. */
+    ok(SetStatic(Name), "could not put the interface back on a static address\n");
+    _snwprintf(Command, ARRAYSIZE(Command) - 1,
+               L"interface ip set address nonsense=7 name=\"%ls\" source=dhcp", Name);
+    ok(RunNetsh(Command, Output, sizeof(Output), &ExitCode), "could not run netsh\n");
+    ok(strstr(Output, "'nonsense' is not a valid argument") != NULL,
+       "an unknown argument first was not refused by name: %s\n", Output);
+    ok(!IsOnDhcp(Name),
+       "an unknown argument first was refused and the command carried out anyway\n");
+
+    /* A tag given twice is refused, and that one exits 1. */
+    ok(SetStatic(Name), "could not put the interface back on a static address\n");
+    _snwprintf(Command, ARRAYSIZE(Command) - 1,
+               L"interface ip set address name=\"%ls\" name=\"%ls\" source=dhcp", Name, Name);
+    ok(RunNetsh(Command, Output, sizeof(Output), &ExitCode), "could not run netsh\n");
+    ok(strstr(Output, "same name") != NULL,
+       "a duplicated tag was not refused as one: %s\n", Output);
+    ok(ExitCode != 0, "a duplicated tag gave exit 0, where Windows gives 1\n");
+    ok(!IsOnDhcp(Name), "a duplicated tag was refused and the command carried out anyway\n");
+
+    /* A known tag whose value it cannot take: refused, exit 1. */
+    ok(SetStatic(Name), "could not put the interface back on a static address\n");
+    _snwprintf(Command, ARRAYSIZE(Command) - 1,
+               L"interface ip set address name=\"%ls\" source=7", Name);
+    ok(RunNetsh(Command, Output, sizeof(Output), &ExitCode), "could not run netsh\n");
+    ok(ExitCode != 0, "an impossible value gave exit 0, where Windows gives 1\n");
+    ok(!IsOnDhcp(Name), "an impossible value was refused and the command carried out anyway\n");
+
+    /* Leave it on DHCP, which is how the image is configured. */
+    _snwprintf(Command, ARRAYSIZE(Command) - 1,
+               L"interface ip set address name=\"%ls\" source=dhcp", Name);
+    RunNetsh(Command, Output, sizeof(Output), &ExitCode);
+}
