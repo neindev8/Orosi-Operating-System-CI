@@ -9,6 +9,7 @@
 
 #include <wdmsec.h>
 #include <drivers/wfp/wfpioctl.h>
+#include <drivers/wfp/wfpcontext.h>
 
 typedef struct _WFP_FILE
 {
@@ -442,6 +443,58 @@ WfpCursorControl(HANDLE Session, ULONG Code, PVOID Buffer, ULONG InputLength,
     return Status;
 }
 
+static NTSTATUS
+WfpContextControl(HANDLE Session, ULONG Code, PVOID Buffer, ULONG InputLength,
+                  ULONG OutputLength, PULONG_PTR Information)
+{
+    FWPM_PROVIDER_CONTEXT0 Input, *Result = NULL;
+    FWPM_PROVIDER_CONTEXT3 Context = {0};
+    FWP_BYTE_BLOB Data;
+    NTSTATUS Status;
+    UINT64 Id;
+
+    if (Code == IOCTL_WFP_CONTEXT_ADD)
+    {
+        if (OutputLength < sizeof(Id))
+            return STATUS_BUFFER_TOO_SMALL;
+        if (!WfpUnpackContext(Buffer, InputLength, &Input, &Data))
+            return STATUS_INVALID_PARAMETER;
+        if (Input.flags)
+            return STATUS_NOT_SUPPORTED;
+        Context.providerContextKey = Input.providerContextKey;
+        Context.displayData = Input.displayData;
+        Context.providerKey = Input.providerKey;
+        Context.providerData = Input.providerData;
+        Context.type = FWPM_GENERAL_CONTEXT;
+        Context.dataBuffer = &Data;
+        Status = FwpmProviderContextAdd3(Session, &Context, NULL, &Id);
+        if (NT_SUCCESS(Status))
+        {
+            *(PUINT64)Buffer = Id;
+            *Information = sizeof(Id);
+        }
+        return Status;
+    }
+    if (InputLength != sizeof(Id))
+        return STATUS_INVALID_PARAMETER;
+    Id = *(PUINT64)Buffer;
+    if (Code == IOCTL_WFP_CONTEXT_DELETE_ID)
+        return FwpmProviderContextDeleteById0(Session, Id);
+    Status = FwpmProviderContextGetById0(Session, Id, &Result);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Result->type != FWPM_GENERAL_CONTEXT)
+        Status = STATUS_NOT_SUPPORTED;
+    else
+    {
+        *Information = WfpPackContext(Buffer, min(OutputLength, WFP_QUERY_MAX_BYTES), Result);
+        if (!*Information)
+            Status = STATUS_BUFFER_TOO_SMALL;
+    }
+    FwpmFreeMemory0((void **)&Result);
+    return Status;
+}
+
 static
 NTSTATUS
 WfpDeviceControl(
@@ -560,6 +613,11 @@ WfpDeviceControl(
 
     switch (ControlCode)
     {
+        case IOCTL_WFP_CONTEXT_ADD:
+        case IOCTL_WFP_CONTEXT_GET_ID:
+        case IOCTL_WFP_CONTEXT_DELETE_ID:
+            return WfpContextControl(File->Session, ControlCode, Buffer, InputLength, OutputLength, Information);
+
         case IOCTL_WFP_SA_CREATE:
         case IOCTL_WFP_SA_DELETE:
         case IOCTL_WFP_SA_QUERY:

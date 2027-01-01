@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     ale.c
+    contexts.c
     mpssvc.c
     netfwpolicy2.c)
 

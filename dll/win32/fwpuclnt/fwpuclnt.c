@@ -18,6 +18,7 @@
 #include <ndk/rtlfuncs.h>
 #include <fwpmu.h>
 #include <drivers/wfp/wfpioctl.h>
+#include <drivers/wfp/wfpcontext.h>
 
 #define WFP_MAX_FILTER_BYTES (1024UL * 1024)
 #define FWP_FACILITY_STATUS 0xC0220000
@@ -453,6 +454,78 @@ WfpNextObjects(HANDLE Engine, DWORD Kind, HANDLE Handle, UINT32 Requested,
 Exit:
     HeapFree(GetProcessHeap(), 0, Block);
     return Error;
+}
+
+DWORD WINAPI
+FwpmProviderContextAdd0(HANDLE Engine, const FWPM_PROVIDER_CONTEXT0 *Context,
+                        PSECURITY_DESCRIPTOR Security, UINT64 *Id)
+{
+    WFP_CONTEXT_WIRE *Wire;
+    ULONG Length;
+    ULONG_PTR Returned;
+    UINT64 Created;
+    DWORD Error;
+
+    if (!Context)
+        return ERROR_INVALID_PARAMETER;
+    if (Security || Context->flags || Context->type != FWPM_GENERAL_CONTEXT)
+        return ERROR_NOT_SUPPORTED;
+    if (!Context->dataBuffer)
+        return FWP_E_NULL_POINTER;
+    Wire = HeapAlloc(GetProcessHeap(), 0, WFP_QUERY_MAX_BYTES);
+    if (!Wire)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    Length = WfpPackContext(Wire, WFP_QUERY_MAX_BYTES, Context);
+    if (Length)
+        Error = WfpControlWithSize(Engine, IOCTL_WFP_CONTEXT_ADD, Wire, Length,
+                                   &Created, sizeof(Created), &Returned);
+    else
+        Error = ERROR_INVALID_PARAMETER;
+    HeapFree(GetProcessHeap(), 0, Wire);
+    if (Error)
+        return Error;
+    if (Returned != sizeof(Created) || !Created)
+        return ERROR_INVALID_DATA;
+    if (Id)
+        *Id = Created;
+    return ERROR_SUCCESS;
+}
+
+DWORD WINAPI
+FwpmProviderContextGetById0(HANDLE Engine, UINT64 Id, FWPM_PROVIDER_CONTEXT0 **Context)
+{
+    struct
+    {
+        FWPM_PROVIDER_CONTEXT0 Value;
+        FWP_BYTE_BLOB Data;
+        WFP_CONTEXT_WIRE Wire;
+    } *Block;
+    ULONG_PTR Returned;
+    DWORD Error;
+
+    if (!Context)
+        return ERROR_INVALID_PARAMETER;
+    *Context = NULL;
+    Block = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Block) + WFP_QUERY_MAX_BYTES);
+    if (!Block)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    Error = WfpControlWithSize(Engine, IOCTL_WFP_CONTEXT_GET_ID, &Id, sizeof(Id),
+                               &Block->Wire, WFP_QUERY_MAX_BYTES, &Returned);
+    if (!Error && (Returned > WFP_QUERY_MAX_BYTES ||
+        !WfpUnpackContext(&Block->Wire, (ULONG)Returned, &Block->Value, &Block->Data) ||
+        Block->Value.providerContextId != Id))
+        Error = ERROR_INVALID_DATA;
+    if (Error)
+        HeapFree(GetProcessHeap(), 0, Block);
+    else
+        *Context = &Block->Value;
+    return Error;
+}
+
+DWORD WINAPI
+FwpmProviderContextDeleteById0(HANDLE Engine, UINT64 Id)
+{
+    return WfpControl(Engine, IOCTL_WFP_CONTEXT_DELETE_ID, &Id, sizeof(Id), NULL, 0);
 }
 
 DWORD WINAPI

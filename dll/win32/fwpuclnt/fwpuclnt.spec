@@ -52,13 +52,13 @@
 @ stub FwpmNetEventsGetSecurityInfo0
 @ stub FwpmNetEventsSetSecurityInfo0
 @ stdcall FwpmProviderAdd0(ptr ptr ptr)
-@ stub FwpmProviderContextAdd0
+@ stdcall FwpmProviderContextAdd0(ptr ptr ptr ptr)
 @ stub FwpmProviderContextCreateEnumHandle0
-@ stub FwpmProviderContextDeleteById0
+@ stdcall FwpmProviderContextDeleteById0(ptr int64)
 @ stub FwpmProviderContextDeleteByKey0
 @ stub FwpmProviderContextDestroyEnumHandle0
 @ stub FwpmProviderContextEnum0
-@ stub FwpmProviderContextGetById0
+@ stdcall FwpmProviderContextGetById0(ptr int64 ptr)
 @ stub FwpmProviderContextGetByKey0
 @ stub FwpmProviderContextGetSecurityInfoByKey0
 @ stub FwpmProviderContextSetSecurityInfoByKey0

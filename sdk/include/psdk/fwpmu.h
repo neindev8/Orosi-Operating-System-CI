@@ -76,6 +76,16 @@ FwpmProviderAdd0(
     _In_opt_ PSECURITY_DESCRIPTOR sd);
 
 DWORD WINAPI
+FwpmProviderContextAdd0(HANDLE Engine, const FWPM_PROVIDER_CONTEXT0 *Context,
+                        PSECURITY_DESCRIPTOR Security, UINT64 *Id);
+
+DWORD WINAPI
+FwpmProviderContextGetById0(HANDLE Engine, UINT64 Id, FWPM_PROVIDER_CONTEXT0 **Context);
+
+DWORD WINAPI
+FwpmProviderContextDeleteById0(HANDLE Engine, UINT64 Id);
+
+DWORD WINAPI
 FwpmProviderCreateEnumHandle0(HANDLE Engine, const FWPM_PROVIDER_ENUM_TEMPLATE0 *Template, HANDLE *Handle);
 
 DWORD WINAPI
