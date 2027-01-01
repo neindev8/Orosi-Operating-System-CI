@@ -70,18 +70,26 @@ DWORD WINAPI RasDialA(LPRASDIALEXTENSIONS lpRasDialExtensions, LPCSTR lpszPhoneb
                       LPRASDIALPARAMSA lpRasDialParams, DWORD dwNotifierType,
                       LPVOID lpvNotifier, LPHRASCONN lphRasConn)
 {
-    FIXME("(%p,%s,%p,0x%08lx,%p,%p),stub!\n",lpRasDialExtensions,debugstr_a(lpszPhonebook),
-          lpRasDialParams,dwNotifierType,lpvNotifier,lphRasConn);
-    return 1;
+    if (!lpRasDialParams || !lphRasConn)
+        return ERROR_INVALID_PARAMETER;
+    if (lpRasDialParams->dwSize != sizeof(*lpRasDialParams))
+        return ERROR_INVALID_SIZE;
+    if (*lphRasConn)
+        return ERROR_INVALID_HANDLE;
+    return ERROR_DEVICE_DOES_NOT_EXIST;
 }
 
 DWORD WINAPI RasDialW(LPRASDIALEXTENSIONS lpRasDialExtensions, LPCWSTR lpszPhonebook,
                       LPRASDIALPARAMSW lpRasDialParams, DWORD dwNotifierType,
                       LPVOID lpvNotifier, LPHRASCONN lphRasConn)
 {
-    FIXME("(%p,%s,%p,0x%08lx,%p,%p),stub!\n",lpRasDialExtensions,debugstr_w(lpszPhonebook),
-          lpRasDialParams,dwNotifierType,lpvNotifier,lphRasConn);
-    return 1;
+    if (!lpRasDialParams || !lphRasConn)
+        return ERROR_INVALID_PARAMETER;
+    if (lpRasDialParams->dwSize != sizeof(*lpRasDialParams))
+        return ERROR_INVALID_SIZE;
+    if (*lphRasConn)
+        return ERROR_INVALID_HANDLE;
+    return ERROR_DEVICE_DOES_NOT_EXIST;
 }
 
 DWORD WINAPI RasEditPhonebookEntryA(HWND hwnd, LPCSTR lpszPhonebook, LPCSTR lpszEntryName)
@@ -100,64 +108,44 @@ DWORD WINAPI RasEditPhonebookEntryW(HWND hwnd, LPCWSTR lpszPhonebook, LPCWSTR lp
  *                 RasEnumConnectionsA			[RASAPI32.544]
  */
 DWORD WINAPI RasEnumConnectionsA( LPRASCONNA rca, LPDWORD lpcb, LPDWORD lpcConnections) {
-	/* Remote Access Service stuff is done by underlying OS anyway */
-	FIXME("(%p,%p,%p),stub!\n",rca,lpcb,lpcConnections);
-	FIXME("RAS support is not implemented! Configure program to use LAN connection/winsock instead!\n");
-	*lpcb = 0; /* size of buffer needed to enumerate connections */
-	*lpcConnections = 0; /* no RAS connections available */
-
-	return 0;
+    if (!lpcb || !lpcConnections)
+        return ERROR_INVALID_PARAMETER;
+    if (rca && *lpcb >= sizeof(DWORD) && rca->dwSize != sizeof(*rca))
+        return ERROR_INVALID_SIZE;
+    *lpcb = 0;
+    *lpcConnections = 0;
+    return ERROR_SUCCESS;
 }
 
 /**************************************************************************
  *                 RasEnumConnectionsW			[RASAPI32.545]
  */
 DWORD WINAPI RasEnumConnectionsW( LPRASCONNW rcw, LPDWORD lpcb, LPDWORD lpcConnections) {
-	/* Remote Access Service stuff is done by underlying OS anyway */
-	FIXME("(%p,%p,%p),stub!\n",rcw,lpcb,lpcConnections);
-	FIXME("RAS support is not implemented! Configure program to use LAN connection/winsock instead!\n");
-	*lpcb = 0; /* size of buffer needed to enumerate connections */
-	*lpcConnections = 0; /* no RAS connections available */
-
-	return 0;
-}
-
-/**************************************************************************
- *                 RasEnumEntriesA		        	[RASAPI32.546]
- */
-DWORD WINAPI RasEnumEntriesA( LPCSTR Reserved, LPCSTR lpszPhoneBook,
-        LPRASENTRYNAMEA lpRasEntryName,
-        LPDWORD lpcb, LPDWORD lpcEntries)
-{
-	FIXME("(%p,%s,%p,%p,%p),stub!\n",Reserved,debugstr_a(lpszPhoneBook),
-            lpRasEntryName,lpcb,lpcEntries);
-        *lpcEntries = 0;
-	return 0;
-}
-
-/**************************************************************************
- *                 RasEnumEntriesW		        	[RASAPI32.547]
- */
-DWORD WINAPI RasEnumEntriesW( LPCWSTR Reserved, LPCWSTR lpszPhoneBook,
-        LPRASENTRYNAMEW lpRasEntryName,
-        LPDWORD lpcb, LPDWORD lpcEntries)
-{
-	FIXME("(%p,%s,%p,%p,%p),stub!\n",Reserved,debugstr_w(lpszPhoneBook),
-            lpRasEntryName,lpcb,lpcEntries);
-        *lpcEntries = 0;
-	return 0;
+    if (!lpcb || !lpcConnections)
+        return ERROR_INVALID_PARAMETER;
+    if (rcw && *lpcb >= sizeof(DWORD) && rcw->dwSize != sizeof(*rcw))
+        return ERROR_INVALID_SIZE;
+    *lpcb = 0;
+    *lpcConnections = 0;
+    return ERROR_SUCCESS;
 }
 
 DWORD WINAPI RasGetConnectStatusA(HRASCONN hrasconn, LPRASCONNSTATUSA lprasconnstatus)
 {
-    FIXME("(%p,%p),stub!\n",hrasconn,lprasconnstatus);
-    return 0;
+    if (!lprasconnstatus)
+        return ERROR_INVALID_PARAMETER;
+    if (lprasconnstatus->dwSize != sizeof(*lprasconnstatus))
+        return ERROR_INVALID_SIZE;
+    return ERROR_INVALID_HANDLE;
 }
 
 DWORD WINAPI RasGetConnectStatusW(HRASCONN hrasconn, LPRASCONNSTATUSW lprasconnstatus)
 {
-    FIXME("(%p,%p),stub!\n",hrasconn,lprasconnstatus);
-    return 0;
+    if (!lprasconnstatus)
+        return ERROR_INVALID_PARAMETER;
+    if (lprasconnstatus->dwSize != sizeof(*lprasconnstatus))
+        return ERROR_INVALID_SIZE;
+    return ERROR_INVALID_HANDLE;
 }
 
 /**************************************************************************
@@ -189,8 +177,7 @@ DWORD WINAPI RasGetEntryDialParamsW(
  */
 DWORD WINAPI RasHangUpA( HRASCONN hrasconn)
 {
-	FIXME("(%p),stub!\n",hrasconn);
-	return 0;
+    return ERROR_INVALID_HANDLE;
 }
 
 /**************************************************************************
@@ -198,8 +185,7 @@ DWORD WINAPI RasHangUpA( HRASCONN hrasconn)
  */
 DWORD WINAPI RasHangUpW(HRASCONN hrasconn)
 {
-    FIXME("(%p),stub!\n",hrasconn);
-    return 0;
+    return ERROR_INVALID_HANDLE;
 }
 
 /**************************************************************************
@@ -421,22 +407,6 @@ DWORD WINAPI RasSetEntryPropertiesW(LPCWSTR lpszPhonebook, LPCWSTR lpszEntry,
 		debugstr_w(lpszPhonebook),debugstr_w(lpszEntry),
 		lpRasEntry,dwEntryInfoSize,lpbDeviceInfo,dwDeviceInfoSize
 	);
-	return 0;
-}
-
-/**************************************************************************
- *                 RasValidateEntryNameA	[RASAPI32.72]
- */
-DWORD WINAPI RasValidateEntryNameA(LPCSTR lpszPhonebook, LPCSTR lpszEntry) {
-	FIXME("(%s,%s), stub!\n",debugstr_a(lpszPhonebook),debugstr_a(lpszEntry));
-	return 0;
-}
-
-/**************************************************************************
- *                 RasValidateEntryNameW	[RASAPI32.73]
- */
-DWORD WINAPI RasValidateEntryNameW(LPCWSTR lpszPhonebook, LPCWSTR lpszEntry) {
-	FIXME("(%s,%s), stub!\n",debugstr_w(lpszPhonebook),debugstr_w(lpszEntry));
 	return 0;
 }
 
