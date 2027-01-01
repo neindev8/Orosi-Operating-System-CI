@@ -347,6 +347,29 @@ GetAddrInfoExW(IN PCWSTR pName,
         return WSAEINVAL;
     }
 
+    /* A timeout only means something for a request that can still be waited on, and a timeout of
+     * no time at all asks for a lookup that cannot finish */
+    if ((timeout) && (!(lpOverlapped) ||
+                      ((timeout->tv_sec == 0) && (timeout->tv_usec == 0))))
+    {
+        SetLastError(WSAEINVAL);
+        return WSAEINVAL;
+    }
+
+    /* Without a handle the caller could never cancel the request its routine will be called for */
+    if ((lpCompletionRoutine) && !(lpHandle))
+    {
+        SetLastError(WSAEINVAL);
+        return WSAEINVAL;
+    }
+
+    /* The hints say what to look up, so they carry no address of their own */
+    if ((hints) && ((hints->ai_addr) || (hints->ai_addrlen)))
+    {
+        SetLastError(WSANO_RECOVERY);
+        return WSANO_RECOVERY;
+    }
+
     if (((dwNameSpace != NS_ALL) && (dwNameSpace != NS_DNS)) || (lpNspId))
     {
         SetLastError(WSAEINVAL);
