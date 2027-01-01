@@ -2532,7 +2532,9 @@ Leave:
         return SOCKET_ERROR;
     }
 
-    return MsafdReturnWithErrno(Status, lpErrno, 0, NULL);
+    /* WSPConnect is the blocking shape: a non-blocking socket is refused at once with a
+     * completion context instead of a wait, and the overlapped form is WSPConnectEx. */
+    return MsafdReturnCancellable(Status, NULL, lpErrno, 0, NULL);
 }
 
 BOOL
