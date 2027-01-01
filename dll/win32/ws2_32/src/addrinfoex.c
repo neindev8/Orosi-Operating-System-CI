@@ -167,6 +167,8 @@ WsAddrInfoExDeliver(IN PWS_ADDRINFOEX_REQUEST Request)
 
     Overlapped->InternalHigh = 0;
     Overlapped->Internal = (ULONG_PTR)(LONG_PTR)Request->Error;
+    /* Where the caller's result pointer lives, which is what it reads the completion for */
+    Overlapped->Pointer = Request->ppResult;
 
     if (Request->CompletionRoutine)
         Request->CompletionRoutine(Request->Error, 0, Overlapped);
