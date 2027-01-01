@@ -182,6 +182,59 @@ TestStream(
     closesocket(Client);
 }
 
+static void
+TestAddressLengths(void)
+{
+    CHAR Path[MAX_PATH];
+    SOCKADDR_UN Address, Peer;
+    SOCKET Socket;
+    int Lengths[3];
+    int Base, Length, Case, Result;
+
+    /* A unix address is variable-length, so the length a caller passes to bind is a range rather
+     * than one size. Measured on Windows 11 26100: for a 20 character path, bind accepts the path
+     * without its terminator, the path with it, and the whole SOCKADDR_UN, and getsockname answers
+     * the path and its terminator in all three cases. The case that stops at the path without its
+     * terminator is the one the rest of this file already uses, since MakeAddress returns that
+     * length; the other two are here because a length rule has to be checked at its edges. */
+    for (Case = 0; Case < 3; Case++)
+    {
+        Length = GetTempPathA(sizeof(Path), Path);
+        ok(Length > 0, "GetTempPathA failed, error %lu\n", GetLastError());
+        Result = _snprintf(Path + Length, sizeof(Path) - Length, "afunix_len%d_%lu.sock",
+                           Case, GetCurrentProcessId());
+        ok(Result > 0 && Length + Result < UNIX_PATH_MAX, "path too long: %d\n", Length + Result);
+        DeleteFileA(Path);
+
+        Base = MakeAddress(&Address, Path);
+        Lengths[0] = Base;
+        Lengths[1] = Base + 1;
+        Lengths[2] = (int)sizeof(SOCKADDR_UN);
+
+        Socket = socket(AF_UNIX, SOCK_STREAM, 0);
+        ok(Socket != INVALID_SOCKET, "socket failed, error %d\n", WSAGetLastError());
+        if (Socket == INVALID_SOCKET)
+            continue;
+
+        Result = bind(Socket, (SOCKADDR *)&Address, Lengths[Case]);
+        ok(Result == 0, "a bind of %d byte(s) failed, error %d\n",
+           Lengths[Case], WSAGetLastError());
+        if (Result == 0)
+        {
+            ZeroMemory(&Peer, sizeof(Peer));
+            Length = sizeof(Peer);
+            ok(getsockname(Socket, (SOCKADDR *)&Peer, &Length) == 0,
+               "getsockname failed, error %d\n", WSAGetLastError());
+            ok(Length == Base + 1, "getsockname answered %d after a bind of %d byte(s), expected %d\n",
+               Length, Lengths[Case], Base + 1);
+            ok(!strcmp(Peer.sun_path, Path), "getsockname path %s\n", Peer.sun_path);
+        }
+
+        closesocket(Socket);
+        DeleteFileA(Path);
+    }
+}
+
 START_TEST(afunix)
 {
     WSAPROTOCOL_INFOW Provider;
@@ -189,6 +242,9 @@ START_TEST(afunix)
 
     ok(WSAStartup(MAKEWORD(2, 2), &Data) == 0, "WSAStartup failed\n");
     if (FindAfUnixProvider(&Provider))
+    {
         TestStream(&Provider);
+        TestAddressLengths();
+    }
     WSACleanup();
 }
