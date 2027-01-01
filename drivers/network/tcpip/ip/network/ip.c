@@ -247,6 +247,10 @@ PIP_INTERFACE IPCreateInterface(
     IF->MinFrameSize = BindInfo->MinFrameSize;
     IF->MTU          = BindInfo->MTU;
     IF->LinkMTU      = BindInfo->MTU;
+    /* An interface starts administratively up. The structure is zeroed
+     * above and zero is not a MIB_IF_ADMIN_STATUS value, so this cannot
+     * be left to the zeroing. */
+    IF->AdminStatus = MIB_IF_ADMIN_STATUS_UP;
     IF->RetransmitTime = 1000;
     IF->BaseReachableTime = 30000;
     IF->ReachableTime = IF->BaseReachableTime / 2 + (ULONG)(Random() % IF->BaseReachableTime);

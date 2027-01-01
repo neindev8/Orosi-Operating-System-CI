@@ -143,7 +143,7 @@ VOID IfInfoFillRow(PIP_INTERFACE Interface, PIF_INFO_ROW Row)
        in the IP interface row instead, as on Windows. */
     Row->Mtu = Interface->LinkMTU ? Interface->LinkMTU : Interface->MTU;
     Row->PhysAddrLength = Interface->AddressLength;
-    Row->AdminStatus = MIB_IF_ADMIN_STATUS_UP;
+    Row->AdminStatus = Interface->AdminStatus;
     GetInterfaceConnectionStatus(Interface, &Row->OperStatus);
     Row->PhysicalMedium = Interface->PhysicalMedium;
     Row->MediaType = IF ? (ULONG)IF->Media : (ULONG)NdisMedium802_3;

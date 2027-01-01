@@ -82,7 +82,7 @@ TiNsiFillRw(
 {
     RtlZeroMemory(Rw, sizeof(*Rw));
     Rw->network_guid = Row->Guid;
-    Rw->admin_status = NET_IF_ADMIN_STATUS_UP;
+    Rw->admin_status = Row->AdminStatus;
     TiNsiCountedString(&Rw->alias, Row);
     TiNsiPhysicalAddress(&Rw->phys_addr, Row);
     /* name2 is left as the zeroing above put it. Windows reads it as an
