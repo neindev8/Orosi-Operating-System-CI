@@ -270,6 +270,91 @@ WfpAddFilter(
 
 static
 NTSTATUS
+WfpQueryObject(
+    _In_ HANDLE Session,
+    _In_ ULONG Code,
+    _Inout_ PWFP_IOCTL_QUERY_RESULT Result,
+    _In_ ULONG InputLength,
+    _In_ ULONG OutputLength,
+    _Out_ PULONG_PTR Information)
+{
+    FWPM_PROVIDER0 *Provider = NULL;
+    FWPM_SUBLAYER0 *SubLayer = NULL;
+    FWPM_DISPLAY_DATA0 *Display;
+    FWP_BYTE_BLOB *Data;
+    PWSTR Strings[3];
+    GUID Key;
+    NTSTATUS Status;
+    ULONG Index, Used = sizeof(*Result);
+    SIZE_T Length;
+
+    if (InputLength != sizeof(Key))
+        return STATUS_INVALID_PARAMETER;
+    if (OutputLength < Used)
+        return STATUS_BUFFER_TOO_SMALL;
+
+    Key = Result->Key;
+    RtlZeroMemory(Result, sizeof(*Result));
+    Result->Key = Key;
+    if (Code == IOCTL_WFP_PROVIDER_GET_KEY)
+    {
+        Status = FwpmProviderGetByKey0(Session, &Key, &Provider);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        Result->Flags = Provider->flags;
+        Display = &Provider->displayData;
+        Strings[2] = Provider->serviceName;
+        Data = &Provider->providerData;
+    }
+    else
+    {
+        Status = FwpmSubLayerGetByKey0(Session, &Key, &SubLayer);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        Result->Flags = SubLayer->flags;
+        Result->Weight = SubLayer->weight;
+        if (SubLayer->providerKey)
+        {
+            Result->HasProvider = TRUE;
+            Result->ProviderKey = *SubLayer->providerKey;
+        }
+        Display = &SubLayer->displayData;
+        Strings[2] = NULL;
+        Data = &SubLayer->providerData;
+    }
+
+    OutputLength = min(OutputLength, WFP_QUERY_MAX_BYTES);
+    Strings[0] = Display->name;
+    Strings[1] = Display->description;
+    Status = STATUS_BUFFER_TOO_SMALL;
+    for (Index = 0; Index < RTL_NUMBER_OF(Strings); Index++)
+    {
+        if (!Strings[Index])
+            continue;
+        if (OutputLength - Used < sizeof(WCHAR) ||
+            !NT_SUCCESS(RtlStringCchLengthW(Strings[Index], (OutputLength - Used) / sizeof(WCHAR), &Length)))
+            goto Exit;
+        Result->StringBytes[Index] = (ULONG)((Length + 1) * sizeof(WCHAR));
+        RtlCopyMemory((PUCHAR)Result + Used, Strings[Index], Result->StringBytes[Index]);
+        Used += Result->StringBytes[Index];
+    }
+    if (Data->size > OutputLength - Used)
+        goto Exit;
+    Result->DataBytes = Data->size;
+    if (Data->size)
+        RtlCopyMemory((PUCHAR)Result + Used, Data->data, Data->size);
+    *Information = Used + Data->size;
+    Status = STATUS_SUCCESS;
+Exit:
+    if (Provider)
+        FwpmFreeMemory0((void **)&Provider);
+    if (SubLayer)
+        FwpmFreeMemory0((void **)&SubLayer);
+    return Status;
+}
+
+static
+NTSTATUS
 WfpDeviceControl(
     _In_ PWFP_FILE File,
     _In_ ULONG ControlCode,
@@ -383,6 +468,10 @@ WfpDeviceControl(
 
     switch (ControlCode)
     {
+        case IOCTL_WFP_PROVIDER_GET_KEY:
+        case IOCTL_WFP_SUBLAYER_GET_KEY:
+            return WfpQueryObject(File->Session, ControlCode, Buffer, InputLength, OutputLength, Information);
+
         case IOCTL_WFP_TRANSACTION_BEGIN:
             return FwpmTransactionBegin0(File->Session, InputLength >= sizeof(ULONG) ? *(PULONG)Buffer : 0);
 

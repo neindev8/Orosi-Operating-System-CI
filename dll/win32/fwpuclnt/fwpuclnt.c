@@ -24,13 +24,14 @@
 
 static
 DWORD
-WfpControl(
+WfpControlWithSize(
     _In_ HANDLE EngineHandle,
     _In_ ULONG ControlCode,
     _In_reads_bytes_opt_(InputLength) PVOID Input,
     _In_ ULONG InputLength,
     _Out_writes_bytes_opt_(OutputLength) PVOID Output,
-    _In_ ULONG OutputLength)
+    _In_ ULONG OutputLength,
+    _Out_opt_ PULONG_PTR Returned)
 {
     IO_STATUS_BLOCK IoStatus;
     NTSTATUS Status;
@@ -56,6 +57,8 @@ WfpControl(
 
     if (NT_SUCCESS(Status))
     {
+        if (Returned)
+            *Returned = IoStatus.Information;
         return ERROR_SUCCESS;
     }
     if (((ULONG)Status & 0xFFFF0000) == FWP_FACILITY_STATUS)
@@ -63,6 +66,19 @@ WfpControl(
         return FWP_FACILITY_ERROR | ((ULONG)Status & 0xFFFF);
     }
     return RtlNtStatusToDosError(Status);
+}
+
+static
+DWORD
+WfpControl(
+    _In_ HANDLE EngineHandle,
+    _In_ ULONG ControlCode,
+    _In_reads_bytes_opt_(InputLength) PVOID Input,
+    _In_ ULONG InputLength,
+    _Out_writes_bytes_opt_(OutputLength) PVOID Output,
+    _In_ ULONG OutputLength)
+{
+    return WfpControlWithSize(EngineHandle, ControlCode, Input, InputLength, Output, OutputLength, NULL);
 }
 
 static
@@ -258,6 +274,99 @@ FwpmSubLayerDeleteByKey0(
     return WfpControl(engineHandle, IOCTL_WFP_SUBLAYER_DELETE, &Object, sizeof(Object), NULL, 0);
 }
 
+static
+DWORD
+WfpQueryObject(
+    HANDLE Engine,
+    DWORD Code,
+    const GUID *Key,
+    void **Output)
+{
+    union
+    {
+        FWPM_PROVIDER0 Provider;
+        FWPM_SUBLAYER0 SubLayer;
+    } *Object;
+    PWFP_IOCTL_QUERY_RESULT Result;
+    FWP_BYTE_BLOB *Data;
+    PWSTR Strings[3] = {NULL};
+    DWORD Error, Index, Used = sizeof(*Result);
+    ULONG_PTR Returned;
+
+    if (!Output)
+        return ERROR_INVALID_PARAMETER;
+    *Output = NULL;
+    if (!Key)
+        return ERROR_INVALID_PARAMETER;
+
+    Object = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Object) + WFP_QUERY_MAX_BYTES);
+    if (!Object)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    Result = (PWFP_IOCTL_QUERY_RESULT)(Object + 1);
+    Error = WfpControlWithSize(Engine, Code, (void *)Key, sizeof(*Key), Result, WFP_QUERY_MAX_BYTES, &Returned);
+    if (Error)
+        goto Failure;
+
+    Error = ERROR_INVALID_DATA;
+    if (Returned < Used || Returned > WFP_QUERY_MAX_BYTES || Result->HasProvider > 1 ||
+        !InlineIsEqualGUID(Key, &Result->Key))
+        goto Failure;
+    for (Index = 0; Index < ARRAYSIZE(Strings); Index++)
+    {
+        DWORD Bytes = Result->StringBytes[Index];
+        if (!Bytes)
+            continue;
+        if (Bytes % sizeof(WCHAR) || Bytes > Returned - Used)
+            goto Failure;
+        Strings[Index] = (PWSTR)((BYTE *)Result + Used);
+        if (Strings[Index][Bytes / sizeof(WCHAR) - 1])
+            goto Failure;
+        Used += Bytes;
+    }
+    if (Result->DataBytes != Returned - Used)
+        goto Failure;
+
+    if (Code == IOCTL_WFP_PROVIDER_GET_KEY)
+    {
+        Object->Provider.providerKey = Result->Key;
+        Object->Provider.flags = Result->Flags;
+        Object->Provider.displayData.name = Strings[0];
+        Object->Provider.displayData.description = Strings[1];
+        Object->Provider.serviceName = Strings[2];
+        Data = &Object->Provider.providerData;
+    }
+    else
+    {
+        Object->SubLayer.subLayerKey = Result->Key;
+        Object->SubLayer.flags = Result->Flags;
+        Object->SubLayer.weight = Result->Weight;
+        Object->SubLayer.displayData.name = Strings[0];
+        Object->SubLayer.displayData.description = Strings[1];
+        if (Result->HasProvider)
+            Object->SubLayer.providerKey = &Result->ProviderKey;
+        Data = &Object->SubLayer.providerData;
+    }
+    Data->size = Result->DataBytes;
+    if (Data->size)
+        Data->data = (BYTE *)Result + Used;
+    *Output = Object;
+    return ERROR_SUCCESS;
+
+Failure:
+    HeapFree(GetProcessHeap(), 0, Object);
+    return Error;
+}
+
+DWORD
+WINAPI
+FwpmProviderGetByKey0(
+    _In_ HANDLE engineHandle,
+    _In_ const GUID *key,
+    _Outptr_ FWPM_PROVIDER0 **provider)
+{
+    return WfpQueryObject(engineHandle, IOCTL_WFP_PROVIDER_GET_KEY, key, (void **)provider);
+}
+
 DWORD
 WINAPI
 FwpmSubLayerGetByKey0(
@@ -265,11 +374,7 @@ FwpmSubLayerGetByKey0(
     _In_ const GUID *key,
     _Outptr_ FWPM_SUBLAYER0 **subLayer)
 {
-    UNREFERENCED_PARAMETER(engineHandle);
-    UNREFERENCED_PARAMETER(key);
-
-    *subLayer = NULL;
-    return RPC_S_CANNOT_SUPPORT;
+    return WfpQueryObject(engineHandle, IOCTL_WFP_SUBLAYER_GET_KEY, key, (void **)subLayer);
 }
 
 DWORD

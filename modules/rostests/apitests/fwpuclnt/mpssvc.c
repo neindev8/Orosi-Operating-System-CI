@@ -362,6 +362,20 @@ START_TEST(mpssvc)
     ok(MpsAddFirewallSubLayer(Owner, &TestSubLayer) == ERROR_SUCCESS,
        "Adding an existing sublayer failed\n");
 
+    if (Error == ERROR_SUCCESS)
+    {
+        FWPM_SUBLAYER0 *SubLayer = NULL;
+
+        Error = FwpmSubLayerGetByKey0(Owner, &TestSubLayer, &SubLayer);
+        ok(Error == ERROR_SUCCESS && SubLayer != NULL, "Sublayer query returned %lu\n", Error);
+        if (SubLayer)
+        {
+            ok(InlineIsEqualGUID(&SubLayer->subLayerKey, &TestSubLayer), "Unexpected sublayer key\n");
+            FwpmFreeMemory0((void **)&SubLayer);
+            ok(SubLayer == NULL, "Sublayer pointer not cleared\n");
+        }
+    }
+
     Engine = OpenEngine(FWPM_SESSION_FLAG_DYNAMIC);
     if (Engine != NULL)
     {

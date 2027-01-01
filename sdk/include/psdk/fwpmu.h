@@ -77,6 +77,13 @@ FwpmProviderAdd0(
 
 DWORD
 WINAPI
+FwpmProviderGetByKey0(
+    _In_ HANDLE engineHandle,
+    _In_ const GUID *key,
+    _Outptr_ FWPM_PROVIDER0 **provider);
+
+DWORD
+WINAPI
 FwpmProviderDeleteByKey0(
     _In_ HANDLE engineHandle,
     _In_ const GUID *key);
