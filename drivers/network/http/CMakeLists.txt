@@ -1,4 +1,4 @@
-add_library(http MODULE http.c)
+add_library(http MODULE http.c frame.c)
 set_module_type(http kernelmodedriver)
 target_link_libraries(http wdmsec uuid)
 add_importlibs(http ntoskrnl netio hal)
