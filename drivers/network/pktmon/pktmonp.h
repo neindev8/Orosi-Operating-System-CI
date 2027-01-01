@@ -112,12 +112,20 @@ typedef struct _PKTMON_CLIENT_DISPATCH
 } PKTMON_CLIENT_DISPATCH;
 
 /*
- * The sizes the specification measured on Windows 11 26100. A client built
- * against the other header fills Size in from its own sizeof, and every entry
- * point below refuses a block whose Size is not the measured one, so a silent
- * layout drift would turn into refused registrations rather than misread
- * memory. These asserts catch it at build time instead.
+ * Every block below carries its own Size and every entry point refuses one whose
+ * Size is not sizeof(*In), so a client built against a drifted header is refused
+ * rather than misread. These asserts pin the layout at build time instead.
+ *
+ * The 64-bit column is what the specification measured on Windows 11 26100.
+ * The 32-bit column is NOT measured - 26100 is a 64-bit system and there is no
+ * 32-bit Windows to measure - it is DERIVED from the member list at the pointer
+ * width, and it is written out rather than left to the compiler so that a member
+ * added or reordered breaks the build on both architectures instead of only on
+ * amd64. Every one of these structures contains at least one pointer, which is
+ * why the two columns differ at all; asserting the 64-bit numbers
+ * unconditionally is what broke the i386 build (C2118: negative subscript).
  */
+#ifdef _WIN64
 C_ASSERT(sizeof(PKTMON_COMPONENT_IN) == 0x30);
 C_ASSERT(sizeof(PKTMON_COMP_PROPERTY_IN) == 0x18);
 C_ASSERT(sizeof(PKTMON_EDGE_IN) == 0x18);
@@ -125,5 +133,14 @@ C_ASSERT(sizeof(PKTMON_PACKET_LOG_IN) == 0x28);
 C_ASSERT(sizeof(PKTMON_COMP_ENABLE_IN) == 0x18);
 C_ASSERT(sizeof(PKTMON_PROVIDER_DISPATCH) == 0x38);
 C_ASSERT(sizeof(PKTMON_CLIENT_DISPATCH) == 0x20);
+#else
+C_ASSERT(sizeof(PKTMON_COMPONENT_IN) == 0x1C);
+C_ASSERT(sizeof(PKTMON_COMP_PROPERTY_IN) == 0x10);
+C_ASSERT(sizeof(PKTMON_EDGE_IN) == 0x10);
+C_ASSERT(sizeof(PKTMON_PACKET_LOG_IN) == 0x18);
+C_ASSERT(sizeof(PKTMON_COMP_ENABLE_IN) == 0x0C);
+C_ASSERT(sizeof(PKTMON_PROVIDER_DISPATCH) == 0x1C);
+C_ASSERT(sizeof(PKTMON_CLIENT_DISPATCH) == 0x10);
+#endif
 
 #endif /* _PKTMONP_H_ */
