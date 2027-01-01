@@ -16,6 +16,7 @@ list(APPEND SOURCE
     nsi.c
     nsiconv.c
     mdlcopy.c
+    wfp/bfe.c
     wfp/boot.c
     wfp/ipsec_sa.c
     wfp/device.c

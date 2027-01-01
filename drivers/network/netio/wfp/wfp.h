@@ -576,6 +576,21 @@ WfpCreateDevice(
 /* ---------------- M3 stage 0: enforcement mode (mode.c) ---------------- */
 extern volatile LONG g_WfpEnforcementMode;
 
+BOOLEAN
+WfpTokenIsSystem(PACCESS_TOKEN Token);
+
+VOID
+WfpBfeInitialize(VOID);
+
+NTSTATUS
+WfpBfeRegister(PVOID File, PACCESS_TOKEN Token, BOOLEAN Ready);
+
+BOOLEAN
+WfpBfeOwner(PVOID File);
+
+VOID
+WfpBfeDisconnect(PVOID File);
+
 VOID
 WfpInitializeMode(VOID);
 

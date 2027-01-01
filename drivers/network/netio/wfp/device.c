@@ -516,8 +516,18 @@ WfpDeviceControl(
 
     *Information = 0;
 
+    if (ControlCode == IOCTL_WFP_BFE_CLAIM || ControlCode == IOCTL_WFP_BFE_READY)
+    {
+        BOOLEAN Ready = ControlCode == IOCTL_WFP_BFE_READY;
+        if (InputLength || OutputLength || Ready != (File->Session != NULL))
+            return STATUS_INVALID_PARAMETER;
+        return WfpBfeRegister(File, File->Token, Ready);
+    }
+
     if (ControlCode == IOCTL_WFP_OPEN)
     {
+        if (FwpmBfeStateGet0() != FWPM_SERVICE_RUNNING && !WfpBfeOwner(File))
+            return STATUS_FWP_NOT_FOUND;
         if (InputLength < sizeof(WFP_IOCTL_OPEN) || File->Session != NULL)
         {
             return STATUS_INVALID_PARAMETER;
@@ -801,6 +811,7 @@ WfpDispatch(
         case IRP_MJ_CLEANUP:
             KeEnterCriticalRegion();
             ExAcquireFastMutexUnsafe(&File->Lock);
+            WfpBfeDisconnect(File);
             if (File->Session != NULL)
             {
                 WfpSaCleanup(&File->SaContexts);
@@ -850,6 +861,7 @@ WfpCreateDevice(
     PDEVICE_OBJECT DeviceObject;
     NTSTATUS Status;
 
+    WfpBfeInitialize();
     Status = IoCreateDeviceSecure(DriverObject,
                                   0,
                                   &DeviceName,

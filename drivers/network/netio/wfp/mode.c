@@ -74,7 +74,6 @@ WfpInitializeMode(VOID)
  * token. The device ACL is SYS_ALL_ADM_ALL so an administrator can open the handle; this
  * SID check keeps the mode switch itself SYSTEM-only (M3 D-AUTH). It is the opener that
  * counts, not the sending thread, as for any handle. */
-static
 BOOLEAN
 WfpTokenIsSystem(
     _In_ PACCESS_TOKEN Token)

@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT Base Filtering Engine (BFE)
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * FILE:        base/services/bfe/bfe.c
- * PURPOSE:     Manage the SCM lifecycle of a read-only WFP engine session.
+ * PURPOSE:     Bind the SCM service lifecycle to a privileged WFP owner handle.
  *
  * COPYRIGHT:   Copyright 2026 dev-nt6-1 branch contributors.
  */
@@ -67,7 +67,8 @@ BfeRun(HANDLE Engine)
     ULONG Mode;
     BOOL Starting = TRUE;
 
-    if (!DeviceIoControl(Engine, IOCTL_WFP_OPEN, &Open, sizeof(Open), NULL, 0, &Bytes, NULL))
+    if (!DeviceIoControl(Engine, IOCTL_WFP_BFE_CLAIM, NULL, 0, NULL, 0, &Bytes, NULL) ||
+        !DeviceIoControl(Engine, IOCTL_WFP_OPEN, &Open, sizeof(Open), NULL, 0, &Bytes, NULL))
         return GetLastError();
 
     for (;;)
@@ -79,6 +80,8 @@ BfeRun(HANDLE Engine)
 
         if (Starting)
         {
+            if (!DeviceIoControl(Engine, IOCTL_WFP_BFE_READY, NULL, 0, NULL, 0, &Bytes, NULL))
+                return GetLastError();
             if (!BfeReportStatus(SERVICE_RUNNING, NO_ERROR, 0))
                 return GetLastError();
             Starting = FALSE;
@@ -117,7 +120,7 @@ BfeServiceMain(DWORD Argc, LPWSTR* Argv)
         return;
     }
 
-    Engine = CreateFileW(WFP_ENGINE_WIN32_NAME, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+    Engine = CreateFileW(WFP_ENGINE_WIN32_NAME, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                          NULL, OPEN_EXISTING, 0, NULL);
     if (Engine == INVALID_HANDLE_VALUE)
         Error = GetLastError();
