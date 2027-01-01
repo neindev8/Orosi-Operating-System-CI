@@ -1,7 +1,7 @@
 # LRM-RS — Special Pool engine contract + differential
 
 Leeway experimental (LRM-RS lead). `src/lib.rs` is a **clean-room** Rust implementation of the
-SAME NT special-pool ENGINE contract as the C (`nvs/pool/special/special.c` +
+SAME NT special-pool ENGINE contract as the C engine (`nvs/pool/special/special.c` +
 `poolspecial.h`, `feat/special-pool a42b006aab7`). OUR code: ARM3/NT behaviour and contracts may
 be read, never copied (owner decision 2026-11-14, hybrid). The C engine is the differential
 reference and the in-kernel fallback; a production swap needs the owner's OK. `no_std`, no heap,
@@ -30,7 +30,7 @@ By construction panic-free: wrapping/checked arithmetic, all page access bounded
 `from_raw_parts(_mut)` over the caller's page (the one `unsafe` surface, documented).
 
 ## Differential (`run-lrm-diff.sh`)
-Links the `special.c` UNMODIFIED (compiled against a host `poolenv.h` stand-in) beside the
+Links `special.c` UNMODIFIED (compiled against a host `poolenv.h` stand-in) beside the
 Rust staticlib and compares Select / Place / (Prepare+Owns+Check) over the reused `t_special.c`
 cases + a deterministic fuzz, including **cross-engine** checks (C prepares, Rust checks, and vice
 versa — the page-address pattern must agree) and the **exact corrupt address** on free. Latest:

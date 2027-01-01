@@ -22,7 +22,7 @@ fn on_panic(_info: &PanicInfo) -> ! {
     }
 }
 
-/// Host-only alias so the `t_reparse.c` links our Rust as the production symbol
+/// Host-only alias so `t_reparse.c` links our Rust as the production symbol
 /// `IopValidateMountPointBuffer` (NTAPI is empty on host; ULONG == u32 in his ntoskrnl.h).
 /// This lets the real 3-way run (rust vs reparse.c vs Oracle) use the shipped harness.
 #[no_mangle]

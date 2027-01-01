@@ -1374,7 +1374,7 @@ S1BuildBackupPath(
 }
 
 /* ------------------------------------------------------- boot class: swap
- * S1-BOOT-CLASS-DESIGN.md + fs-review/S1-BOOT-CLASS-REVIEW.md + fs-review/S1-B1-REVIEW.md .
+ * S1-BOOT-CLASS-DESIGN.md + fs-review/S1-BOOT-CLASS-REVIEW.md + fs-review/S1-B1-REVIEW.md.
  * ntfs_new has no journal: a rename is not atomic across a power cut and a file can end up missing or in
  * \found.NNN. So nothing here trusts order or atomicity: every state is decided by CONTENT HASH, a device-level
  * volume flush follows each durable step, and "X is missing or unknown" is a normal state resolved by COPYING the
@@ -2059,7 +2059,7 @@ S1ApplyOperation(
          * Both builds prefix the volume root — the real one resolved from
          * \SystemRoot at boot, the fake root under the host shim — so the
          * host E2E composes paths exactly like the guest (the shim used to
-         * hide this, the run 7). */
+         * hide this, run 7). */
         WCHAR FullTarget[MAX_PATH * 4];
 
         if (swprintf(FullTarget, RTL_NUMBER_OF(FullTarget), L"%s%s",

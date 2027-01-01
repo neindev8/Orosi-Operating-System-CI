@@ -77,7 +77,7 @@ Because §7 terms are **permitted** by the licence itself, they **do not count a
 - The **loose Forma art** (`.ico/.svg/.png` distributed as assets) → **Option A** (`LICENSE-FORMA.md`, Forma Art License based on CC BY-SA 4.0 + trademark).
 - The **same art embedded** in a GPL binary → **Option C** (these §7(b)/(e) terms at the binary level).
 
-### CC → GPL compatibility caveat (the note)
+### CC → GPL compatibility caveat (review note)
 
 Creative Commons publishes a **one-way** compatibility from **CC BY-SA 4.0 → GPLv3**, but that compatibility concerns the **unmodified** CC BY-SA 4.0 licence. Because the Forma Art License **adds** a trademark condition, that CC compatibility must **not** be assumed to carry over automatically to the modified grant. Therefore, the legal basis for **embedding** Forma art inside GPL binaries **rests on Option C** (GPLv3 §7(b)/(e) additional terms), **not** on the CC→GPL compatibility mechanism. **Loose** Forma art (not combined into the binary) is distributed under Option A as a standalone asset, where this question does not arise.
 
