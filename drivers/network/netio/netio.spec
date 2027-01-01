@@ -64,6 +64,8 @@
 @ stdcall FwpsFreeNetBufferList0(ptr)
 @ stdcall FwpsQueryPacketInjectionState0(ptr ptr ptr)
 @ stdcall FwpsVirtualIfTunnelInfoSet0(ptr ptr)
+@ stdcall FwpsVirtualIfTunnelInfoGet0(ptr ptr)
+@ stdcall FwpsReassembleForwardFragmentGroup0(long ptr ptr long long ptr)
 @ stdcall FwpmBfeStateGet0()
 @ stdcall FwpmBfeStateSubscribeChanges0(ptr ptr ptr ptr)
 @ stdcall FwpmBfeStateUnsubscribeChanges0(ptr)

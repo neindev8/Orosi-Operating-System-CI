@@ -232,7 +232,7 @@
 @ stdcall FwpsQueryConnectionRedirectState0(ptr ptr ptr) netio.FwpsQueryConnectionRedirectState0
 @ stub FwpsQueryConnectionSioFormatRedirectRecords0
 @ stub FwpsQueryOutstandingNbls0
-@ stub FwpsReassembleForwardFragmentGroup0
+@ stdcall FwpsReassembleForwardFragmentGroup0(long ptr ptr long long ptr) netio.FwpsReassembleForwardFragmentGroup0
 @ stdcall FwpsRedirectHandleCreate0(ptr long ptr)
 @ stdcall FwpsRedirectHandleDestroy0(ptr)
 @ stdcall FwpsReferenceNetBufferList0(ptr long) netio.FwpsReferenceNetBufferList0
@@ -244,7 +244,7 @@
 @ stdcall FwpsStreamInjectAsync0(ptr ptr long int64 long long long ptr ptr ptr ptr) netio.FwpsStreamInjectAsync0
 @ stub FwpsTcpIpDispatchTableAndGlobalsSet0
 @ stub FwpsTcpIpDispatchTableClear0
-@ stub FwpsVirtualIfTunnelInfoGet0
+@ stdcall FwpsVirtualIfTunnelInfoGet0(ptr ptr) netio.FwpsVirtualIfTunnelInfoGet0
 @ stub FwpsvSwitchEventsSubscribe0
 @ stub FwpsvSwitchEventsUnsubscribe0
 @ stub FwpsvSwitchNotifyComplete0

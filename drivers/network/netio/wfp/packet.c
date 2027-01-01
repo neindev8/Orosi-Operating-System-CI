@@ -282,6 +282,80 @@ FwpsFreeNetBufferList0(
     NdisFreeNetBufferList(netBufferList);
 }
 
+/* Putting a group of fragments back together on the way through. The forward layers are
+   registered here, so a callout can add a filter at one, but nothing in the stack classifies at
+   them: a packet being forwarded is never offered to a callout, so no callout here is ever handed
+   a fragment group, and there is nothing for this to be given to work on. It answers plainly
+   rather than raising, which is something a caller can act on. When the forward layers gain a
+   classify this has to become real along with them. */
+_IRQL_requires_max_(DISPATCH_LEVEL)
+NTSTATUS
+NTAPI
+FwpsReassembleForwardFragmentGroup0(
+    _In_ ADDRESS_FAMILY addressFamily,
+    _Inout_ NET_BUFFER_LIST *fragmentGroupNblChain,
+    _In_opt_ NDIS_HANDLE netBufferAndNetBufferListPoolHandle,
+    _In_ ULONG dataBackFill,
+    _In_ ULONG flags,
+    _Outptr_ NET_BUFFER_LIST **reassembledNbl)
+{
+    UNREFERENCED_PARAMETER(addressFamily);
+    UNREFERENCED_PARAMETER(fragmentGroupNblChain);
+    UNREFERENCED_PARAMETER(netBufferAndNetBufferListPoolHandle);
+    UNREFERENCED_PARAMETER(dataBackFill);
+    UNREFERENCED_PARAMETER(flags);
+
+    UNREFERENCED_PARAMETER(reassembledNbl);
+
+    /* Measured on Windows 11 26100: called at a classify with that classify NBL, no pool handle,
+       no backfill and no flags, it answers STATUS_FWP_INVALID_PARAMETER and leaves the out
+       pointer untouched - a sentinel written there beforehand survived the call. So this leaves
+       it alone too: the platform rejects the arguments rather than declining the service, and a
+       caller must not be taught to rely on a clearing that does not happen. Only that one
+       argument pattern was measured, and the pool
+       handle is what tells it apart, so only it gets the measured answer. */
+    if (netBufferAndNetBufferListPoolHandle == NULL)
+    {
+        return STATUS_FWP_INVALID_PARAMETER;
+    }
+
+    /* UNMEASURED: nobody has called this with a pool handle on the platform, so there is no
+       measured answer to give. Not-supported is this stack speaking for itself, which is why it
+       says so here and why the test does not assert it. */
+    return STATUS_NOT_SUPPORTED;
+}
+
+/* The other half of FwpsVirtualIfTunnelInfoSet0, which lives beside the IPsec entry points and
+   still refuses. This one cannot, because the platform does not: measured on Windows 11 26100 with
+   the record prefilled 0xFF, the call returns STATUS_SUCCESS and writes the whole record as
+   ZEROS. No tunnel is reported as an empty record, not as a refusal, and a caller told
+   not-supported would draw the wrong conclusion about a machine that simply has no tunnel on this
+   packet. There is no IPsec in this stack, so the record here is always the empty one.
+
+   It sits here rather than next to its setter because it needs the typed record and fwp_ipsec.c
+   includes nothing but ntifs.h deliberately.
+
+   One difference from the platform, kept on purpose: Windows does not validate the pointer and
+   BUGCHECKS 0xD1 on a NULL record, reproduced in two separate runs. We refuse instead. A
+   differential test has to skip that case on Windows rather than bring the machine down. */
+NTSTATUS
+NTAPI
+FwpsVirtualIfTunnelInfoGet0(
+    _In_ CONST FWPS_INCOMING_METADATA_VALUES0 *metadata,
+    _Out_ IPSEC_VIRTUAL_IF_TUNNEL_INFO0 *virtualIfTunnelInfo)
+{
+    UNREFERENCED_PARAMETER(metadata);
+
+    if (virtualIfTunnelInfo == NULL)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    /* The record and nothing past it: two UINT64s, the tunnel id and the traffic selector id. */
+    RtlZeroMemory(virtualIfTunnelInfo, sizeof(IPSEC_VIRTUAL_IF_TUNNEL_INFO0));
+    return STATUS_SUCCESS;
+}
+
 static
 PWFP_INJECTION
 WfpFindInjectionLocked(
