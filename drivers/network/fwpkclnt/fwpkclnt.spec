@@ -15,6 +15,7 @@
 @ stdcall FwpmProviderAdd0(ptr ptr ptr) netio.FwpmProviderAdd0
 @ stdcall FwpmProviderContextAdd3(ptr ptr ptr ptr) netio.FwpmProviderContextAdd3
 @ stdcall FwpmProviderContextDeleteById0(ptr int64) netio.FwpmProviderContextDeleteById0
+@ stdcall FwpmProviderContextGetById0(ptr int64 ptr) netio.FwpmProviderContextGetById0
 @ stdcall FwpmProviderDeleteByKey0(ptr ptr) netio.FwpmProviderDeleteByKey0
 @ stdcall FwpmSubLayerAdd0(ptr ptr ptr) netio.FwpmSubLayerAdd0
 @ stdcall FwpmTransactionAbort0(ptr) netio.FwpmTransactionAbort0
@@ -117,7 +118,6 @@
 @ stub FwpmProviderContextEnum1
 @ stub FwpmProviderContextEnum2
 @ stub FwpmProviderContextEnum3
-@ stub FwpmProviderContextGetById0
 @ stub FwpmProviderContextGetById1
 @ stub FwpmProviderContextGetById2
 @ stub FwpmProviderContextGetById3
