@@ -377,19 +377,37 @@ static VOID
 AfunixFillAddress(
     PTRANSPORT_ADDRESS Address,
     PCCH Path,
-    ULONG PathLength)
+    ULONG PathLength,
+    BOOLEAN ExactLength)
 {
     PTA_ADDRESS TaAddress;
 
     Address->TAAddressCount = 1;
     TaAddress = &Address->Address[0];
     TaAddress->AddressType = TDI_ADDRESS_TYPE_UNIX;
-    TaAddress->AddressLength = TDI_ADDRESS_LENGTH_UNIX;
 
     RtlZeroMemory(TaAddress->Address, TDI_ADDRESS_LENGTH_UNIX);
     if (PathLength > AFUNIX_PATH_LENGTH)
         PathLength = AFUNIX_PATH_LENGTH;
     RtlCopyMemory(TaAddress->Address, Path, PathLength);
+
+    /* As on Windows, report the path and its terminator rather than the canonical size, so that
+     * getsockname answers offsetof(sun_path) + strlen(path) + 1. PathLength counts the path
+     * without its terminator. An endpoint with no path reports none at all, leaving a caller with
+     * just the address family, which is what an unbound unix socket reads back as.
+     *
+     * Only getsockname does this. accept and getpeername answer with the length the caller gave,
+     * so they ask for the canonical size: shortening it there would leave the tail of the caller's
+     * sockaddr untouched rather than cleared, and a peer with no path would read back as whatever
+     * the buffer already held. */
+    if (!ExactLength)
+        TaAddress->AddressLength = TDI_ADDRESS_LENGTH_UNIX;
+    else if (PathLength == 0)
+        TaAddress->AddressLength = 0;
+    else if (PathLength < AFUNIX_PATH_LENGTH)
+        TaAddress->AddressLength = (USHORT)(PathLength + 1);
+    else
+        TaAddress->AddressLength = TDI_ADDRESS_LENGTH_UNIX;
 }
 
 static VOID
@@ -407,7 +425,7 @@ AfunixFillReturnConnectionInfo(
     if ((ULONG)ReturnInfo->RemoteAddressLength < Required)
         return;
 
-    AfunixFillAddress(ReturnInfo->RemoteAddress, Path, PathLength);
+    AfunixFillAddress(ReturnInfo->RemoteAddress, Path, PathLength, FALSE);
 }
 
 static ULONG
@@ -1508,7 +1526,8 @@ AfunixQueryInformation(PAFUNIX_FCB Fcb, PIRP Irp, PULONG_PTR Information)
             Info->ActivityCount = 1;
             AfunixFillAddress(&Info->Address,
                               Endpoint ? Endpoint->Path : "",
-                              Endpoint ? Endpoint->PathLength : 0);
+                              Endpoint ? Endpoint->PathLength : 0,
+                              TRUE);
 
             *Information = Required;
             return STATUS_SUCCESS;
