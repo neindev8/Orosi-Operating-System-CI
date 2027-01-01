@@ -221,20 +221,31 @@ InterpretCommand(
                 if (pCommand->pfnCmdHandler != NULL)
                 {
                     dwArgIndex++;
+                    g_bCoreRefusedArgument = FALSE;
                     dwError = pCommand->pfnCmdHandler(g_pszMachine, argv, dwArgIndex, dwArgCount, 0, NULL, bDone);
                     if (dwError != ERROR_SUCCESS)
                     {
                         if (dwError == ERROR_SHOW_USAGE)
                         {
-                            /* The usage text is the answer to the command, not an error on top
-                             * of it: netsh prints it and leaves. Measured on Win11 26100.1742
-                             * (job j122): a command refused for its syntax - an extra argument
-                             * on a show, an argument whose tag the command does not have, in
-                             * either order - prints the usage and exits 0. The refusals that do
-                             * not print usage, a duplicated tag and a value a tag cannot take,
-                             * exit 1 and still do. */
+                            /* Two different things arrive here and they are not answered
+                             * alike. Measured on Win11 26100.1742: a command a CONTEXT's
+                             * own handler refuses prints its complaint and exits 1 (job
+                             * j140: an advfirewall setting the context does not have, a
+                             * value a setting cannot take, a setting with no value, an
+                             * unknown profile - all 1). A command netsh's OWN tag
+                             * matching refuses prints the usage and exits 0 (jobs j122
+                             * and j124: an extra argument on a show, an argument whose
+                             * tag the command does not have, in either order).
+                             *
+                             * The handler returns the same code either way, because when
+                             * a helper calls MatchTagsInCmdLine it passes the refusal
+                             * straight up. So the core records that it was the one that
+                             * refused, and only that case becomes success here. The
+                             * usage text is printed for both: it is the answer to the
+                             * command in one case and the complaint in the other. */
                             PrintCommandHelp(pTempContext, pGroup, pCommand);
-                            dwError = ERROR_SUCCESS;
+                            if (g_bCoreRefusedArgument)
+                                dwError = ERROR_SUCCESS;
                         }
                     }
                     else

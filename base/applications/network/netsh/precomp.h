@@ -137,6 +137,14 @@ extern HMODULE g_hModule;
 extern PWSTR g_pszMachine;
 extern BOOL g_bOnline;
 
+/* Set by MatchTagsInCmdLine when netsh's own tag matching refuses an argument, cleared
+ * before each command handler is called. It tells the interpreter which side of the
+ * helper interface asked for the usage text, because the two are reported differently
+ * and the returned code alone cannot tell them apart. Private to netsh.exe on purpose:
+ * a new public NETSH_ERROR code would be one Windows does not have, and every helper
+ * compiled against netsh.h would see it. */
+extern BOOL g_bCoreRefusedArgument;
+
 extern UINT  VersionInfoArchitecture;
 extern UINT  VersionInfoOsProductSuite;
 extern UINT  VersionInfoOsType;
