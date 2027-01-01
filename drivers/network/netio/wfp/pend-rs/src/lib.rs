@@ -38,6 +38,7 @@ pub mod ioctl;
 /// NsiSetAllParameters (nsi.c): whether a write may go to the table provider.
 pub mod nsi;
 pub mod sd;
+mod sdbuild;
 
 use core::mem::size_of;
 

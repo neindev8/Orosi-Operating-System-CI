@@ -19,15 +19,15 @@
 
 /// `SECURITY_DESCRIPTOR_RELATIVE`: Revision, Sbz1, Control (u16), then the offsets of Owner,
 /// Group, Sacl and Dacl (u32 each).
-const SD_BYTES: usize = 20;
-const SD_REVISION: u8 = 1;
-const SE_DACL_PRESENT: u16 = 0x0004;
+pub(crate) const SD_BYTES: usize = 20;
+pub(crate) const SD_REVISION: u8 = 1;
+pub(crate) const SE_DACL_PRESENT: u16 = 0x0004;
 const SE_SACL_PRESENT: u16 = 0x0010;
-const SE_SELF_RELATIVE: u16 = 0x8000;
-const SD_OWNER: usize = 4;
-const SD_GROUP: usize = 8;
-const SD_SACL: usize = 12;
-const SD_DACL: usize = 16;
+pub(crate) const SE_SELF_RELATIVE: u16 = 0x8000;
+pub(crate) const SD_OWNER: usize = 4;
+pub(crate) const SD_GROUP: usize = 8;
+pub(crate) const SD_SACL: usize = 12;
+pub(crate) const SD_DACL: usize = 16;
 
 /// `SID`: Revision, SubAuthorityCount, IdentifierAuthority[6], SubAuthority[]. `sizeof(SID)`
 /// counts one sub-authority.
@@ -37,14 +37,14 @@ const SID_HEADER_BYTES: usize = 8;
 const SID_BYTES: usize = 12;
 
 /// `ACL`: AclRevision, Sbz1, AclSize (u16), AceCount (u16), Sbz2.
-const ACL_BYTES: usize = 8;
-const MIN_ACL_REVISION: u8 = 2;
+pub(crate) const ACL_BYTES: usize = 8;
+pub(crate) const MIN_ACL_REVISION: u8 = 2;
 const MAX_ACL_REVISION: u8 = 4;
 const ACL_REVISION4: u8 = 4;
 
 /// `ACE_HEADER`: AceType, AceFlags, AceSize (u16). A known ACE has the access mask after it,
 /// then the SID; an object ACE has the mask, Flags (u32), the GUIDs Flags names, then the SID.
-const ACE_HEADER_BYTES: usize = 4;
+pub(crate) const ACE_HEADER_BYTES: usize = 4;
 const KNOWN_ACE_SID: usize = 8;
 const KNOWN_OBJECT_ACE_BYTES: usize = 16;
 const OBJECT_ACE_FLAGS: usize = 8;
