@@ -142,6 +142,20 @@ WSPGetOverlappedResult(
         return FALSE;
     }
 
+    /* Getting here with no result means the request finished during the wait
+       above: the result was read before it and the status after it, so the
+       status is the later of the two and says the request is no longer
+       pending. The result still has to be collected, or the count of bytes
+       is left as the caller set it and the answer below is built from a
+       failure that has already stopped being one - FALSE, and an error
+       translated from a status that succeeded, which is no error at all.
+
+       The second call cannot answer that it is still incomplete: it decides
+       that from the same field the status was just read from, and the test
+       above has already established that field is no longer pending. */
+    if (!Ret)
+        Ret = GetOverlappedResult((HANDLE)Handle, lpOverlapped, lpdwBytes, fWait);
+
     if (Ret)
     {
 
