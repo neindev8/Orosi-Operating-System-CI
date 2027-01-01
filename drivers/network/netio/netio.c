@@ -1270,10 +1270,30 @@ static PTRANSPORT_ADDRESS
 TdiTransportAddressFromSocketAddress(_In_ PSOCKADDR SocketAddress)
 {
     PTRANSPORT_ADDRESS ta;
-    ULONG Size;
+    ULONG Size, AddressLength;
+    USHORT AddressType;
+
+    /* sizeof(SocketAddress->sa_data) is fourteen, which is the size of a TDI_ADDRESS_IP and of
+     * nothing else. Taking it for every family gave an IPv6 address a fourteen-byte IPv4 label,
+     * under which TDI reads the flow label where the address belongs. */
+    switch (SocketAddress->sa_family)
+    {
+        case AF_INET:
+            AddressType = TDI_ADDRESS_TYPE_IP;
+            AddressLength = sizeof(TDI_ADDRESS_IP);
+            break;
+        case AF_INET6:
+            AddressType = TDI_ADDRESS_TYPE_IP6;
+            AddressLength = sizeof(TDI_ADDRESS_IP6);
+            break;
+        default:
+            DPRINT1("TdiTransportAddressFromSocketAddress: address family %u\n",
+                    SocketAddress->sa_family);
+            return NULL;
+    }
 
     Size = FIELD_OFFSET(TRANSPORT_ADDRESS, Address) +
-           FIELD_OFFSET(TA_ADDRESS, Address[sizeof(SocketAddress->sa_data)]);
+           FIELD_OFFSET(TA_ADDRESS, Address[AddressLength]);
 
     ta = ExAllocatePoolUninitialized(NonPagedPool, Size, TAG_NETIO);
     if (ta == NULL)
@@ -1283,10 +1303,14 @@ TdiTransportAddressFromSocketAddress(_In_ PSOCKADDR SocketAddress)
     }
 
     ta->TAAddressCount = 1;
-    ta->Address[0].AddressLength = sizeof(SocketAddress->sa_data);
-    ta->Address[0].AddressType = TDI_ADDRESS_TYPE_IP;	/* AF_INET */
+    ta->Address[0].AddressLength = (USHORT)AddressLength;
+    ta->Address[0].AddressType = AddressType;
 
-    memcpy(&ta->Address[0].Address[0], &SocketAddress->sa_data, ta->Address[0].AddressLength);
+    /* Both socket address layouts match their TDI counterparts byte for byte after the family:
+     * port and address for IPv4, and port, flow label, address and scope for IPv6. */
+    memcpy(&ta->Address[0].Address[0],
+           (PUCHAR)SocketAddress + FIELD_OFFSET(SOCKADDR, sa_data),
+           AddressLength);
 
     return ta;
 }
@@ -1378,6 +1402,15 @@ WskBind(_In_ PWSK_SOCKET SocketParam, _In_ PSOCKADDR LocalAddress, _Reserved_ UL
         status = STATUS_ADDRESS_ALREADY_ASSOCIATED;
         goto err_out;
     }
+    if (LocalAddress->sa_family != Socket->family)
+    {
+        /* The address cannot describe this socket, and a transport address built from it would be
+         * read as though it belonged to the socket's family. */
+        DPRINT1("WskBind: address family %u on an AF %u socket\n",
+                LocalAddress->sa_family, Socket->family);
+        status = STATUS_INVALID_PARAMETER;
+        goto err_out;
+    }
     ta = TdiTransportAddressFromSocketAddress(LocalAddress);
     if (ta == NULL)
     {
@@ -1455,6 +1488,16 @@ WskSendTo(
 
     WSK_REQUIRE_IRP(Irp);
     IoSetNextIrpStackLocation(Irp);
+
+    if (RemoteAddress != NULL && RemoteAddress->sa_family != Socket->family)
+    {
+        /* As in WskBind: an address of another family would be read as though it were this
+         * socket's family rather than refused. */
+        DPRINT1("%s: address family %u on an AF %u socket\n",
+                __FUNCTION__, RemoteAddress->sa_family, Socket->family);
+        status = STATUS_INVALID_PARAMETER;
+        goto err_out;
+    }
 
     status = STATUS_INSUFFICIENT_RESOURCES;
     NetioContext = NetioContextAllocate(Socket, Irp);
@@ -1706,6 +1749,21 @@ WskConnect(_In_ PWSK_SOCKET SocketParam, _In_ PSOCKADDR RemoteAddress, _Reserved
     if (Socket->LocalAddressHandle == NULL)
     {
         DPRINT1("LocalAddressHandle is not set, need to bind your socket before connecting\n");
+        goto err_out;
+    }
+
+    /* As in WskBind: an address of another family would be read as though it were this socket's
+     * family rather than refused.
+     *
+     * Asked here, before anything is allocated or associated, so the refusal has nothing to undo.
+     * Asking it lower down - after the context and the associate - and unwinding afterwards is
+     * not the same thing: the socket was measurably left unusable by that, and the next connect
+     * on it failed for a reason that had nothing to do with its caller. A check that changes no
+     * state cannot get its own cleanup wrong. */
+    if (RemoteAddress != NULL && RemoteAddress->sa_family != Socket->family)
+    {
+        DPRINT1("%s: address family %u on an AF %u socket\n",
+                __FUNCTION__, RemoteAddress->sa_family, Socket->family);
         goto err_out;
     }
 
