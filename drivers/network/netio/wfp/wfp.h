@@ -18,6 +18,13 @@
 
 #define WFP_TAG 'pfWN'
 
+NTSTATUS
+WfpSaControl(HANDLE Session, PLIST_ENTRY Contexts, ULONG Code, PVOID Buffer,
+             ULONG InputLength, ULONG OutputLength, PULONG_PTR Information);
+
+VOID
+WfpSaCleanup(PLIST_ENTRY Contexts);
+
 #define WFP_STATE_UNCOMMITTED    0x01
 #define WFP_STATE_DELETE_PENDING 0x02
 

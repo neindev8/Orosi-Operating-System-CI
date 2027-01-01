@@ -14,6 +14,9 @@ typedef struct _WFP_FILE
 {
     FAST_MUTEX Lock;
     HANDLE Session;
+    LIST_ENTRY SaContexts;
+    BOOLEAN Dynamic;
+    BOOLEAN Transaction;
     PACCESS_TOKEN Token;   /* effective token of the opener, referenced */
 } WFP_FILE, *PWFP_FILE;
 
@@ -470,7 +473,10 @@ WfpDeviceControl(
         RtlZeroMemory(&Session, sizeof(Session));
         Session.flags = ((PWFP_IOCTL_OPEN)Buffer)->Flags;
         Session.txnWaitTimeoutInMSec = ((PWFP_IOCTL_OPEN)Buffer)->TransactionTimeout;
-        return FwpmEngineOpen0(NULL, 0, NULL, &Session, &File->Session);
+        Status = FwpmEngineOpen0(NULL, 0, NULL, &Session, &File->Session);
+        if (NT_SUCCESS(Status))
+            File->Dynamic = (Session.flags & FWPM_SESSION_FLAG_DYNAMIC) != 0;
+        return Status;
     }
 
     /* Device-level controls that need no WFP session. The mode switch is the
@@ -554,6 +560,19 @@ WfpDeviceControl(
 
     switch (ControlCode)
     {
+        case IOCTL_WFP_SA_CREATE:
+        case IOCTL_WFP_SA_DELETE:
+        case IOCTL_WFP_SA_QUERY:
+            if (ControlCode != IOCTL_WFP_SA_QUERY)
+            {
+                if (File->Dynamic)
+                    return STATUS_FWP_DYNAMIC_SESSION_IN_PROGRESS;
+                if (File->Transaction)
+                    return STATUS_FWP_TXN_IN_PROGRESS;
+            }
+            return WfpSaControl(File->Session, &File->SaContexts, ControlCode, Buffer,
+                                InputLength, OutputLength, Information);
+
         case IOCTL_WFP_ENUM_OPEN:
         case IOCTL_WFP_ENUM_NEXT:
         case IOCTL_WFP_ENUM_CLOSE:
@@ -564,13 +583,17 @@ WfpDeviceControl(
             return WfpQueryObject(File->Session, ControlCode, Buffer, InputLength, OutputLength, Information);
 
         case IOCTL_WFP_TRANSACTION_BEGIN:
-            return FwpmTransactionBegin0(File->Session, InputLength >= sizeof(ULONG) ? *(PULONG)Buffer : 0);
+            Status = FwpmTransactionBegin0(File->Session, InputLength >= sizeof(ULONG) ? *(PULONG)Buffer : 0);
+            if (NT_SUCCESS(Status))
+                File->Transaction = TRUE;
+            return Status;
 
         case IOCTL_WFP_TRANSACTION_COMMIT:
-            return FwpmTransactionCommit0(File->Session);
-
         case IOCTL_WFP_TRANSACTION_ABORT:
-            return FwpmTransactionAbort0(File->Session);
+            Status = ControlCode == IOCTL_WFP_TRANSACTION_COMMIT ?
+                     FwpmTransactionCommit0(File->Session) : FwpmTransactionAbort0(File->Session);
+            File->Transaction = FALSE;
+            return Status;
 
         case IOCTL_WFP_FILTER_ADD:
             if (OutputLength < sizeof(UINT64))
@@ -708,6 +731,9 @@ WfpDispatch(
                 break;
             }
             ExInitializeFastMutex(&File->Lock);
+            InitializeListHead(&File->SaContexts);
+            File->Dynamic = FALSE;
+            File->Transaction = FALSE;
             File->Session = NULL;
             File->Token = SeQuerySubjectContextToken(&SecurityContext->AccessState->SubjectSecurityContext);
             ObReferenceObject(File->Token);
@@ -719,6 +745,7 @@ WfpDispatch(
             ExAcquireFastMutexUnsafe(&File->Lock);
             if (File->Session != NULL)
             {
+                WfpSaCleanup(&File->SaContexts);
                 FwpmEngineClose0(File->Session);
                 File->Session = NULL;
             }

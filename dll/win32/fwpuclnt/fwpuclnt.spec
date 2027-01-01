@@ -106,13 +106,13 @@
 @ stub IPsecKeyModuleDelete0
 @ stub IPsecSaContextAddInbound0
 @ stub IPsecSaContextAddOutbound0
-@ stub IPsecSaContextCreate0
+@ stdcall IPsecSaContextCreate0(ptr ptr ptr ptr)
 @ stub IPsecSaContextCreateEnumHandle0
-@ stub IPsecSaContextDeleteById0
+@ stdcall IPsecSaContextDeleteById0(ptr int64)
 @ stub IPsecSaContextDestroyEnumHandle0
 @ stub IPsecSaContextEnum0
 @ stub IPsecSaContextExpire0
-@ stub IPsecSaContextGetById0
+@ stdcall IPsecSaContextGetById0(ptr int64 ptr)
 @ stub IPsecSaContextGetSpi0
 @ stub IPsecSaCreateEnumHandle0
 @ stub IPsecSaDbGetSecurityInfo0

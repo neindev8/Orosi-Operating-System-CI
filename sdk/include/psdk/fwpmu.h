@@ -168,6 +168,15 @@ FwpmFilterDeleteByKey0(
     _In_ HANDLE engineHandle,
     _In_ const GUID *key);
 
+DWORD WINAPI
+IPsecSaContextCreate0(HANDLE Engine, const IPSEC_TRAFFIC0 *Traffic, UINT64 *InboundFilterId, UINT64 *Id);
+
+DWORD WINAPI
+IPsecSaContextDeleteById0(HANDLE Engine, UINT64 Id);
+
+DWORD WINAPI
+IPsecSaContextGetById0(HANDLE Engine, UINT64 Id, IPSEC_SA_CONTEXT0 **Context);
+
 DWORD
 WINAPI
 FwpmGetAppIdFromFileName0(

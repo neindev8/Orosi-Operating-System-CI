@@ -38,6 +38,19 @@
 #define IOCTL_WFP_ENUM_OPEN           WFP_IOCTL_READ(23)
 #define IOCTL_WFP_ENUM_NEXT           WFP_IOCTL_READ(24)
 #define IOCTL_WFP_ENUM_CLOSE          WFP_IOCTL_READ(25)
+#define IOCTL_WFP_SA_CREATE           WFP_IOCTL_WRITE(26)
+#define IOCTL_WFP_SA_DELETE           WFP_IOCTL_WRITE(27)
+#define IOCTL_WFP_SA_QUERY            WFP_IOCTL_READ(28)
+
+typedef struct _WFP_IOCTL_SA_TRAFFIC
+{
+    UINT64 FilterId;
+    ULONG Version;
+    USHORT RemotePort;
+    USHORT Reserved;
+    UCHAR Local[16];
+    UCHAR Remote[16];
+} WFP_IOCTL_SA_TRAFFIC;
 #define WFP_ENUM_PAGE_LIMIT 32
 
 typedef struct _WFP_IOCTL_CURSOR

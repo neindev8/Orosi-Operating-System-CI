@@ -17,6 +17,7 @@ list(APPEND SOURCE
     nsiconv.c
     mdlcopy.c
     wfp/boot.c
+    wfp/ipsec_sa.c
     wfp/device.c
     wfp/mode.c
     wfp/events.c

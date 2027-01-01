@@ -883,6 +883,81 @@ FwpmFilterEnum0(
     return RPC_S_CANNOT_SUPPORT;
 }
 
+DWORD WINAPI
+IPsecSaContextCreate0(HANDLE Engine, const IPSEC_TRAFFIC0 *Traffic, UINT64 *InboundFilterId, UINT64 *Id)
+{
+    WFP_IOCTL_SA_TRAFFIC Wire = {0};
+    ULONG_PTR Bytes;
+    UINT64 Created;
+    DWORD Error;
+
+    if (InboundFilterId)
+        *InboundFilterId = 0;
+    if (!Id)
+        return ERROR_INVALID_PARAMETER;
+    *Id = 0;
+    if (!Traffic || !Traffic->ipsecFilterId)
+        return ERROR_INVALID_PARAMETER;
+    if (Traffic->trafficType != IPSEC_TRAFFIC_TYPE_TRANSPORT)
+        return ERROR_NOT_SUPPORTED;
+    Wire.FilterId = Traffic->ipsecFilterId;
+    Wire.Version = Traffic->ipVersion;
+    Wire.RemotePort = Traffic->remotePort;
+    if (Wire.Version == FWP_IP_VERSION_V4)
+    {
+        CopyMemory(Wire.Local, &Traffic->localV4Address, sizeof(UINT32));
+        CopyMemory(Wire.Remote, &Traffic->remoteV4Address, sizeof(UINT32));
+    }
+    else if (Wire.Version == FWP_IP_VERSION_V6)
+    {
+        CopyMemory(Wire.Local, Traffic->localV6Address, sizeof(Wire.Local));
+        CopyMemory(Wire.Remote, Traffic->remoteV6Address, sizeof(Wire.Remote));
+    }
+    else
+        return ERROR_INVALID_PARAMETER;
+    Error = WfpControlWithSize(Engine, IOCTL_WFP_SA_CREATE, &Wire, sizeof(Wire),
+                               &Created, sizeof(Created), &Bytes);
+    if (Error)
+        return Error;
+    if (Bytes != sizeof(Created) || !Created)
+        return ERROR_INVALID_DATA;
+    *Id = Created;
+    return ERROR_SUCCESS;
+}
+
+DWORD WINAPI
+IPsecSaContextDeleteById0(HANDLE Engine, UINT64 Id)
+{
+    if (!Id)
+        return ERROR_INVALID_PARAMETER;
+    return WfpControl(Engine, IOCTL_WFP_SA_DELETE, &Id, sizeof(Id), NULL, 0);
+}
+
+DWORD WINAPI
+IPsecSaContextGetById0(HANDLE Engine, UINT64 Id, IPSEC_SA_CONTEXT0 **Context)
+{
+    ULONG_PTR Bytes;
+    UINT64 Found;
+    DWORD Error;
+
+    if (!Context)
+        return ERROR_INVALID_PARAMETER;
+    *Context = NULL;
+    if (!Id)
+        return ERROR_INVALID_PARAMETER;
+    Error = WfpControlWithSize(Engine, IOCTL_WFP_SA_QUERY, &Id, sizeof(Id),
+                               &Found, sizeof(Found), &Bytes);
+    if (Error)
+        return Error;
+    if (Bytes != sizeof(Found) || Found != Id)
+        return ERROR_INVALID_DATA;
+    *Context = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(**Context));
+    if (!*Context)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    (*Context)->saContextId = Id;
+    return ERROR_SUCCESS;
+}
+
 DWORD
 WINAPI
 FwpmGetAppIdFromFileName0(
