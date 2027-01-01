@@ -75,6 +75,26 @@ FwpmProviderAdd0(
     _In_ const FWPM_PROVIDER0 *provider,
     _In_opt_ PSECURITY_DESCRIPTOR sd);
 
+DWORD WINAPI
+FwpmProviderCreateEnumHandle0(HANDLE Engine, const FWPM_PROVIDER_ENUM_TEMPLATE0 *Template, HANDLE *Handle);
+
+DWORD WINAPI
+FwpmProviderDestroyEnumHandle0(HANDLE Engine, HANDLE Handle);
+
+DWORD WINAPI
+FwpmProviderEnum0(HANDLE Engine, HANDLE Handle, UINT32 Requested,
+                  FWPM_PROVIDER0 ***Entries, UINT32 *Count);
+
+DWORD WINAPI
+FwpmSubLayerCreateEnumHandle0(HANDLE Engine, const FWPM_SUBLAYER_ENUM_TEMPLATE0 *Template, HANDLE *Handle);
+
+DWORD WINAPI
+FwpmSubLayerDestroyEnumHandle0(HANDLE Engine, HANDLE Handle);
+
+DWORD WINAPI
+FwpmSubLayerEnum0(HANDLE Engine, HANDLE Handle, UINT32 Requested,
+                  FWPM_SUBLAYER0 ***Entries, UINT32 *Count);
+
 DWORD
 WINAPI
 FwpmProviderGetByKey0(

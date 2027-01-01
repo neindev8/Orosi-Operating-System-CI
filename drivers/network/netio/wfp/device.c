@@ -270,37 +270,27 @@ WfpAddFilter(
 
 static
 NTSTATUS
-WfpQueryObject(
-    _In_ HANDLE Session,
-    _In_ ULONG Code,
-    _Inout_ PWFP_IOCTL_QUERY_RESULT Result,
-    _In_ ULONG InputLength,
+WfpPackObject(
+    _In_opt_ FWPM_PROVIDER0 *Provider,
+    _In_opt_ FWPM_SUBLAYER0 *SubLayer,
+    _Out_ PWFP_IOCTL_QUERY_RESULT Result,
     _In_ ULONG OutputLength,
     _Out_ PULONG_PTR Information)
 {
-    FWPM_PROVIDER0 *Provider = NULL;
-    FWPM_SUBLAYER0 *SubLayer = NULL;
     FWPM_DISPLAY_DATA0 *Display;
     FWP_BYTE_BLOB *Data;
     PWSTR Strings[3];
-    GUID Key;
     NTSTATUS Status;
     ULONG Index, Used = sizeof(*Result);
     SIZE_T Length;
 
-    if (InputLength != sizeof(Key))
-        return STATUS_INVALID_PARAMETER;
     if (OutputLength < Used)
         return STATUS_BUFFER_TOO_SMALL;
 
-    Key = Result->Key;
     RtlZeroMemory(Result, sizeof(*Result));
-    Result->Key = Key;
-    if (Code == IOCTL_WFP_PROVIDER_GET_KEY)
+    if (Provider)
     {
-        Status = FwpmProviderGetByKey0(Session, &Key, &Provider);
-        if (!NT_SUCCESS(Status))
-            return Status;
+        Result->Key = Provider->providerKey;
         Result->Flags = Provider->flags;
         Display = &Provider->displayData;
         Strings[2] = Provider->serviceName;
@@ -308,9 +298,7 @@ WfpQueryObject(
     }
     else
     {
-        Status = FwpmSubLayerGetByKey0(Session, &Key, &SubLayer);
-        if (!NT_SUCCESS(Status))
-            return Status;
+        Result->Key = SubLayer->subLayerKey;
         Result->Flags = SubLayer->flags;
         Result->Weight = SubLayer->weight;
         if (SubLayer->providerKey)
@@ -346,10 +334,108 @@ WfpQueryObject(
     *Information = Used + Data->size;
     Status = STATUS_SUCCESS;
 Exit:
+    return Status;
+}
+
+static NTSTATUS
+WfpQueryObject(HANDLE Session, ULONG Code, PWFP_IOCTL_QUERY_RESULT Result,
+               ULONG InputLength, ULONG OutputLength, PULONG_PTR Information)
+{
+    FWPM_PROVIDER0 *Provider = NULL;
+    FWPM_SUBLAYER0 *SubLayer = NULL;
+    NTSTATUS Status;
+
+    if (InputLength != sizeof(GUID))
+        return STATUS_INVALID_PARAMETER;
+    if (Code == IOCTL_WFP_PROVIDER_GET_KEY)
+        Status = FwpmProviderGetByKey0(Session, &Result->Key, &Provider);
+    else
+        Status = FwpmSubLayerGetByKey0(Session, &Result->Key, &SubLayer);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = WfpPackObject(Provider, SubLayer, Result, OutputLength, Information);
     if (Provider)
         FwpmFreeMemory0((void **)&Provider);
     if (SubLayer)
         FwpmFreeMemory0((void **)&SubLayer);
+    return Status;
+}
+
+static NTSTATUS
+WfpCursorControl(HANDLE Session, ULONG Code, PVOID Buffer, ULONG InputLength,
+                 ULONG OutputLength, PULONG_PTR Information)
+{
+    WFP_IOCTL_CURSOR Cursor;
+    WFP_IOCTL_PAGE *Page = Buffer;
+    FWPM_SUBLAYER_ENUM_TEMPLATE0 Template = {0};
+    HANDLE Id = NULL;
+    BOOLEAN Providers;
+    PVOID *Entries = NULL;
+    ULONG Index;
+    UINT32 Count = 0;
+    ULONG_PTR Used = sizeof(*Page), Length;
+    NTSTATUS Status;
+
+    if (InputLength != sizeof(Cursor))
+        return STATUS_INVALID_PARAMETER;
+    RtlCopyMemory(&Cursor, Buffer, sizeof(Cursor));
+    Providers = Cursor.Kind == IOCTL_WFP_PROVIDER_GET_KEY;
+    if (!Providers && Cursor.Kind != IOCTL_WFP_SUBLAYER_GET_KEY)
+        return STATUS_INVALID_PARAMETER;
+    if (Code == IOCTL_WFP_ENUM_OPEN)
+    {
+        if (OutputLength < sizeof(UINT64))
+            return STATUS_BUFFER_TOO_SMALL;
+        if (Cursor.HasProvider > 1 || (Providers && Cursor.HasProvider))
+            return STATUS_INVALID_PARAMETER;
+        if (Cursor.HasProvider)
+            Template.providerKey = &Cursor.Provider;
+        if (Providers)
+            Status = FwpmProviderCreateEnumHandle0(Session, NULL, &Id);
+        else
+            Status = FwpmSubLayerCreateEnumHandle0(Session, &Template, &Id);
+        if (NT_SUCCESS(Status))
+        {
+            *(PUINT64)Buffer = (ULONG_PTR)Id;
+            *Information = sizeof(UINT64);
+        }
+        return Status;
+    }
+    Id = (HANDLE)(ULONG_PTR)Cursor.Id;
+    if (!Id || (UINT64)(ULONG_PTR)Id != Cursor.Id)
+        return STATUS_INVALID_HANDLE;
+    if (Code == IOCTL_WFP_ENUM_CLOSE)
+        return Providers ? FwpmProviderDestroyEnumHandle0(Session, Id) :
+                           FwpmSubLayerDestroyEnumHandle0(Session, Id);
+    if (Cursor.Requested > WFP_ENUM_PAGE_LIMIT)
+        return STATUS_INVALID_PARAMETER;
+    if (OutputLength < sizeof(*Page) + Cursor.Requested * WFP_QUERY_MAX_BYTES)
+        return STATUS_BUFFER_TOO_SMALL;
+    if (Providers)
+        Status = FwpmProviderEnum0(Session, Id, Cursor.Requested, (FWPM_PROVIDER0 ***)&Entries, &Count);
+    else
+        Status = FwpmSubLayerEnum0(Session, Id, Cursor.Requested, (FWPM_SUBLAYER0 ***)&Entries, &Count);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    RtlZeroMemory(Page, sizeof(*Page));
+    Page->Count = Count;
+    for (Index = 0; Index < Count; Index++)
+    {
+        ULONG_PTR Aligned;
+        Status = WfpPackObject(Providers ? Entries[Index] : NULL, Providers ? NULL : Entries[Index],
+                               (PWFP_IOCTL_QUERY_RESULT)((PUCHAR)Buffer + Used),
+                               WFP_QUERY_MAX_BYTES, &Length);
+        if (!NT_SUCCESS(Status))
+            break;
+        Page->Length[Index] = (ULONG)Length;
+        Aligned = ALIGN_UP_BY(Length, sizeof(UINT64));
+        RtlZeroMemory((PUCHAR)Buffer + Used + Length, Aligned - Length);
+        Used += Aligned;
+    }
+    if (Entries)
+        FwpmFreeMemory0((void **)&Entries);
+    if (NT_SUCCESS(Status))
+        *Information = Used;
     return Status;
 }
 
@@ -468,6 +554,11 @@ WfpDeviceControl(
 
     switch (ControlCode)
     {
+        case IOCTL_WFP_ENUM_OPEN:
+        case IOCTL_WFP_ENUM_NEXT:
+        case IOCTL_WFP_ENUM_CLOSE:
+            return WfpCursorControl(File->Session, ControlCode, Buffer, InputLength, OutputLength, Information);
+
         case IOCTL_WFP_PROVIDER_GET_KEY:
         case IOCTL_WFP_SUBLAYER_GET_KEY:
             return WfpQueryObject(File->Session, ControlCode, Buffer, InputLength, OutputLength, Information);

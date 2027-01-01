@@ -65,10 +65,10 @@
 @ stub FwpmProviderContextSubscribeChanges0
 @ stub FwpmProviderContextSubscriptionsGet0
 @ stub FwpmProviderContextUnsubscribeChanges0
-@ stub FwpmProviderCreateEnumHandle0
+@ stdcall FwpmProviderCreateEnumHandle0(ptr ptr ptr)
 @ stdcall FwpmProviderDeleteByKey0(ptr ptr)
-@ stub FwpmProviderDestroyEnumHandle0
-@ stub FwpmProviderEnum0
+@ stdcall FwpmProviderDestroyEnumHandle0(ptr ptr)
+@ stdcall FwpmProviderEnum0(ptr ptr long ptr ptr)
 @ stdcall FwpmProviderGetByKey0(ptr ptr ptr)
 @ stub FwpmProviderGetSecurityInfoByKey0
 @ stub FwpmProviderSetSecurityInfoByKey0
@@ -79,10 +79,10 @@
 @ stub FwpmSessionDestroyEnumHandle0
 @ stub FwpmSessionEnum0
 @ stdcall FwpmSubLayerAdd0(ptr ptr ptr)
-@ stub FwpmSubLayerCreateEnumHandle0
+@ stdcall FwpmSubLayerCreateEnumHandle0(ptr ptr ptr)
 @ stdcall FwpmSubLayerDeleteByKey0(ptr ptr)
-@ stub FwpmSubLayerDestroyEnumHandle0
-@ stub FwpmSubLayerEnum0
+@ stdcall FwpmSubLayerDestroyEnumHandle0(ptr ptr)
+@ stdcall FwpmSubLayerEnum0(ptr ptr long ptr ptr)
 @ stdcall FwpmSubLayerGetByKey0(ptr ptr ptr)
 @ stub FwpmSubLayerGetSecurityInfoByKey0
 @ stub FwpmSubLayerSetSecurityInfoByKey0

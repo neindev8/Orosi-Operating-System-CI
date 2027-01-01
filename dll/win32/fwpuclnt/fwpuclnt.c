@@ -275,57 +275,36 @@ FwpmSubLayerDeleteByKey0(
     return WfpControl(engineHandle, IOCTL_WFP_SUBLAYER_DELETE, &Object, sizeof(Object), NULL, 0);
 }
 
-static
-DWORD
-WfpQueryObject(
-    HANDLE Engine,
-    DWORD Code,
-    const GUID *Key,
-    void **Output)
+typedef union _WFP_QUERY_OBJECT
 {
-    union
-    {
-        FWPM_PROVIDER0 Provider;
-        FWPM_SUBLAYER0 SubLayer;
-    } *Object;
-    PWFP_IOCTL_QUERY_RESULT Result;
+    FWPM_PROVIDER0 Provider;
+    FWPM_SUBLAYER0 SubLayer;
+} WFP_QUERY_OBJECT;
+
+static DWORD
+WfpDecodeObject(DWORD Code, PWFP_IOCTL_QUERY_RESULT Result, ULONG_PTR Returned,
+                WFP_QUERY_OBJECT *Object)
+{
     FWP_BYTE_BLOB *Data;
     PWSTR Strings[3] = {NULL};
-    DWORD Error, Index, Used = sizeof(*Result);
-    ULONG_PTR Returned;
+    DWORD Index, Used = sizeof(*Result);
 
-    if (!Output)
-        return ERROR_INVALID_PARAMETER;
-    *Output = NULL;
-    if (!Key)
-        return ERROR_INVALID_PARAMETER;
-
-    Object = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Object) + WFP_QUERY_MAX_BYTES);
-    if (!Object)
-        return ERROR_NOT_ENOUGH_MEMORY;
-    Result = (PWFP_IOCTL_QUERY_RESULT)(Object + 1);
-    Error = WfpControlWithSize(Engine, Code, (void *)Key, sizeof(*Key), Result, WFP_QUERY_MAX_BYTES, &Returned);
-    if (Error)
-        goto Failure;
-
-    Error = ERROR_INVALID_DATA;
-    if (Returned < Used || Returned > WFP_QUERY_MAX_BYTES || Result->HasProvider > 1 ||
-        !InlineIsEqualGUID(Key, &Result->Key))
-        goto Failure;
+    if (Returned < Used || Returned > WFP_QUERY_MAX_BYTES || Result->HasProvider > 1)
+        return ERROR_INVALID_DATA;
     for (Index = 0; Index < ARRAYSIZE(Strings); Index++)
     {
         DWORD Bytes = Result->StringBytes[Index];
         if (!Bytes)
             continue;
         if (Bytes % sizeof(WCHAR) || Bytes > Returned - Used)
-            goto Failure;
+            return ERROR_INVALID_DATA;
         Strings[Index] = (PWSTR)((BYTE *)Result + Used);
         if (Strings[Index][Bytes / sizeof(WCHAR) - 1])
-            goto Failure;
+            return ERROR_INVALID_DATA;
         Used += Bytes;
     }
     if (Result->DataBytes != Returned - Used)
-        goto Failure;
+        return ERROR_INVALID_DATA;
 
     if (Code == IOCTL_WFP_PROVIDER_GET_KEY)
     {
@@ -350,12 +329,169 @@ WfpQueryObject(
     Data->size = Result->DataBytes;
     if (Data->size)
         Data->data = (BYTE *)Result + Used;
-    *Output = Object;
     return ERROR_SUCCESS;
+}
 
-Failure:
-    HeapFree(GetProcessHeap(), 0, Object);
+static DWORD
+WfpQueryObject(HANDLE Engine, DWORD Code, const GUID *Key, void **Output)
+{
+    WFP_QUERY_OBJECT *Object;
+    PWFP_IOCTL_QUERY_RESULT Result;
+    DWORD Error;
+    ULONG_PTR Returned;
+
+    if (!Output)
+        return ERROR_INVALID_PARAMETER;
+    *Output = NULL;
+    if (!Key)
+        return ERROR_INVALID_PARAMETER;
+    Object = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Object) + WFP_QUERY_MAX_BYTES);
+    if (!Object)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    Result = (PWFP_IOCTL_QUERY_RESULT)(Object + 1);
+    Error = WfpControlWithSize(Engine, Code, (void *)Key, sizeof(*Key), Result, WFP_QUERY_MAX_BYTES, &Returned);
+    if (!Error)
+        Error = WfpDecodeObject(Code, Result, Returned, Object);
+    if (!Error && !InlineIsEqualGUID(Key, &Result->Key))
+        Error = ERROR_INVALID_DATA;
+    if (!Error)
+        *Output = Object;
+    else
+        HeapFree(GetProcessHeap(), 0, Object);
     return Error;
+}
+
+static DWORD
+WfpOpenCursor(HANDLE Engine, DWORD Kind, const GUID *Provider, HANDLE *Handle)
+{
+    WFP_IOCTL_CURSOR Cursor = {0};
+    UINT64 Id = 0;
+    ULONG_PTR Returned;
+    DWORD Error;
+
+    if (!Handle)
+        return ERROR_INVALID_PARAMETER;
+    *Handle = NULL;
+    Cursor.Kind = Kind;
+    if (Provider)
+    {
+        Cursor.HasProvider = TRUE;
+        Cursor.Provider = *Provider;
+    }
+    Error = WfpControlWithSize(Engine, IOCTL_WFP_ENUM_OPEN, &Cursor, sizeof(Cursor),
+                               &Id, sizeof(Id), &Returned);
+    if (Error)
+        return Error;
+    if (Returned != sizeof(Id) || !Id || (UINT64)(ULONG_PTR)Id != Id)
+        return ERROR_INVALID_DATA;
+    *Handle = (HANDLE)(ULONG_PTR)Id;
+    return ERROR_SUCCESS;
+}
+
+static DWORD
+WfpCloseCursor(HANDLE Engine, DWORD Kind, HANDLE Handle)
+{
+    WFP_IOCTL_CURSOR Cursor = {0};
+    Cursor.Kind = Kind;
+    Cursor.Id = (ULONG_PTR)Handle;
+    return WfpControl(Engine, IOCTL_WFP_ENUM_CLOSE, &Cursor, sizeof(Cursor), NULL, 0);
+}
+
+static DWORD
+WfpNextObjects(HANDLE Engine, DWORD Kind, HANDLE Handle, UINT32 Requested,
+               void ***Entries, UINT32 *Count)
+{
+    WFP_IOCTL_CURSOR Cursor = {0};
+    WFP_IOCTL_PAGE *Page;
+    WFP_QUERY_OBJECT *Objects;
+    void **Block;
+    DWORD Error, Size, Index, Offset;
+    ULONG_PTR Returned;
+
+    if (!Count || !Entries)
+        return ERROR_INVALID_PARAMETER;
+    *Count = 0;
+    *Entries = NULL;
+    if (Requested > WFP_ENUM_PAGE_LIMIT)
+        return ERROR_NOT_SUPPORTED;
+    Cursor.Kind = Kind;
+    Cursor.Id = (ULONG_PTR)Handle;
+    Cursor.Requested = Requested;
+    Size = sizeof(*Page) + Requested * WFP_QUERY_MAX_BYTES;
+    Offset = (Requested * sizeof(*Block) + 7) & ~7u;
+    Block = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Offset + Requested * sizeof(*Objects) + Size);
+    if (!Block)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    Objects = (WFP_QUERY_OBJECT *)((BYTE *)Block + Offset);
+    Page = (WFP_IOCTL_PAGE *)(Objects + Requested);
+    Error = WfpControlWithSize(Engine, IOCTL_WFP_ENUM_NEXT, &Cursor, sizeof(Cursor), Page, Size, &Returned);
+    if (Error)
+        goto Exit;
+    Error = ERROR_INVALID_DATA;
+    if (Returned < sizeof(*Page) || Returned > Size || Page->Count > Requested)
+        goto Exit;
+    Offset = sizeof(*Page);
+    for (Index = 0; Index < Page->Count; Index++)
+    {
+        DWORD Length = Page->Length[Index];
+        if (Length > WFP_QUERY_MAX_BYTES || ((Length + 7) & ~7u) > Returned - Offset ||
+            WfpDecodeObject(Kind, (PWFP_IOCTL_QUERY_RESULT)((BYTE *)Page + Offset),
+                            Length, &Objects[Index]))
+            goto Exit;
+        Block[Index] = &Objects[Index];
+        Offset += (Length + 7) & ~7u;
+    }
+    if (Offset != Returned)
+        goto Exit;
+    Error = ERROR_SUCCESS;
+    if (Page->Count)
+    {
+        *Entries = Block;
+        *Count = Page->Count;
+        return ERROR_SUCCESS;
+    }
+Exit:
+    HeapFree(GetProcessHeap(), 0, Block);
+    return Error;
+}
+
+DWORD WINAPI
+FwpmProviderCreateEnumHandle0(HANDLE Engine, const FWPM_PROVIDER_ENUM_TEMPLATE0 *Template, HANDLE *Handle)
+{
+    UNREFERENCED_PARAMETER(Template);
+    return WfpOpenCursor(Engine, IOCTL_WFP_PROVIDER_GET_KEY, NULL, Handle);
+}
+
+DWORD WINAPI
+FwpmProviderDestroyEnumHandle0(HANDLE Engine, HANDLE Handle)
+{
+    return WfpCloseCursor(Engine, IOCTL_WFP_PROVIDER_GET_KEY, Handle);
+}
+
+DWORD WINAPI
+FwpmProviderEnum0(HANDLE Engine, HANDLE Handle, UINT32 Requested,
+                  FWPM_PROVIDER0 ***Entries, UINT32 *Count)
+{
+    return WfpNextObjects(Engine, IOCTL_WFP_PROVIDER_GET_KEY, Handle, Requested, (void ***)Entries, Count);
+}
+
+DWORD WINAPI
+FwpmSubLayerCreateEnumHandle0(HANDLE Engine, const FWPM_SUBLAYER_ENUM_TEMPLATE0 *Template, HANDLE *Handle)
+{
+    return WfpOpenCursor(Engine, IOCTL_WFP_SUBLAYER_GET_KEY, Template ? Template->providerKey : NULL, Handle);
+}
+
+DWORD WINAPI
+FwpmSubLayerDestroyEnumHandle0(HANDLE Engine, HANDLE Handle)
+{
+    return WfpCloseCursor(Engine, IOCTL_WFP_SUBLAYER_GET_KEY, Handle);
+}
+
+DWORD WINAPI
+FwpmSubLayerEnum0(HANDLE Engine, HANDLE Handle, UINT32 Requested,
+                  FWPM_SUBLAYER0 ***Entries, UINT32 *Count)
+{
+    return WfpNextObjects(Engine, IOCTL_WFP_SUBLAYER_GET_KEY, Handle, Requested, (void ***)Entries, Count);
 }
 
 DWORD

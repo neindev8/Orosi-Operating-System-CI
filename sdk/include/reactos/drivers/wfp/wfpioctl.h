@@ -35,6 +35,26 @@
 #define IOCTL_WFP_PROVIDER_GET_KEY    WFP_IOCTL_READ(21)
 #define IOCTL_WFP_SUBLAYER_GET_KEY    WFP_IOCTL_READ(22)
 #define WFP_QUERY_MAX_BYTES 65536
+#define IOCTL_WFP_ENUM_OPEN           WFP_IOCTL_READ(23)
+#define IOCTL_WFP_ENUM_NEXT           WFP_IOCTL_READ(24)
+#define IOCTL_WFP_ENUM_CLOSE          WFP_IOCTL_READ(25)
+#define WFP_ENUM_PAGE_LIMIT 32
+
+typedef struct _WFP_IOCTL_CURSOR
+{
+    UINT64 Id;
+    ULONG Kind;
+    ULONG Requested;
+    ULONG HasProvider;
+    GUID Provider;
+} WFP_IOCTL_CURSOR;
+
+typedef struct _WFP_IOCTL_PAGE
+{
+    ULONG Count;
+    ULONG Length[WFP_ENUM_PAGE_LIMIT];
+    ULONG Reserved;
+} WFP_IOCTL_PAGE;
 
 typedef struct _WFP_IOCTL_QUERY_RESULT
 {
