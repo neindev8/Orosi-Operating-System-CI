@@ -1,5 +1,5 @@
 # Certificate dialogs and the CERT_CERTIFICATE_ACTION_VERIFY trust provider.
-# C++20 implementation from the Codex delivery (shared/libernt/CryptDlg), ported to
+# C++20 implementation from the Codex delivery, ported to
 # the Orosi toolchain: 21 named ordinals matching Windows 11 26100.
 # It consumes Crypt32, CryptUI and WinTrust only; it is not a cryptographic provider.
 # The Wine-derived C module it supersedes is kept in classic/ and installed as

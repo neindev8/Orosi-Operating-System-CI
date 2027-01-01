@@ -21,4 +21,3 @@ Every initial snapshot contains the three DPI registry values, awareness context
 
 The window procedure logs `WM_DISPLAYCHANGE`, `WM_DPICHANGED` including the suggested rectangle, and `WM_SETTINGCHANGE`. Absence of a message is evidence, not a probe failure. Unsupported APIs are logged as `UNSUPPORTED`; invalid command lines, missing process-context support, or window creation failure return nonzero.
 
-Lab matrix and Windows expectation table: `shared/libernt/display/D0-DPI-BASELINE.md` and `D0-WINDOWS-EXPECTATIONS.md`.

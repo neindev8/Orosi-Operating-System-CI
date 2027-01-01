@@ -5,7 +5,7 @@ LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
 PURPOSE:     Leeway Build Identity (LBI) label grammar: format, parse, digest.
 COPYRIGHT:   Copyright 2026 Leeway Open Software
 
-WS-B prototype (shared/libernt/lbi/WS-B-LBI-SPEC.md, section 3). This module is
+WS-B prototype (section 3 of the WS-B spec). This module is
 the single definition of the label grammar; the CMake generator, the allocator,
 the tests and any diagnostic parser must agree with it.
 
