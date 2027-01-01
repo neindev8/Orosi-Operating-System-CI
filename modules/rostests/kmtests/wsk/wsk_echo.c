@@ -513,6 +513,85 @@ done:
 
 static
 VOID
+TestAddressFamily(
+    _In_ PWSK_PROVIDER_NPI Npi)
+{
+    const WSK_PROVIDER_DATAGRAM_DISPATCH *Dispatch;
+    PWSK_SOCKET Socket;
+    SOCKADDR_IN6 SixAddress;
+    SOCKADDR_IN Bound;
+    KEVENT Event;
+    PIRP Irp;
+    NTSTATUS Status;
+    ULONG_PTR Information = 0;
+
+    /* Ask for an AF_INET6 socket first, so that nothing below can be mistaken for a stack that
+     * supports IPv6. */
+    Irp = NewIrp(&Event);
+    if (Irp == NULL)
+    {
+        return;
+    }
+    Status = Npi->Dispatch->WskSocket(Npi->Client, AF_INET6, SOCK_DGRAM, IPPROTO_UDP,
+                                      WSK_FLAG_DATAGRAM_SOCKET, NULL, NULL, NULL, NULL, NULL, Irp);
+    Status = WaitIrp("WskSocket AF_INET6", Irp, &Event, Status, &Information);
+    ok(Status == STATUS_NOT_SUPPORTED,
+       "an AF_INET6 socket was answered 0x%08lx rather than STATUS_NOT_SUPPORTED\n", Status);
+    if (NT_SUCCESS(Status) && Information != 0)
+    {
+        CloseSocket((PWSK_SOCKET)Information);
+    }
+    IoFreeIrp(Irp);
+
+    /* Now an AF_INET socket, asked to bind an AF_INET6 address. The families do not match, so the
+     * bind has to be refused: no IPv4 address can be made out of an IPv6 one. */
+    Socket = CreateSocket(Npi, AF_INET, SOCK_DGRAM, IPPROTO_UDP, WSK_FLAG_DATAGRAM_SOCKET);
+    if (Socket == NULL)
+    {
+        return;
+    }
+    Dispatch = Socket->Dispatch;
+
+    RtlZeroMemory(&SixAddress, sizeof(SixAddress));
+    SixAddress.sin6_family = AF_INET6;
+    /* sin6_addr is left as ::, so the four bytes 7f 00 00 01 appear nowhere in this address
+     * except in sin6_flowinfo - which sits exactly where a TA_IP_ADDRESS keeps its in_addr. If the
+     * bind is accepted and the bound address turns out to be 127.0.0.1, it can only have been read
+     * out of the flow label. */
+    SixAddress.sin6_flowinfo = RtlUlongByteSwap(0x7f000001);
+
+    Irp = NewIrp(&Event);
+    if (Irp != NULL)
+    {
+        Status = Dispatch->WskBind(Socket, (PSOCKADDR)&SixAddress, 0, Irp);
+        Status = WaitIrp("WskBind of an AF_INET6 address", Irp, &Event, Status, NULL);
+        IoFreeIrp(Irp);
+        ok(Status == STATUS_INVALID_PARAMETER || Status == STATUS_NOT_SUPPORTED,
+           "binding an AF_INET6 address on an AF_INET socket was answered 0x%08lx\n", Status);
+
+        if (NT_SUCCESS(Status))
+        {
+            RtlZeroMemory(&Bound, sizeof(Bound));
+            Irp = NewIrp(&Event);
+            if (Irp != NULL)
+            {
+                Status = Dispatch->WskGetLocalAddress(Socket, (PSOCKADDR)&Bound, Irp);
+                Status = WaitIrp("WskGetLocalAddress", Irp, &Event, Status, NULL);
+                IoFreeIrp(Irp);
+                if (NT_SUCCESS(Status))
+                {
+                    ok(RtlUlongByteSwap(Bound.sin_addr.s_addr) != 0x7f000001,
+                       "it bound 0x%08lx, which is sin6_flowinfo read as an IPv4 address\n",
+                       RtlUlongByteSwap(Bound.sin_addr.s_addr));
+                }
+            }
+        }
+    }
+    CloseSocket(Socket);
+}
+
+static
+VOID
 TestRun(VOID)
 {
     WSK_CLIENT_NPI ClientNpi;
@@ -533,6 +612,7 @@ TestRun(VOID)
        Status, WSKECHO_CAPTURE_TIMEOUT_MS);
     if (NT_SUCCESS(Status))
     {
+        TestAddressFamily(&ProviderNpi);
         TestStream(&ProviderNpi);
         TestDatagram(&ProviderNpi);
         WskReleaseProviderNPI(&Registration);
