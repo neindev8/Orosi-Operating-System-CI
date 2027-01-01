@@ -323,72 +323,35 @@ DereferenceSocketSynchronous(_In_ PWSK_SOCKET_INTERNAL Socket)
 
 static PWSK_SOCKET_INTERNAL SocketsToDereference = NULL;
 static KSPIN_LOCK SocketsToDereferenceListLock = 0;
-static volatile BOOLEAN DereferenceSocketsThreadShouldRun = FALSE;
-static KEVENT DereferenceSocketsEvent;
-static HANDLE DereferenceSocketsThreadHandle;
+static WORK_QUEUE_ITEM DereferenceWork;
+static BOOLEAN DereferenceQueued;
 
-static VOID NTAPI DereferenceSocketsThread(_In_opt_ void *p)
+static VOID NTAPI
+DereferenceSocketsWorker(_In_opt_ PVOID Context)
 {
-    NTSTATUS status;
-    PWSK_SOCKET_INTERNAL SocketToDereference;
+    PWSK_SOCKET_INTERNAL Socket;
     KIRQL OldIrql;
-    ULONG NumSocketDereferences;
+    ULONG Count;
 
-    FUNCTION_TRACE;
-
-    while (DereferenceSocketsThreadShouldRun)
+    UNREFERENCED_PARAMETER(Context);
+    for (;;)
     {
-        status = KeWaitForSingleObject(&DereferenceSocketsEvent, Executive, KernelMode, FALSE, NULL);
-        if (!NT_SUCCESS(status))
-        {
-            DPRINT1("KeWaitForSingleObject failed with status 0x%08x!\n", status);
-        }
-
         KeAcquireSpinLock(&SocketsToDereferenceListLock, &OldIrql);
-        while (SocketsToDereference != NULL)
+        Socket = SocketsToDereference;
+        if (!Socket)
         {
-            SocketToDereference = SocketsToDereference;
-            SocketsToDereference = SocketToDereference->NextSocketToDereference;
-            NumSocketDereferences = SocketToDereference->NumSocketDereferences;
-
-            while (NumSocketDereferences > 0)
-            {
-                SocketToDereference->NumSocketDereferences--;
-                NumSocketDereferences = SocketToDereference->NumSocketDereferences;
-
-                KeReleaseSpinLock(&SocketsToDereferenceListLock, OldIrql);
-                DereferenceSocketSynchronous(SocketToDereference);
-                KeAcquireSpinLock(&SocketsToDereferenceListLock, &OldIrql);
-            }
+            DereferenceQueued = FALSE;
+            KeReleaseSpinLock(&SocketsToDereferenceListLock, OldIrql);
+            return;
         }
+        SocketsToDereference = Socket->NextSocketToDereference;
+        Count = Socket->NumSocketDereferences;
+        Socket->NumSocketDereferences = 0;
         KeReleaseSpinLock(&SocketsToDereferenceListLock, OldIrql);
+
+        while (Count--)
+            DereferenceSocketSynchronous(Socket);
     }
-
-    PsTerminateSystemThread(STATUS_SUCCESS);
-}
-
-static NTSTATUS StartSocketDereferenceThread(void)
-{
-    NTSTATUS status;
-
-    KeInitializeSpinLock(&SocketsToDereferenceListLock);
-    KeInitializeEvent(&DereferenceSocketsEvent, SynchronizationEvent, FALSE);
-    DereferenceSocketsThreadShouldRun = TRUE;
-
-    status = PsCreateSystemThread(&DereferenceSocketsThreadHandle, THREAD_ALL_ACCESS, NULL, NULL, NULL, DereferenceSocketsThread, NULL);
-    if (!NT_SUCCESS(status))
-    {
-        DPRINT1("Could not start put sockets thread, status is %x\n", status);
-    }
-    return status;
-}
-
-static void StopSocketDereferenceThread(void)
-{
-    DereferenceSocketsThreadShouldRun = FALSE;
-    KeSetEvent(&DereferenceSocketsEvent, IO_NO_INCREMENT, FALSE);
-
-    /* eventually it will terminate, no need to wait for that. */
 }
 
 static void
@@ -416,9 +379,12 @@ DereferenceSocket(_In_ PWSK_SOCKET_INTERNAL Socket)
         {
             Socket->NumSocketDereferences++;
         }
+        if (!DereferenceQueued)
+        {
+            DereferenceQueued = TRUE;
+            ExQueueWorkItem(&DereferenceWork, DelayedWorkQueue);
+        }
         KeReleaseSpinLock(&SocketsToDereferenceListLock, OldIrql);
-
-        KeSetEvent(&DereferenceSocketsEvent, IO_NO_INCREMENT, FALSE);
 
         return;
     }
@@ -451,6 +417,8 @@ DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING RegistryPath)
 
     FUNCTION_TRACE;
 
+    KeInitializeSpinLock(&SocketsToDereferenceListLock);
+    ExInitializeWorkItem(&DereferenceWork, DereferenceSocketsWorker, NULL);
     NsiInitialize();
     Status = WfpCreateDevice(DriverObject);
     if (!NT_SUCCESS(Status))
@@ -2147,39 +2115,66 @@ WskRegister(_In_ PWSK_CLIENT_NPI client_npi, _Out_ PWSK_REGISTRATION reg)
 {
     FUNCTION_TRACE;
 
-    reg->ReservedRegistrationState = 0;
-    reg->ReservedRegistrationContext = NULL;
-    KeInitializeSpinLock(&reg->ReservedRegistrationLock);
+    if (!client_npi || !client_npi->Dispatch || !reg)
+        return STATUS_INVALID_PARAMETER;
 
+    reg->ReservedRegistrationState = 0;
+    reg->ReservedRegistrationContext = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(EX_RUNDOWN_REF), TAG_NETIO);
+    if (!reg->ReservedRegistrationContext)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    ExInitializeRundownProtection(reg->ReservedRegistrationContext);
+    KeInitializeSpinLock(&reg->ReservedRegistrationLock);
     return STATUS_SUCCESS;
 }
 
 NTSTATUS WSKAPI
 WskCaptureProviderNPI(_In_ PWSK_REGISTRATION reg, _In_ ULONG wait, _Out_ PWSK_PROVIDER_NPI npi)
 {
-    FUNCTION_TRACE;
+    KIRQL OldIrql;
+    NTSTATUS Status = STATUS_DEVICE_NOT_READY;
 
-    npi->Client = NULL;
-    npi->Dispatch = &provider_dispatch;
-
-    return StartSocketDereferenceThread();
+    UNREFERENCED_PARAMETER(wait);
+    if (!reg || !npi)
+        return STATUS_INVALID_PARAMETER;
+    KeAcquireSpinLock(&reg->ReservedRegistrationLock, &OldIrql);
+    if (reg->ReservedRegistrationContext && ExAcquireRundownProtection(reg->ReservedRegistrationContext))
+    {
+        reg->ReservedRegistrationState++;
+        npi->Client = reg->ReservedRegistrationContext;
+        npi->Dispatch = &provider_dispatch;
+        Status = STATUS_SUCCESS;
+    }
+    KeReleaseSpinLock(&reg->ReservedRegistrationLock, OldIrql);
+    return Status;
 }
 
 VOID WSKAPI
 WskReleaseProviderNPI(_In_ PWSK_REGISTRATION reg)
 {
-    FUNCTION_TRACE;
+    KIRQL OldIrql;
 
-    StopSocketDereferenceThread();
+    KeAcquireSpinLock(&reg->ReservedRegistrationLock, &OldIrql);
+    if (reg->ReservedRegistrationState)
+    {
+        reg->ReservedRegistrationState--;
+        ExReleaseRundownProtection(reg->ReservedRegistrationContext);
+    }
+    KeReleaseSpinLock(&reg->ReservedRegistrationLock, OldIrql);
 }
 
 VOID WSKAPI
 WskDeregister(_In_ PWSK_REGISTRATION reg)
 {
-    FUNCTION_TRACE;
+    KIRQL OldIrql;
+    PEX_RUNDOWN_REF Rundown = reg->ReservedRegistrationContext;
 
-    reg->ReservedRegistrationState = 0;
+    if (!Rundown)
+        return;
+    ExWaitForRundownProtectionRelease(Rundown);
+    KeAcquireSpinLock(&reg->ReservedRegistrationLock, &OldIrql);
     reg->ReservedRegistrationContext = NULL;
+    KeReleaseSpinLock(&reg->ReservedRegistrationLock, OldIrql);
+    ExFreePoolWithTag(Rundown, TAG_NETIO);
 }
 
 NTSTATUS
