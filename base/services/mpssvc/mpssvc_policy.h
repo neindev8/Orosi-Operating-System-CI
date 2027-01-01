@@ -66,6 +66,7 @@ typedef struct _MPS_FIREWALL_RULE
     BOOL HasApplication;
     BOOL HasService;
     BOOL Unsupported;
+    BOOL UnsupportedVersion;
     MPS_RULE_ACTION Action;
     UINT32 Protocol;
     UINT32 ProfileMask;

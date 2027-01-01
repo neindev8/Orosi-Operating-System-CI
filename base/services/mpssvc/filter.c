@@ -379,24 +379,33 @@ MpsStageFirewallRulesFromKey(
         Error = RegEnumValueW(Key, Index, ValueName, &NameLength, NULL, &Type, (LPBYTE)Text, &DataSize);
         if (Error != ERROR_SUCCESS)
             break;
-        if (Type != REG_SZ || DataSize < sizeof(WCHAR) ||
+        if (Type != REG_SZ || DataSize < 2 * sizeof(WCHAR) ||
             DataSize > sizeof(Text) || (DataSize % sizeof(WCHAR)) != 0)
-            continue;
+        {
+            Error = ERROR_INVALID_DATA;
+            break;
+        }
 
         CharacterCount = DataSize / sizeof(WCHAR);
-        if (Text[CharacterCount - 1] != UNICODE_NULL)
-            continue;
         for (CharacterIndex = 0; CharacterIndex + 1 < CharacterCount; CharacterIndex++)
         {
             if (Text[CharacterIndex] == UNICODE_NULL)
                 break;
         }
-        if (CharacterIndex + 1 < CharacterCount)
-            continue;
+        if (CharacterIndex + 1 < CharacterCount || Text[CharacterCount - 1] != UNICODE_NULL)
+        {
+            Error = ERROR_INVALID_DATA;
+            break;
+        }
 
         RuleError = MpsParseFirewallRule(Text, CharacterCount - 1, &Rule);
         if (RuleError != ERROR_SUCCESS)
-            continue;
+        {
+            if (Rule.UnsupportedVersion)
+                continue;
+            Error = RuleError;
+            break;
+        }
         if (!(Rule.ProfileMask & ProfileBit))
             continue;
         if (!AllowInboundExceptions && Rule.Inbound && Rule.Action == MpsRuleActionAllow)

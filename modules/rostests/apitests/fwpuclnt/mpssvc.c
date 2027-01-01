@@ -490,6 +490,10 @@ START_TEST(mpssvc)
     ok(KeyError == ERROR_SUCCESS, "RegCreateKeyExW returned %lu\n", KeyError);
     if (KeyError == ERROR_SUCCESS && First != NULL && Second != NULL)
     {
+        SetPortRule(TestKey, L"Broken", L"v2.10|Action=Block|Dir=Out|RPort=%u", Port);
+        Error = MpsLoadFirewallRulesFromKey(First, &TestSubLayer, TestKey, MPS_PROFILE_PRIVATE, TRUE);
+        ok(Error == ERROR_INVALID_DATA, "Malformed rule returned %lu\n", Error);
+        RegDeleteValueW(TestKey, L"Broken");
         SetPortRule(TestKey, L"Inactive", L"v2.10|Action=Block|Dir=Out|Protocol=6|RPort=%u|", Port);
         SetPortRule(TestKey, L"Profile",
                     L"v2.10|Action=Block|Active=TRUE|Dir=Out|Protocol=6|Profile=Public|RPort=%u|", Port);

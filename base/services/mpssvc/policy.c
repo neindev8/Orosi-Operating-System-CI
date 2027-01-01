@@ -410,8 +410,10 @@ MpsParseVersion(
         return ERROR_INVALID_DATA;
 
     Error = MpsParseNumber(Text + Separator + 1, End - Separator - 1, 255, &Minor);
-    if (Error != ERROR_SUCCESS || Major != 2)
+    if (Error != ERROR_SUCCESS)
         return ERROR_INVALID_DATA;
+    if (Major != 2)
+        return ERROR_REVISION_MISMATCH;
     UNREFERENCED_PARAMETER(Minor);
 
     *Consumed = End + 1;
@@ -610,6 +612,11 @@ MpsParseFirewallRule(
     Rule->Protocol = 256;
 
     Error = MpsParseVersion(Text, TextLength, &Position);
+    if (Error == ERROR_REVISION_MISMATCH)
+    {
+        Rule->UnsupportedVersion = TRUE;
+        return ERROR_INVALID_DATA;
+    }
     if (Error != ERROR_SUCCESS)
         return Error;
 
