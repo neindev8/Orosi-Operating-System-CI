@@ -51,6 +51,7 @@ struct _IP_INTERFACE;
 VOID IfInfoFillRow(struct _IP_INTERFACE *Interface, PIF_INFO_ROW Row);
 NTSTATUS IfInfoSnapshot(ULONG Capacity, PIF_INFO_ROW Rows, PULONG Count);
 NTSTATUS IfInfoSnapshotByIndex(UINT Index, PIF_INFO_ROW Row);
+NTSTATUS IfInfoSetAdminStatus(UINT Index, UINT AdminStatus);
 
 #define IFINFO_DAD_PREFERRED 4
 

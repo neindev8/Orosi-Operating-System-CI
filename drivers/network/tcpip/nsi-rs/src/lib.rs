@@ -19,6 +19,7 @@
 #![cfg_attr(not(feature = "std"), no_std)]
 
 pub mod forward;
+pub mod ifinfo;
 pub mod neighbour;
 pub mod tcp_reset;
 

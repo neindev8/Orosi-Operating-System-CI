@@ -4746,17 +4746,48 @@ DWORD WINAPI SendARP(IPAddr DestIP, IPAddr SrcIP, PULONG pMacAddr, PULONG PhyAdd
  *  Success: NO_ERROR
  *  Failure: error code from winerror.h
  *
- * FIXME
- *  Stub, returns ERROR_NOT_SUPPORTED.
  */
 DWORD WINAPI SetIfEntry(PMIB_IFROW pIfRow)
 {
+#ifdef __REACTOS__
+  struct nsi_ndis_ifinfo_rw rw;
+  NET_LUID luid;
+  DWORD err;
+
+  TRACE("(pIfRow %p)\n", pIfRow);
+  if (!pIfRow) return ERROR_INVALID_PARAMETER;
+
+  /* Measured on Win11 26100.1742 (job j116): of the row handed in, only dwIndex and
+     dwAdminStatus are read - a dwMtu in the same row is ignored - and the administrative
+     status is stored as given, without a range check. Storing it is all that happens: the
+     adapter is left operational, connected and addressed, so DOWN here records an intention
+     and does not take the interface down. */
+  err = ConvertInterfaceIndexToLuid(pIfRow->dwIndex, &luid);
+  /* An index nothing answers to is ERROR_FILE_NOT_FOUND from this function there, whichever
+     way the lookup underneath phrases it. Anything else is passed on as it came. */
+  if (err == ERROR_NOT_FOUND) return ERROR_FILE_NOT_FOUND;
+  if (err) return err;
+
+  /* The write carries a whole row, so it starts from the row as it now reads and changes the
+     one field. A write that differs anywhere else is refused by the provider, because what it
+     would mean was never measured. */
+  err = NsiGetAllParameters(1, &NPI_MS_NDIS_MODULEID, NSI_NDIS_IFINFO_TABLE,
+                            &luid, sizeof(luid), &rw, sizeof(rw), NULL, 0, NULL, 0);
+  if (err) return err;
+
+  rw.admin_status = pIfRow->dwAdminStatus;
+  /* A caller without administrative rights cannot open the NSI device for writing and this
+     fails with ERROR_ACCESS_DENIED, which is what it does there. */
+  return NsiSetAllParameters(1, 0 /* NsiSetDefault */, &NPI_MS_NDIS_MODULEID, NSI_NDIS_IFINFO_TABLE,
+                             &luid, sizeof(luid), &rw, sizeof(rw));
+#else
   FIXME("(pIfRow %p): stub\n", pIfRow);
   /* this is supposed to set an interface administratively up or down.
      Could do SIOCSIFFLAGS and set/clear IFF_UP, but, not sure I want to, and
      this sort of down is indistinguishable from other sorts of down (e.g. no
      link). */
   return ERROR_NOT_SUPPORTED;
+#endif
 }
 
 

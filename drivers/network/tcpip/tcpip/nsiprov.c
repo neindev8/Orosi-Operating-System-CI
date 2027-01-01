@@ -245,13 +245,80 @@ TiNsiIndexLuidGetAll(
     return STATUS_SUCCESS;
 }
 
+#ifndef TCPIP_NSI_NO_RUST
+/* nsi-rs: what a write of an interface-information row means (see its ifinfo.rs) */
+INT32 __cdecl tcpip_nsi_ifinfo_check_set(UINT32 Action, UINT32 KeySize, UINT32 RwSize);
+INT32 __cdecl tcpip_nsi_ifinfo_set(UINT32 Action, UINT32 KeySize, UINT32 RwSize,
+                                   const UCHAR *Current, const UCHAR *New, UINT32 *AdminOut);
+#endif
+
+/* Write the read-write section of one interface-information row.
+ *
+ * All this table accepts is a change of administrative status: SetIfEntry is what reaches it,
+ * and on Win11 26100.1742 that is the only field it changes (job j116). The decision - whether
+ * the write has the shape of such a change, and what value comes out of it - belongs to nsi-rs;
+ * here we find the interface, hand over what it currently says, and store the answer. */
+static NTSTATUS NTAPI
+TiNsiIfInfoSetAll(
+    _In_opt_ PVOID Context,
+    _In_ ULONG Action,
+    _In_reads_bytes_(KeySize) const VOID *Key,
+    _In_ ULONG KeySize,
+    _In_reads_bytes_(RwSize) const VOID *Rw,
+    _In_ ULONG RwSize)
+{
+    const NET_LUID *Luid = Key;
+    struct nsi_ndis_ifinfo_rw Current;
+    IF_INFO_ROW Row;
+    UINT32 AdminStatus = 0;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    UNREFERENCED_PARAMETER(Context);
+
+#ifndef TCPIP_NSI_NO_RUST
+    if (Key == NULL || Rw == NULL)
+        return STATUS_INVALID_PARAMETER;
+    /* Asked before either buffer is read, so a wrong size is refused rather than walked off. */
+    Status = tcpip_nsi_ifinfo_check_set(Action, KeySize, RwSize);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = IfInfoSnapshotByIndex(Luid->Info.NetLuidIndex, &Row);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (TiNsiLuid(&Row).Value != Luid->Value)
+        return STATUS_NOT_FOUND;
+    TiNsiFillRw(&Row, &Current);
+
+    Status = tcpip_nsi_ifinfo_set(Action, KeySize, RwSize, (const UCHAR *)&Current,
+                                  (const UCHAR *)Rw, &AdminStatus);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    return IfInfoSetAdminStatus(Luid->Info.NetLuidIndex, AdminStatus);
+#else
+    UNREFERENCED_PARAMETER(Action);
+    UNREFERENCED_PARAMETER(Key);
+    UNREFERENCED_PARAMETER(KeySize);
+    UNREFERENCED_PARAMETER(Rw);
+    UNREFERENCED_PARAMETER(RwSize);
+    UNREFERENCED_PARAMETER(Luid);
+    UNREFERENCED_PARAMETER(Current);
+    UNREFERENCED_PARAMETER(Row);
+    UNREFERENCED_PARAMETER(AdminStatus);
+    UNREFERENCED_PARAMETER(Status);
+    return STATUS_NOT_SUPPORTED;
+#endif
+}
+
 static const NSI_PROVIDER_DISPATCH TiNsiIfInfoDispatch =
 {
     sizeof(NSI_PROVIDER_DISPATCH),
     { sizeof(NET_LUID), sizeof(struct nsi_ndis_ifinfo_rw), sizeof(struct nsi_ndis_ifinfo_dynamic), sizeof(struct nsi_ndis_ifinfo_static) },
     TiNsiIfInfoEnumerate,
     TiNsiIfInfoGetAll,
-    NULL
+    NULL,
+    TiNsiIfInfoSetAll
 };
 
 static const NSI_PROVIDER_DISPATCH TiNsiIndexLuidDispatch =

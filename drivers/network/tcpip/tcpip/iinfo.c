@@ -244,6 +244,34 @@ NTSTATUS IfInfoSnapshotByIndex(UINT Index, PIF_INFO_ROW Row)
     return STATUS_SUCCESS;
 }
 
+/* Store what the interface is asked to be.
+ *
+ * Measured on Win11 26100.1742 (SetIfEntry, job j116): this changes what every view of the
+ * interface reports and nothing else. The adapter stays operational, connected and addressed -
+ * an administrative status of DOWN is a recorded intention, not a device operation - and the
+ * value is kept as given, because 0, 3 and 7 are all stored and read back there. */
+NTSTATUS IfInfoSetAdminStatus(UINT Index, UINT AdminStatus)
+{
+    PIP_INTERFACE Found = NULL;
+    KIRQL OldIrql;
+    IF_LIST_ITER(Interface);
+
+    PAGED_CODE();
+
+    TcpipAcquireSpinLock(&InterfaceListLock, &OldIrql);
+    ForEachInterface(Interface) {
+        if (Interface->Index == Index && !Found && IPReferenceInterface(Interface))
+            Found = Interface;
+    } EndFor(Interface);
+    TcpipReleaseSpinLock(&InterfaceListLock, OldIrql);
+
+    if (!Found)
+        return STATUS_NOT_FOUND;
+    Found->AdminStatus = AdminStatus;
+    IPDereferenceInterface(Found);
+    return STATUS_SUCCESS;
+}
+
 TDI_STATUS InfoTdiQueryGetInterfaceMIB(TDIEntityID ID,
 				       PIP_INTERFACE Interface,
 				       PNDIS_BUFFER Buffer,
