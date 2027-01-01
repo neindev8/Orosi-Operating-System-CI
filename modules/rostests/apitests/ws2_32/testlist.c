@@ -3,6 +3,7 @@
 #include <apitest.h>
 
 extern void func_CloseUnread(void);
+extern void func_SendBufferShrink(void);
 extern void func_BufferedRecv(void);
 extern void func_AsyncSelectOrder(void);
 extern void func_BusyLoopback(void);
@@ -56,6 +57,7 @@ extern void func_WSCProviderInfo(void);
 const struct test winetest_testlist[] =
 {
     { "CloseUnread", func_CloseUnread },
+    { "SendBufferShrink", func_SendBufferShrink },
     { "BufferedRecv", func_BufferedRecv },
     { "AsyncSelectOrder", func_AsyncSelectOrder },
     { "BusyLoopback", func_BusyLoopback },
