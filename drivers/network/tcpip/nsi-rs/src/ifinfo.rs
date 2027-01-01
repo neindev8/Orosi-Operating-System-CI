@@ -30,6 +30,8 @@ pub const NSI_SET_DEFAULT: u32 = 0;
 /// `IF_MAX_STRING_SIZE` + 1, in WCHARs
 pub const COUNTED_STRING_CHARS: usize = 257;
 /// `IF_MAX_PHYS_ADDRESS_LENGTH`
+pub const GUID_LENGTH: usize = 16;
+
 pub const PHYS_ADDRESS_LENGTH: usize = 32;
 /// `sizeof(NET_LUID)`
 pub const NET_LUID_SIZE: usize = 8;
@@ -54,7 +56,7 @@ pub struct PhysicalAddress {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct IfInfoRw {
-    pub network_guid: [u8; 16],
+    pub network_guid: [u8; GUID_LENGTH],
     pub admin_status: u32,
     pub alias: CountedString,
     pub phys_addr: PhysicalAddress,
@@ -98,6 +100,20 @@ fn same_string(a: &CountedString, b: &CountedString) -> bool {
 }
 
 /// Whether two physical addresses say the same thing, by the same reasoning.
+/* Comparing the two arrays with == reads well but compiles, on i686 at least, to a call to
+ * memcmp, which a kernel crate with an allowed-externs list does not have. The loop says the
+ * same thing in symbols the crate is allowed to reference on every target. */
+fn same_guid(a: &[u8; GUID_LENGTH], b: &[u8; GUID_LENGTH]) -> bool {
+    let mut i = 0;
+    while i < GUID_LENGTH {
+        match (a.get(i), b.get(i)) {
+            (Some(x), Some(y)) if x == y => i += 1,
+            _ => return false,
+        }
+    }
+    true
+}
+
 fn same_phys(a: &PhysicalAddress, b: &PhysicalAddress) -> bool {
     if a.length != b.length {
         return false;
@@ -126,7 +142,7 @@ fn same_phys(a: &PhysicalAddress, b: &PhysicalAddress) -> bool {
 /// `pad` is not compared either, for a plainer reason: it is structure padding, and a caller
 /// who left it as their buffer found it means nothing by it.
 fn only_admin_differs(current: &IfInfoRw, new: &IfInfoRw) -> bool {
-    current.network_guid == new.network_guid
+    same_guid(&current.network_guid, &new.network_guid)
         && same_phys(&current.phys_addr, &new.phys_addr)
         && same_string(&current.name2, &new.name2)
         && current.unk == new.unk
