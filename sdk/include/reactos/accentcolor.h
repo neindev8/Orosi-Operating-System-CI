@@ -31,8 +31,8 @@ typedef struct _ACCENT_COLOR
     DWORD Prevalence;                   /* 0, 1 or ACCENT_PREVALENCE_KEEP */
 } ACCENT_COLOR;
 
-/* Palettes Windows 11 26100 wrote for these input colours (shared/libernt/theme-colorization/
- * win11-26100-ramp2-*.txt; 0078D4 and E81123 are the stock swatches). Bytes are R G B A per entry; for a custom
+/* Palettes Windows 11 26100 wrote for these input colours (0078D4 and E81123 are
+ * the stock swatches). Bytes are R G B A per entry; for a custom
  * colour entry 3 is computed by Windows, not the input, and entry 7 is 881798. */
 static const struct
 {
