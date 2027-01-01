@@ -3,9 +3,12 @@ spec2def(fwpkclnt.sys fwpkclnt.spec ADD_IMPORTLIB)
 
 add_library(fwpkclnt MODULE
     fwpkclnt.c
+    security.c
     fwpkclnt.rc
     ${CMAKE_CURRENT_BINARY_DIR}/fwpkclnt_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/fwpkclnt.def)
+
+target_compile_definitions(fwpkclnt PRIVATE NDIS620)
 
 set_module_type(fwpkclnt kernelmodedriver)
 add_importlibs(fwpkclnt ntoskrnl hal)

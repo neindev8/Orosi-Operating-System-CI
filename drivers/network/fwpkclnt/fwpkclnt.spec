@@ -78,10 +78,10 @@
 @ stub FwpmConnectionDestroyEnumHandle0
 @ stub FwpmConnectionEnum0
 @ stub FwpmConnectionGetById0
-@ stub FwpmConnectionGetSecurityInfo0
+@ stdcall FwpmConnectionGetSecurityInfo0(ptr long ptr ptr ptr ptr ptr)
 @ stub FwpmConnectionPolicyAdd0
 @ stub FwpmConnectionPolicyDeleteByKey0
-@ stub FwpmConnectionSetSecurityInfo0
+@ stdcall FwpmConnectionSetSecurityInfo0(ptr long ptr ptr ptr ptr)
 @ stub FwpmDiagnoseNetFailure0
 @ stub FwpmEngineGetOption0
 @ stub FwpmEngineGetSecurityInfo0
@@ -105,8 +105,8 @@
 @ stub FwpmLayerEnum0
 @ stub FwpmLayerGetById0
 @ stub FwpmLayerGetByKey0
-@ stub FwpmLayerGetSecurityInfoByKey0
-@ stub FwpmLayerSetSecurityInfoByKey0
+@ stdcall FwpmLayerGetSecurityInfoByKey0(ptr ptr long ptr ptr ptr ptr ptr)
+@ stdcall FwpmLayerSetSecurityInfoByKey0(ptr ptr long ptr ptr ptr ptr)
 @ stub FwpmProviderContextAdd0
 @ stub FwpmProviderContextAdd1
 @ stub FwpmProviderContextAdd2
@@ -146,8 +146,8 @@
 @ stub FwpmSubLayerGetSecurityInfoByKey0
 @ stub FwpmSubLayerSetSecurityInfoByKey0
 @ stub FwpmvSwitchEventFire0
-@ stub FwpmvSwitchEventsGetSecurityInfo0
-@ stub FwpmvSwitchEventsSetSecurityInfo0
+@ stdcall FwpmvSwitchEventsGetSecurityInfo0(ptr long ptr ptr ptr ptr ptr)
+@ stdcall FwpmvSwitchEventsSetSecurityInfo0(ptr long ptr ptr ptr ptr)
 @ stub FwppAllocateNetioCloneNetBufferList
 @ stub FwppBfeStateGetResetCount0
 @ stub FwppDPDispatchTableAndGlobalsSet0
@@ -181,8 +181,8 @@
 @ stub FwpsAleEndpointDestroyEnumHandle0
 @ stub FwpsAleEndpointEnum0
 @ stub FwpsAleEndpointGetById0
-@ stub FwpsAleEndpointGetSecurityInfo0
-@ stub FwpsAleEndpointSetSecurityInfo0
+@ stdcall FwpsAleEndpointGetSecurityInfo0(ptr long ptr ptr ptr ptr ptr)
+@ stdcall FwpsAleEndpointSetSecurityInfo0(ptr long ptr ptr ptr ptr)
 @ stub FwpsAleExplicitCredentialsQuery0
 @ stub FwpsAllocateDeepCloneNetBufferList0
 @ stdcall FwpsApplyModifiedLayerData0(int64 ptr long) netio.FwpsApplyModifiedLayerData0
