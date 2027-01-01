@@ -176,6 +176,52 @@ static void TestRandomizePort(void)
     closesocket(Socket);
 }
 
+/* An IP control for the AF_UNIX address-length work. AfdTransportAddressFits no longer demands
+ * the canonical size of the address type for a unix address, because a unix path is
+ * variable-length; a fixed-size family must be unaffected. The value of this case is that its
+ * answer is the same before and after that change, so it is meant to be run against an unmodified
+ * build too: on its own it only records what a short AF_INET bind does. */
+static
+VOID
+TestShortAddressStillRefused(VOID)
+{
+    struct sockaddr_in Addr;
+    SOCKET Socket;
+    int Result, Error, Length;
+
+    ZeroMemory(&Addr, sizeof(Addr));
+    Addr.sin_family = AF_INET;
+    Addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+    for (Length = 1; Length < (int)sizeof(Addr); Length++)
+    {
+        Socket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        ok(Socket != INVALID_SOCKET, "socket failed, error %d\n", WSAGetLastError());
+        if (Socket == INVALID_SOCKET)
+            continue;
+
+        WSASetLastError(0);
+        Result = bind(Socket, (struct sockaddr *)&Addr, Length);
+        Error = WSAGetLastError();
+        ok(Result == SOCKET_ERROR, "a bind of %d byte(s) succeeded\n", Length);
+        ok(Error == WSAEFAULT, "a bind of %d byte(s) gave error %d, expected %d\n",
+           Length, Error, (int)WSAEFAULT);
+        closesocket(Socket);
+    }
+
+    /* The whole address still binds, so the refusals above are about the length given and not
+     * about something else having gone wrong with the socket. An ephemeral port is used so this
+     * cannot collide with the other cases in this file. */
+    Socket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    ok(Socket != INVALID_SOCKET, "socket failed, error %d\n", WSAGetLastError());
+    if (Socket != INVALID_SOCKET)
+    {
+        ok(bind(Socket, (struct sockaddr *)&Addr, sizeof(Addr)) == 0,
+           "a bind of the whole address failed, error %d\n", WSAGetLastError());
+        closesocket(Socket);
+    }
+}
+
 START_TEST(bind)
 {
     WSADATA WsaData;
@@ -198,6 +244,8 @@ START_TEST(bind)
 
     Error = WSAStartup(MAKEWORD(2, 2), &WsaData);
     ok_dec(Error, 0);
+
+    TestShortAddressStillRefused();
 
     /* initialize LocalAddress for tests */
     Error = gethostname(LocalHostName, sizeof(LocalHostName));
