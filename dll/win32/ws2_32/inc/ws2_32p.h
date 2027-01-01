@@ -170,6 +170,8 @@ typedef struct _WSPROCESS
     DWORD Version;
     BOOLEAN LockReady;
     CRITICAL_SECTION ThreadLock;
+    /* The next process whose teardown was also left to the calls still inside it */
+    struct _WSPROCESS *NextLeftToTheCalls;
 } WSPROCESS, *PWSPROCESS;
 
 typedef struct _WSTHREAD
@@ -200,6 +202,8 @@ typedef struct _WSSOCKET
    PTCATALOG_ENTRY CatalogEntry;
    BOOLEAN Overlapped;
    BOOLEAN ApiSocket;
+   /* The process let this socket go while a thread was still inside a call on it */
+   BOOLEAN LeftInCall;
    BOOLEAN IsProvider;
 } WSSOCKET, *PWSSOCKET;
 
@@ -803,6 +807,18 @@ WsSockDeleteSockets(IN LPVOID Context,
 VOID
 WSAAPI
 WsSockDereference(IN PWSSOCKET Socket);
+
+BOOLEAN
+WSAAPI
+WsSockDetachFromProcess(IN PWSSOCKET Socket);
+
+LONG
+WSAAPI
+WsSockCountLeftInCalls(VOID);
+
+VOID
+WSAAPI
+WsProcDeleteAfterLastCall(VOID);
 
 PWSSOCKET
 WSAAPI

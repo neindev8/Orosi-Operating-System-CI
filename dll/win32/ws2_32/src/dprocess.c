@@ -187,6 +187,10 @@ WsProcGetNsCatalog(IN PWSPROCESS Process)
     return Process->NamespaceCatalog;
 }
 
+
+/* The teardown a call in flight left unfinished; see WsProcDelete. */
+static PWSPROCESS WsProcessLeftToTheCalls;
+
 BOOL
 WSAAPI
 WsProcDetachSocket(IN PWSPROCESS Process,
@@ -208,8 +212,14 @@ WsProcDetachSocket(IN PWSPROCESS Process,
         }
     }
 
-    /* Remove a reference and return */
-    WsSockDereference(Socket);
+    /* Ask whatever is still in flight on this handle to come back, which is what shutting
+     * Winsock down says happens to the calls a process has pending. A call the transport has
+     * not answered may not come back even so, and the reference below is what keeps the socket
+     * standing until it does. */
+    CancelIoEx((HANDLE)Socket->Handle, NULL);
+
+    /* Give up the reference the process holds; the socket stays while a call is inside it */
+    WsSockDetachFromProcess(Socket);
     return TRUE;
 }
 
@@ -252,25 +262,15 @@ CleanupProtocolProviders(IN PVOID Callback,
     return TRUE;
 }
 
+/* Everything here frees what a call still inside the provider would be using: the helpers it
+ * may report through, the provider it entered, the catalog that holds that provider, and the
+ * process object they all hang from. It runs once the last such call has come out, which is
+ * either here in WSACleanup or in the thread that leaves one. */
+static
 VOID
 WSAAPI
-WsProcDelete(IN PWSPROCESS Process)
+WsProcFinishDelete(IN PWSPROCESS Process)
 {
-    /* Check if we didn't even initialize yet */
-    if (!Process->LockReady) return;
-
-    /* No more current process */
-    CurrentWsProcess = NULL;
-
-    /* If we have a socket table */
-    if (WsSockHandleTable)
-    {
-        /* Enumerate the sockets with a delete callback */
-        WahEnumerateHandleContexts(WsSockHandleTable,
-                                   WsSockDeleteSockets,
-                                   Process);
-    }
-
     /* Close APC Helper */
     if (Process->ApcHelper) WahCloseApcHelper(Process->ApcHelper);
 
@@ -320,6 +320,75 @@ WsProcDelete(IN PWSPROCESS Process)
 
     /* Delete us */
     HeapFree(WsSockHeap, 0, Process);
+}
+
+/* Takes the teardown that WSACleanup left behind, if this is the thread that is leaving the
+ * last call. Only one caller can take it, so the teardown runs once. */
+VOID
+WSAAPI
+WsProcDeleteAfterLastCall(VOID)
+{
+    PWSPROCESS Process = InterlockedExchangePointer((PVOID *)&WsProcessLeftToTheCalls, NULL);
+
+    /* Everything left behind is taken at once, and only by the thread that took the list */
+    while (Process)
+    {
+        PWSPROCESS Next = Process->NextLeftToTheCalls;
+
+        WsProcFinishDelete(Process);
+        Process = Next;
+    }
+}
+
+VOID
+WSAAPI
+WsProcDelete(IN PWSPROCESS Process)
+{
+    /* Check if we didn't even initialize yet */
+    if (!Process->LockReady) return;
+
+    /* No more current process */
+    CurrentWsProcess = NULL;
+
+    /* If we have a socket table */
+    if (WsSockHandleTable)
+    {
+        /* Enumerate the sockets with a delete callback */
+        WahEnumerateHandleContexts(WsSockHandleTable,
+                                   WsSockDeleteSockets,
+                                   Process);
+    }
+
+    /* A thread may still be inside a call on one of the sockets just let go of. The calls were
+     * asked to come back as the sockets were closed, and this does not wait for them: it hands
+     * the rest of the teardown to the thread that leaves the last one, so that nothing is freed
+     * under a call and nothing blocks here either. */
+    if (WsSockCountLeftInCalls() != 0)
+    {
+        /* Put it before whatever an earlier start of Winsock in this process left behind, which
+         * a plain exchange would drop: that process would never see its providers' cleanup. */
+        for (;;)
+        {
+            PWSPROCESS Left = WsProcessLeftToTheCalls;
+
+            Process->NextLeftToTheCalls = Left;
+            if (InterlockedCompareExchangePointer((PVOID *)&WsProcessLeftToTheCalls,
+                                                  Process,
+                                                  Left) == Left)
+            {
+                break;
+            }
+        }
+
+        /* Unless they all came out while that was being arranged, in which case this thread is
+         * the one that has to take it back. */
+        if (WsSockCountLeftInCalls() != 0) return;
+
+        WsProcDeleteAfterLastCall();
+        return;
+    }
+
+    WsProcFinishDelete(Process);
 }
 
 VOID

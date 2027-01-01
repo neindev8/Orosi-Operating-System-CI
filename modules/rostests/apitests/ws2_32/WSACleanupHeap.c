@@ -106,6 +106,20 @@ ReceiveOnItsOwnThread(SOCKET Socket)
     ReceiveThread = CreateThread(NULL, 0, ReceiveForever, (LPVOID)(ULONG_PTR)Socket, 0, NULL);
 }
 
+static ULONG SenderDelay;
+
+/* Gives the parked receive something to read at about the time the stop runs, so that the call
+ * comes out of the provider while the process is letting its sockets go */
+static DWORD WINAPI
+SendAfterADelay(LPVOID Context)
+{
+    CHAR Byte = 'x';
+
+    Sleep(SenderDelay);
+    send((SOCKET)(ULONG_PTR)Context, &Byte, 1, 0);
+    return 0;
+}
+
 static DWORD WINAPI
 CloseOnThread(LPVOID Context)
 {
@@ -264,6 +278,57 @@ RunCase(ULONG Case)
             break;
         }
 
+        case 11: /* the call coming out at the moment of the stop, over and over */
+        {
+            HANDLE Sender;
+            ULONG Round;
+
+            /* Each round's stop has to be the last one, so let go of the start above first */
+            WSACleanup();
+
+            for (Round = 0; Round < 50; Round++)
+            {
+                WSADATA RoundData;
+
+                if (WSAStartup(MAKEWORD(2, 2), &RoundData) != 0)
+                {
+                    printf("round %lu could not start Winsock, error %d\n",
+                           Round, WSAGetLastError());
+                    ExitProcess(6);
+                }
+
+                Client = MakePair(&Peer);
+                if (Client == INVALID_SOCKET)
+                {
+                    WSACleanup();
+                    break;
+                }
+
+                ReceiveOnItsOwnThread(Peer);
+                Sleep(10);
+
+                SenderDelay = Round % 3;
+                Sender = CreateThread(NULL, 0, SendAfterADelay,
+                                      (LPVOID)(ULONG_PTR)Client, 0, NULL);
+
+                WSACleanup();
+
+                if (Sender)
+                {
+                    WaitForSingleObject(Sender, 10000);
+                    CloseHandle(Sender);
+                }
+                if (ReceiveThread)
+                {
+                    WaitForSingleObject(ReceiveThread, 10000);
+                    CloseHandle(ReceiveThread);
+                    ReceiveThread = NULL;
+                }
+            }
+
+            return;
+        }
+
         case 6: /* four of them at once, which is what the close tests do */
             for (Index = 0; Index < 4; Index++)
             {
@@ -338,6 +403,7 @@ static PCSTR CaseNames[] =
     "a thread waiting inside a receive when Winsock is shut down",
     "the same, with the receive ended first",
     "a receive that comes back after the shutdown and finishes it",
+    "fifty rounds of a receive coming back at the moment of the shutdown",
 };
 
 START_TEST(WSACleanupHeap)
