@@ -70,6 +70,15 @@ typedef struct _WFP_EVENT
     NTSTATUS AssociateZeroStatus;
     NTSTATUS AssociateNoDeleteStatus;
     ULONG InjectionState;
+    /* the two calls the stack has nothing behind: the virtual-interface tunnel of this packet and
+       reassembling a forwarded fragment group. TunnelInfoZeroed records that the getter
+       wrote the empty record, and ReassembleUntouched that the rejected reassembly did NOT write
+       the out pointer. Both are what Windows does. */
+    NTSTATUS TunnelInfoStatus;
+    NTSTATUS TunnelInfoNullStatus;
+    UINT32 TunnelInfoZeroed;
+    NTSTATUS ReassembleStatus;
+    UINT32 ReassembleUntouched;
     UINT32 InterfaceIndex;
     UINT32 SubInterfaceIndex;
     BOOLEAN ValuesValid;
@@ -488,8 +497,19 @@ DatagramClassify(
     UINT32 Direction, Local, Remote;
     UINT16 RemotePort;
     ULONG Length = 0, Skip;
+    IPSEC_VIRTUAL_IF_TUNNEL_INFO0 TunnelInfo;
+    NTSTATUS TunnelInfoStatus, TunnelInfoNullStatus;
+    NTSTATUS ReassembleStatus = STATUS_UNSUCCESSFUL;
+    PNET_BUFFER_LIST Reassembled = (PNET_BUFFER_LIST)(ULONG_PTR)-1;
 
     UNREFERENCED_PARAMETER(ClassifyContext);
+
+    /* ones first, so zeros coming back are proof the call wrote the empty record */
+    RtlFillMemory(&TunnelInfo, sizeof(TunnelInfo), 0xFF);
+    TunnelInfoStatus = FwpsVirtualIfTunnelInfoGet0(Metadata, &TunnelInfo);
+    /* Safe HERE and nowhere else: this stack validates the pointer. The platform does not, and
+       bugchecks on it, so this call must never be made in a run against Windows. */
+    TunnelInfoNullStatus = FwpsVirtualIfTunnelInfoGet0(Metadata, NULL);
 
     Direction = Values->incomingValue[FWPS_FIELD_DATAGRAM_DATA_V4_DIRECTION].value.uint32;
     Local = Values->incomingValue[FWPS_FIELD_DATAGRAM_DATA_V4_IP_LOCAL_ADDRESS].value.uint32;
@@ -500,6 +520,12 @@ DatagramClassify(
     if (NetBufferList != NULL)
     {
         State = FwpsQueryPacketInjectionState0(InjectionHandle, NetBufferList, NULL);
+        ReassembleStatus = FwpsReassembleForwardFragmentGroup0(AF_INET,
+                                                               NetBufferList,
+                                                               NULL,
+                                                               0,
+                                                               0,
+                                                               &Reassembled);
         NetBuffer = NET_BUFFER_LIST_FIRST_NB(NetBufferList);
         Length = min(NET_BUFFER_DATA_LENGTH(NetBuffer), sizeof(Storage));
         Data = Length != 0 ? NdisGetDataBuffer(NetBuffer, Length, Storage, 1, 0) : NULL;
@@ -515,6 +541,12 @@ DatagramClassify(
         Event->Protocol = Values->incomingValue[FWPS_FIELD_DATAGRAM_DATA_V4_IP_PROTOCOL].value.uint8;
         Event->Flags = Values->incomingValue[FWPS_FIELD_DATAGRAM_DATA_V4_FLAGS].value.uint32;
         Event->InjectionState = State;
+        Event->ReassembleStatus = ReassembleStatus;
+        Event->ReassembleUntouched = (Reassembled == (PNET_BUFFER_LIST)(ULONG_PTR)-1);
+        Event->TunnelInfoStatus = TunnelInfoStatus;
+        Event->TunnelInfoNullStatus = TunnelInfoNullStatus;
+        Event->TunnelInfoZeroed = (TunnelInfo.virtualIfTunnelId == 0 &&
+                                   TunnelInfo.trafficSelectorId == 0);
         Event->InterfaceIndex = Values->incomingValue[FWPS_FIELD_DATAGRAM_DATA_V4_INTERFACE_INDEX].value.uint32;
         Event->SubInterfaceIndex = Values->incomingValue[FWPS_FIELD_DATAGRAM_DATA_V4_SUB_INTERFACE_INDEX].value.uint32;
         Event->ValuesValid = IsType(Values, FWPS_FIELD_DATAGRAM_DATA_V4_IP_PROTOCOL, FWP_UINT8) &&
@@ -1004,6 +1036,25 @@ CheckDatagram(
 
     ok(Event->FlowContext == 0x1000ULL + ContextPort, "%s[%ld]: flow context %I64x\n", Phase, Index, Event->FlowContext);
     ok(Event->InjectionState == InjectionState, "%s[%ld]: injection state %lu\n", Phase, Index, Event->InjectionState);
+    /* Two calls the stack has nothing behind: there is no IPsec, so a packet has no
+       virtual-interface tunnel to report, and nothing classifies at the forward layers, so no
+       callout is ever handed a fragment group. What Windows 11 26100 reports for each was measured
+       and NEITHER is a refusal: the getter succeeds and writes an empty record, and the
+       reassembly rejects its arguments and leaves the out pointer alone. These pin the measured
+       answers. */
+    ok_eq_hex(Event->TunnelInfoStatus, STATUS_SUCCESS);
+    ok(Event->TunnelInfoZeroed, "%s[%ld]: the tunnel record was not the empty one\n",
+       Phase, Index);
+    /* Reported and not asserted, the way this suite reports the multicast authorisation
+       difference: refusing a NULL record is OURS, not the behaviour of the platform, which does
+       not validate the pointer and bugchecks instead. Asserting it would pin our own answer as if
+       it were the platform. A run against the platform must not make this call at all. */
+    trace("DIVERGENCE tunnel info with a NULL record: this stack %08lx, Windows 11 26100 "
+          "bugchecks 0xD1\n", Event->TunnelInfoNullStatus);
+
+    ok_eq_hex(Event->ReassembleStatus, STATUS_FWP_INVALID_PARAMETER);
+    ok(Event->ReassembleUntouched, "%s[%ld]: the out pointer was written on a rejected call\n",
+       Phase, Index);
     if (FlowEvent >= 0)
     {
         ok(Event->FlowHandle == Events[FlowEvent].FlowHandle && Event->EndpointHandle == Events[FlowEvent].EndpointHandle,
