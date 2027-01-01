@@ -10,10 +10,12 @@
 
 extern void func_advfirewall(void);
 extern void func_commands(void);
+extern void func_interface_ip(void);
 
 const struct test winetest_testlist[] =
 {
     { "advfirewall", func_advfirewall },
     { "commands", func_commands },
+    { "interface_ip", func_interface_ip },
     { 0, 0 }
 };
