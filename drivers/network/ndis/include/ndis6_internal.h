@@ -292,6 +292,20 @@ typedef struct _NDIS6_ADAPTER_EXT
     struct _DMA_ADAPTER*            DmaAdapter;
     ULONG                           NumberOfMapRegisters;
 
+    /* What the DMA adapter above was actually built with. NdisMRegisterScatterGatherDma
+     * is not always the first caller to need a DMA adapter, so it can be handed one that
+     * an earlier lazy caller created from invented parameters. Recording the real values
+     * is what lets the registration tell whether the adapter it found matches the
+     * description the miniport registered; without them NDIS cannot know, and used to
+     * keep whatever the first caller happened to ask for. */
+    BOOLEAN                         DmaAdapter64Bit;
+    ULONG                           DmaAdapterMaximumLength;
+
+    /* Outstanding NdisMAllocateSharedMemory buffers. A common buffer must be released
+     * through the same DMA adapter that allocated it, so the adapter may only be torn
+     * down and rebuilt while this is zero. */
+    LONG                            SharedMemoryCount;
+
     /* A3: SG DMA description the driver passed via
      * NdisMRegisterScatterGatherDma. We need ProcessSGListHandler +
      * MaximumPhysicalMapping saved so NdisMAllocateNetBufferSGList
@@ -715,7 +729,9 @@ Ndis6RestartDriverStackLocked(
 NDIS_STATUS
 Ndis6IoInitDmaAdapter(
     _In_ PNDIS6_ADAPTER_EXT     Ext,
-    _In_ PDEVICE_OBJECT         Pdo);
+    _In_ PDEVICE_OBJECT         Pdo,
+    _In_ BOOLEAN                Allow64BitAddresses,
+    _In_ ULONG                  MaximumLength);
 
 VOID
 Ndis6IoFreeDmaAdapter(

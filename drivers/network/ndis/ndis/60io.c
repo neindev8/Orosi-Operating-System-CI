@@ -168,7 +168,9 @@ Ndis6MDeregisterIoPortRange(
 NDIS_STATUS
 Ndis6IoInitDmaAdapter(
     _In_ PNDIS6_ADAPTER_EXT Ext,
-    _In_ PDEVICE_OBJECT     Pdo)
+    _In_ PDEVICE_OBJECT     Pdo,
+    _In_ BOOLEAN            Allow64BitAddresses,
+    _In_ ULONG              MaximumLength)
 {
     DEVICE_DESCRIPTION desc;
     PDMA_ADAPTER       dmaAdapter;
@@ -185,11 +187,17 @@ Ndis6IoInitDmaAdapter(
     desc.Master           = TRUE;
     desc.ScatterGather    = TRUE;
     desc.Dma32BitAddresses = TRUE;
-    desc.Dma64BitAddresses = TRUE;
+    /* This used to be hard-coded TRUE, which tells the HAL the device can reach any
+     * physical address and so no bounce buffering is needed. A miniport that registers
+     * scatter-gather DMA without NDIS_SG_DMA_64_BIT_ADDRESS is telling us the opposite,
+     * and three in-tree miniports (rtl8139, pcnet, dc21x4) do exactly that. On a machine
+     * whose RAM all sits below 4 GB the lie is invisible; above that the device is handed
+     * descriptor rings and shared buffers it cannot address, and goes quiet. */
+    desc.Dma64BitAddresses = Allow64BitAddresses;
     desc.InterfaceType    = PCIBus;
     desc.DmaWidth         = Width32Bits;
     desc.DmaSpeed         = Compatible;
-    desc.MaximumLength    = MAXULONG;
+    desc.MaximumLength    = MaximumLength;
 
     dmaAdapter = IoGetDmaAdapter(Pdo, &desc, &numMapRegs);
     if (dmaAdapter == NULL)
@@ -198,8 +206,10 @@ Ndis6IoInitDmaAdapter(
         return NDIS_STATUS_RESOURCES;
     }
 
-    Ext->DmaAdapter           = dmaAdapter;
-    Ext->NumberOfMapRegisters = numMapRegs;
+    Ext->DmaAdapter              = dmaAdapter;
+    Ext->NumberOfMapRegisters    = numMapRegs;
+    Ext->DmaAdapter64Bit         = Allow64BitAddresses;
+    Ext->DmaAdapterMaximumLength = MaximumLength;
     return NDIS_STATUS_SUCCESS;
 }
 
@@ -211,9 +221,14 @@ Ndis6MGetDmaAlignment(
     PNDIS6_ADAPTER_EXT Ext = Ndis6IoExtFromHandle(MiniportAdapterHandle);
 
     /* Miniports may ask this during InitializeEx, before registering SG DMA.
-     * NDIS 6 keeps its DMA adapter in Ext, not the legacy miniport block. */
+     * NDIS 6 keeps its DMA adapter in Ext, not the legacy miniport block.
+     *
+     * NDIS_SG_DMA_64_BIT_ADDRESS is not known yet here, so the adapter is built on the
+     * SAFE side: 32-bit only. Narrowing an adapter later is the dangerous direction,
+     * because buffers already handed out may be unreachable; starting narrow and
+     * widening at registration costs a 64-bit device nothing but placement. */
     if (Ext == NULL ||
-        Ndis6IoInitDmaAdapter(Ext, Ext->PhysicalDeviceObject) != NDIS_STATUS_SUCCESS)
+        Ndis6IoInitDmaAdapter(Ext, Ext->PhysicalDeviceObject, FALSE, MAXULONG) != NDIS_STATUS_SUCCESS)
     {
         return KeGetRecommendedSharedDataAlignment();
     }
@@ -241,6 +256,8 @@ NdisMRegisterScatterGatherDma(
 {
     PNDIS6_ADAPTER_EXT Ext;
     NDIS_STATUS Status;
+    BOOLEAN Allow64Bit;
+    ULONG MaximumLength;
 
     if (NdisMiniportDmaHandle == NULL || DmaDescription == NULL)
         return NDIS_STATUS_INVALID_PARAMETER;
@@ -249,7 +266,41 @@ NdisMRegisterScatterGatherDma(
     if (Ext == NULL)
         return NDIS_STATUS_INVALID_PARAMETER;
 
-    Status = Ndis6IoInitDmaAdapter(Ext, Ext->PhysicalDeviceObject);
+    /* What the miniport is actually asking for. This is the call that defines the
+     * adapter on Windows: the flags say how wide the device can address, and
+     * MaximumPhysicalMapping bounds one transfer. Both used to be dropped on the floor
+     * here - the adapter was whatever the first lazy caller built - so a miniport that
+     * registered 32-bit DMA still got buffers anywhere in physical memory. */
+    Allow64Bit = (DmaDescription->Flags & NDIS_SG_DMA_64_BIT_ADDRESS) != 0;
+    MaximumLength = (DmaDescription->MaximumPhysicalMapping != 0)
+                        ? DmaDescription->MaximumPhysicalMapping
+                        : MAXULONG;
+
+    if (Ext->DmaAdapter != NULL &&
+        (Ext->DmaAdapter64Bit != Allow64Bit || Ext->DmaAdapterMaximumLength != MaximumLength))
+    {
+        /* An adapter already exists and does not match. It may only be rebuilt while no
+         * shared memory is outstanding: a common buffer has to be freed through the
+         * adapter that allocated it, so tearing one down underneath live buffers would
+         * trade a placement bug for a teardown bug. When buffers are outstanding the
+         * existing adapter is kept - it is the conservative 32-bit one, so this is safe,
+         * only less than ideal for a 64-bit capable device - and the mismatch is logged
+         * rather than hidden. */
+        if (Ext->SharedMemoryCount == 0)
+        {
+            Ndis6IoFreeDmaAdapter(Ext);
+        }
+        else
+        {
+            DbgPrint("NDIS6: SG DMA registration (64bit=%u max=%lu) does not match the DMA "
+                     "adapter already built (64bit=%u max=%lu) and %ld shared buffer(s) are "
+                     "outstanding; keeping the existing adapter\n",
+                     Allow64Bit, MaximumLength, Ext->DmaAdapter64Bit,
+                     Ext->DmaAdapterMaximumLength, Ext->SharedMemoryCount);
+        }
+    }
+
+    Status = Ndis6IoInitDmaAdapter(Ext, Ext->PhysicalDeviceObject, Allow64Bit, MaximumLength);
     if (Status != NDIS_STATUS_SUCCESS)
         return Status;
 
@@ -810,20 +861,26 @@ Ndis6MAllocateSharedMemory(
      * here. The PDO must already have been recorded by AddDevice. */
     if (Ext->DmaAdapter == NULL)
     {
-        if (Ndis6IoInitDmaAdapter(Ext, Ext->PhysicalDeviceObject) != NDIS_STATUS_SUCCESS)
+        /* Built 32-bit only, for the reason given in Ndis6MGetDmaAlignment: the SG DMA
+         * description is not known yet, and only the narrow side is safe to assume. */
+        if (Ndis6IoInitDmaAdapter(Ext, Ext->PhysicalDeviceObject, FALSE, MAXULONG) != NDIS_STATUS_SUCCESS)
             return;
     }
 
-    UNREFERENCED_PARAMETER(Cached);
-
+    /* Cached used to be dropped (UNREFERENCED_PARAMETER) and FALSE passed unconditionally,
+     * so a miniport asking for a cached buffer silently got an uncached one. Note that
+     * Ndis6MFreeSharedMemory has to pass the same value back: the HAL uses CacheEnabled to
+     * decide how the mapping is torn down, so honouring it in only one of the pair would
+     * be worse than honouring it in neither. */
     va = Ext->DmaAdapter->DmaOperations->AllocateCommonBuffer(
-        Ext->DmaAdapter, Length, &pa, FALSE);
+        Ext->DmaAdapter, Length, &pa, Cached);
     if (va == NULL)
     {
         DbgPrint("NDIS6: NdisMAllocateSharedMemory of %lu bytes failed\n", Length);
         return;
     }
 
+    InterlockedIncrement(&Ext->SharedMemoryCount);
     *VirtualAddress = va;
     *PhysicalAddress = pa;
 }
@@ -839,14 +896,14 @@ Ndis6MFreeSharedMemory(
 {
     PNDIS6_ADAPTER_EXT Ext;
 
-    UNREFERENCED_PARAMETER(Cached);
-
     Ext = Ndis6IoExtFromHandle(MiniportAdapterHandle);
     if (Ext == NULL || Ext->DmaAdapter == NULL || VirtualAddress == NULL)
         return;
 
+    /* Same Cached the allocation used - see Ndis6MAllocateSharedMemory. */
     Ext->DmaAdapter->DmaOperations->FreeCommonBuffer(
-        Ext->DmaAdapter, Length, PhysicalAddress, VirtualAddress, FALSE);
+        Ext->DmaAdapter, Length, PhysicalAddress, VirtualAddress, Cached);
+    InterlockedDecrement(&Ext->SharedMemoryCount);
 }
 
 /* ============================================================================
