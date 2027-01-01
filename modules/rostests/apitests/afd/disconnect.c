@@ -345,6 +345,42 @@ ShutdownTheConnection(SOCKET Socket, ULONG DisconnectType)
    a stall. RECV_TIMED_OUT is deliberately not a value any assertion accepts. */
 #define RECV_TIMED_OUT (-3)
 
+/* An assertion about an ERROR must not be gated on select. Measured on Windows
+   11 26100 (j138): after a receive-direction shutdown over an empty buffer the
+   socket is NOT readable - select with a 2 s timeout returns 0, three times out
+   of three, and WSAPoll reports revents 0x10, write-normal alone, exactly what
+   it reported before the shutdown. So a select-bounded receive times out and
+   never reaches the error it exists to ask about. A non-blocking receive is
+   bounded by construction and answers directly: the refusal if there is one,
+   WSAEWOULDBLOCK if the call would have waited, the count if data is there.
+   The controls in that measurement are what make it specific rather than a
+   quiet socket - a send-direction shutdown gives WSAEWOULDBLOCK, and a peer FIN
+   does make the socket readable, 0x12, with a receive of zero. */
+static int
+RecvNonBlocking(SOCKET Socket, char *Buffer, int Length, int *Error)
+{
+    ULONG NonBlocking = 1;
+    int Result;
+
+    if (ioctlsocket(Socket, FIONBIO, &NonBlocking) == SOCKET_ERROR)
+    {
+        *Error = WSAGetLastError();
+        trace("could not make the socket non-blocking, error %d\n", *Error);
+        return SOCKET_ERROR;
+    }
+
+    SetLastError(0xdeadbeef);
+    Result = recv(Socket, Buffer, Length, 0);
+    *Error = (Result == SOCKET_ERROR) ? WSAGetLastError() : 0;
+
+    /* Restore it before anything else looks at the socket. The result is
+       already captured, so a failure to restore cannot change the answer. */
+    NonBlocking = 0;
+    ioctlsocket(Socket, FIONBIO, &NonBlocking);
+
+    return Result;
+}
+
 static int
 RecvWithin(SOCKET Socket, char *Buffer, int Length, ULONG Milliseconds, int *Error)
 {
@@ -505,7 +541,7 @@ TestShutdownBothLeavesParkedReceive(void)
        rather than an abort. That distinction is the point: the same socket owes
        one answer to a call that was already waiting and a different one to a
        call that arrives later. */
-    Result = RecvWithin(Client, Buffer, sizeof(Buffer), 2000, &Error);
+    Result = RecvNonBlocking(Client, Buffer, sizeof(Buffer), &Error);
     trace("a receive issued after the shutdown returned %d, error %d\n", Result, Error);
     ok(Result == SOCKET_ERROR && Error == WSAESHUTDOWN,
        "a receive issued after the shutdown returned %d error %d, expected WSAESHUTDOWN\n",
