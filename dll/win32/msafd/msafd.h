@@ -555,6 +555,30 @@ MsafdReturnWithErrno(
     }
 }
 
+/* A cancelled request is reported differently depending on how the call was made: a blocking call
+ * is told its wait was interrupted, an overlapped one that its operation was aborted. The status
+ * is STATUS_CANCELLED for both, so the two can only be told apart where the shape of the call is
+ * still known, which is here and not in the status translation. */
+FORCEINLINE
+DWORD
+MsafdReturnCancellable(
+    _In_ NTSTATUS Status,
+    _In_opt_ LPVOID Overlapped,
+    _Out_opt_ LPINT Errno,
+    _In_ DWORD Received,
+    _Out_opt_ LPDWORD ReturnedBytes)
+{
+    if (Status == STATUS_CANCELLED && Overlapped == NULL)
+    {
+        if (Errno)
+            *Errno = WSAEINTR;
+
+        return SOCKET_ERROR;
+    }
+
+    return MsafdReturnWithErrno(Status, Errno, Received, ReturnedBytes);
+}
+
 VOID
 MsafdWaitForAlert(
     _In_ HANDLE hObject);
