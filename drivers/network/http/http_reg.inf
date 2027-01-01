@@ -1,0 +1,6 @@
+[AddReg]
+HKLM,"SYSTEM\CurrentControlSet\Services\HTTP","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\HTTP","ImagePath",0x00020000,"system32\drivers\http.sys"
+HKLM,"SYSTEM\CurrentControlSet\Services\HTTP","Start",0x00010001,0x00000003
+HKLM,"SYSTEM\CurrentControlSet\Services\HTTP","Type",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\HTTP","DependOnService",0x00010000,"Netio"

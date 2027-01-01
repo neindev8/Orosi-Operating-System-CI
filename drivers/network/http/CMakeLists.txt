@@ -1,0 +1,6 @@
+add_library(http MODULE http.c)
+set_module_type(http kernelmodedriver)
+target_link_libraries(http wdmsec uuid)
+add_importlibs(http ntoskrnl netio hal)
+add_cd_file(TARGET http DESTINATION reactos/system32/drivers FOR all)
+add_registry_inf(http_reg.inf)

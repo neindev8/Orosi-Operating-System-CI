@@ -1,0 +1,16 @@
+/*
+ * PROJECT:     LiberNT HTTP Server
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Anonymous request queue operations
+ * COPYRIGHT:   Copyright 2027 LeewayOpenSoftware
+ */
+#pragma once
+
+#define HTTP_QUEUE_DEVICE L"\\Device\\OrosiHttpQueue"
+#define HTTP_QUEUE_LINK L"\\DosDevices\\OrosiHttpQueue"
+#define HTTP_QUEUE_PATH L"\\\\.\\OrosiHttpQueue"
+#define IOCTL_HTTP_QUEUE_CHECK CTL_CODE(FILE_DEVICE_NETWORK, 0x940, METHOD_BUFFERED, FILE_READ_ACCESS)
+#define IOCTL_HTTP_QUEUE_SHUTDOWN CTL_CODE(FILE_DEVICE_NETWORK, 0x941, METHOD_BUFFERED, FILE_WRITE_ACCESS)
+#define IOCTL_HTTP_QUEUE_RECEIVE CTL_CODE(FILE_DEVICE_NETWORK, 0x942, METHOD_OUT_DIRECT, FILE_READ_ACCESS)
+#define HTTP_QUEUE_SIGNATURE 0x51505448
+#define HTTP_QUEUE_MAX_RECEIVE 65536

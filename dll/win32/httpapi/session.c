@@ -7,6 +7,9 @@
 
 #include <http.h>
 #include <windows.h>
+#include <winsvc.h>
+#include <winioctl.h>
+#include <drivers/http/httpqueue.h>
 
 #define HTTP_MAX_OBJECTS 4096
 
@@ -173,4 +176,135 @@ ULONG WINAPI
 HttpCloseUrlGroup(HTTP_URL_GROUP_ID Id)
 {
     return HttpCloseObject(Id, TRUE);
+}
+
+static ULONG
+HttpOpenQueue(HANDLE *Handle)
+{
+    HANDLE Queue;
+    SC_HANDLE Manager, Service;
+    DWORD Error;
+
+    Queue = CreateFileW(HTTP_QUEUE_PATH, GENERIC_READ | GENERIC_WRITE,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+    if (Queue == INVALID_HANDLE_VALUE)
+    {
+        Error = GetLastError();
+        if (Error != ERROR_FILE_NOT_FOUND && Error != ERROR_PATH_NOT_FOUND)
+            return Error;
+        Manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+        if (!Manager)
+            return GetLastError();
+        Service = OpenServiceW(Manager, L"HTTP", SERVICE_START);
+        Error = Service ? ERROR_SUCCESS : GetLastError();
+        CloseServiceHandle(Manager);
+        if (!Service)
+            return Error;
+        if (!StartServiceW(Service, 0, NULL))
+            Error = GetLastError();
+        CloseServiceHandle(Service);
+        if (Error && Error != ERROR_SERVICE_ALREADY_RUNNING)
+            return Error;
+        Queue = CreateFileW(HTTP_QUEUE_PATH, GENERIC_READ | GENERIC_WRITE,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+        if (Queue == INVALID_HANDLE_VALUE)
+            return GetLastError();
+    }
+    *Handle = Queue;
+    return ERROR_SUCCESS;
+}
+
+ULONG WINAPI
+HttpCreateRequestQueue(HTTPAPI_VERSION Version, const WCHAR *Name, SECURITY_ATTRIBUTES *Attributes,
+                       ULONG Flags, HANDLE *Handle)
+{
+    BOOL Ready;
+
+    if (!Handle)
+        return ERROR_INVALID_PARAMETER;
+    *Handle = NULL;
+    AcquireSRWLockShared(&HttpLock);
+    Ready = ServerReferences != 0;
+    ReleaseSRWLockShared(&HttpLock);
+    if (!Ready)
+        return ERROR_DLL_INIT_FAILED;
+    if (!HttpValidVersion(Version))
+        return ERROR_REVISION_MISMATCH;
+    if ((Flags & ~(HTTP_CREATE_REQUEST_QUEUE_FLAG_OPEN_EXISTING | HTTP_CREATE_REQUEST_QUEUE_FLAG_CONTROLLER)) ||
+        (Flags && (!Name || !*Name)))
+        return ERROR_INVALID_PARAMETER;
+    if (Name || Attributes || Flags)
+        return ERROR_NOT_SUPPORTED;
+    return HttpOpenQueue(Handle);
+}
+
+ULONG WINAPI
+HttpCreateHttpHandle(PHANDLE Handle, ULONG Reserved)
+{
+    HTTPAPI_VERSION Version = HTTPAPI_VERSION_1;
+
+    if (Reserved)
+        return ERROR_INVALID_PARAMETER;
+    return HttpCreateRequestQueue(Version, NULL, NULL, 0, Handle);
+}
+
+static ULONG
+HttpQueueControl(HANDLE Queue, DWORD Code)
+{
+    OVERLAPPED Overlapped = {0};
+    DWORD Signature = 0, Bytes = 0, Error = ERROR_SUCCESS;
+    HANDLE Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+
+    if (!Event)
+        return GetLastError();
+    Overlapped.hEvent = (HANDLE)((ULONG_PTR)Event | 1);
+    if (!DeviceIoControl(Queue, Code, NULL, 0, &Signature, sizeof(Signature), &Bytes, &Overlapped))
+    {
+        Error = GetLastError();
+        if (Error == ERROR_IO_PENDING)
+            Error = GetOverlappedResult(Queue, &Overlapped, &Bytes, TRUE) ? ERROR_SUCCESS : GetLastError();
+    }
+    CloseHandle(Event);
+    if (!Error && Code == IOCTL_HTTP_QUEUE_CHECK &&
+        (Bytes != sizeof(Signature) || Signature != HTTP_QUEUE_SIGNATURE))
+        return ERROR_INVALID_HANDLE;
+    return Error;
+}
+
+ULONG WINAPI
+HttpShutdownRequestQueue(HANDLE Queue)
+{
+    ULONG Error = HttpQueueControl(Queue, IOCTL_HTTP_QUEUE_CHECK);
+    return Error ? Error : HttpQueueControl(Queue, IOCTL_HTTP_QUEUE_SHUTDOWN);
+}
+
+ULONG WINAPI
+HttpCloseRequestQueue(HANDLE Queue)
+{
+    ULONG Error = HttpQueueControl(Queue, IOCTL_HTTP_QUEUE_CHECK);
+
+    if (Error)
+        return Error;
+    return CloseHandle(Queue) ? ERROR_SUCCESS : GetLastError();
+}
+
+ULONG WINAPI
+HttpReceiveHttpRequest(HANDLE Queue, HTTP_REQUEST_ID Id, ULONG Flags, HTTP_REQUEST *Request,
+                       ULONG Size, ULONG *Returned, OVERLAPPED *Overlapped)
+{
+    DWORD Bytes = 0;
+    ULONG Error;
+
+    if (!Request || Size < sizeof(HTTP_REQUEST_V1))
+        return ERROR_INVALID_PARAMETER;
+    if (Id || Flags || !Overlapped || Size > HTTP_QUEUE_MAX_RECEIVE)
+        return ERROR_NOT_SUPPORTED;
+    Error = HttpQueueControl(Queue, IOCTL_HTTP_QUEUE_CHECK);
+    if (Error)
+        return Error;
+    if (!DeviceIoControl(Queue, IOCTL_HTTP_QUEUE_RECEIVE, NULL, 0, Request, Size, &Bytes, Overlapped))
+        return GetLastError();
+    if (Returned)
+        *Returned = Bytes;
+    return ERROR_SUCCESS;
 }
