@@ -448,6 +448,25 @@ HttpRemoveUrlFromUrlGroup(HTTP_URL_GROUP_ID Id, PCWSTR Url, ULONG Flags)
 }
 
 ULONG WINAPI
+HttpCancelHttpRequest(HANDLE Queue, HTTP_REQUEST_ID Id, OVERLAPPED *Overlapped)
+{
+    DWORD Bytes;
+    ULONG Error;
+
+    if (!Id)
+        return ERROR_INVALID_PARAMETER;
+    Error = HttpQueueControl(Queue, IOCTL_HTTP_QUEUE_CHECK);
+    if (Error)
+        return Error;
+    if (!Overlapped)
+        return HttpControlSync(Queue, IOCTL_HTTP_CANCEL_REQUEST, &Id, sizeof(Id), NULL, 0, NULL);
+    if (!DeviceIoControl(Queue, IOCTL_HTTP_CANCEL_REQUEST, &Id, sizeof(Id),
+                         NULL, 0, &Bytes, Overlapped))
+        return GetLastError();
+    return ERROR_SUCCESS;
+}
+
+ULONG WINAPI
 HttpAddUrl(HANDLE Queue, PCWSTR Url, PVOID Reserved)
 {
     if (Reserved)

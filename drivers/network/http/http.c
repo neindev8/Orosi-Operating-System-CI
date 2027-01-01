@@ -352,7 +352,7 @@ HttpServe(HTTP_QUEUE *Queue, PWSK_SOCKET Socket, SOCKADDR_IN *Addresses, PCSTR H
     HttpWait(Queue, &Queue->Replied, 10);
     KeAcquireSpinLock(&Queue->Lock, &Level);
     Queue->Id = 0;
-    Reply = KeReadStateEvent(&Queue->Replied) != 0;
+    Reply = KeReadStateEvent(&Queue->Replied) != 0 && Queue->ReplySize != 0;
     KeReleaseSpinLock(&Queue->Lock, Level);
     if (!Reply)
         return;
@@ -430,6 +430,21 @@ HttpControl(HTTP_QUEUE *Queue, ULONG Code, PVOID Buffer, ULONG Size)
     KeWaitForSingleObject(&Queue->Control, Executive, KernelMode, FALSE, NULL);
     if (Queue->Shutdown)
         Status = STATUS_CANCELLED;
+    else if (Code == IOCTL_HTTP_CANCEL_REQUEST)
+    {
+        if (Size == sizeof(ULONGLONG) && *(ULONGLONG *)Buffer)
+        {
+            KeAcquireSpinLock(&Queue->Lock, &Level);
+            if (*(ULONGLONG *)Buffer == Queue->Id)
+            {
+                Queue->Id = 0;
+                Queue->ReplySize = 0;
+                KeSetEvent(&Queue->Replied, IO_NO_INCREMENT, FALSE);
+                Status = STATUS_SUCCESS;
+            }
+            KeReleaseSpinLock(&Queue->Lock, Level);
+        }
+    }
     else if (Code == IOCTL_HTTP_REPLY)
     {
         if (Size > FIELD_OFFSET(HTTP_REPLY, Data) && Size <= sizeof(*Reply) && Reply->RequestId)
@@ -574,6 +589,7 @@ HttpDispatch(PDEVICE_OBJECT Device, PIRP Irp)
 
             case IOCTL_HTTP_LISTEN:
             case IOCTL_HTTP_UNLISTEN:
+            case IOCTL_HTTP_CANCEL_REQUEST:
             case IOCTL_HTTP_REPLY:
                 Status = HttpControl(Queue, Stack->Parameters.DeviceIoControl.IoControlCode,
                                      Irp->AssociatedIrp.SystemBuffer,

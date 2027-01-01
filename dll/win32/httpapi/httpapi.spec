@@ -51,3 +51,4 @@
 @ stdcall HttpTerminate(long ptr)
 @ stub HttpWaitForDemandStart
 @ stub HttpWaitForDisconnect
+@ stdcall HttpCancelHttpRequest(ptr int64 ptr)
