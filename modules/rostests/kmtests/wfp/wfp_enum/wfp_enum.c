@@ -1,8 +1,9 @@
 /*
  * PROJECT:     LiberNT kernel-mode tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Windows Filtering Platform management enumeration test (FwpmSubLayerGetByKey0,
- *              FwpmSubLayer/Callout/Filter*EnumHandle0 and *Enum0), kernel side
+ * PURPOSE:     Windows Filtering Platform management enumeration test (FwpmProvider/SubLayer
+ *              GetByKey0, FwpmProvider/SubLayer/Callout/Filter*EnumHandle0 and *Enum0),
+ *              kernel side
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -123,6 +124,10 @@ AddObjects(
     RtlZeroMemory(&Provider, sizeof(Provider));
     Provider.providerKey = WFPENUM_PROVIDER;
     Provider.displayData.name = L"WfpEnum provider";
+    Provider.displayData.description = L"the one the other objects point at";
+    Provider.providerData.size = sizeof(Data);
+    Provider.providerData.data = Data;
+    Provider.serviceName = L"WfpEnumSvc";
     Status = FwpmProviderAdd0(Engine, &Provider, NULL);
     ok_eq_hex(Status, STATUS_SUCCESS);
 
@@ -207,6 +212,108 @@ AddObjects(
     Status = FwpmFilterAdd0(Engine, &Filter, NULL, NULL);
     ok_eq_hex(Status, STATUS_SUCCESS);
     return Status;
+}
+
+static
+VOID
+TestProviderGet(
+    _In_ HANDLE Engine)
+{
+    FWPM_PROVIDER0 *Provider = NULL;
+    NTSTATUS Status;
+
+    Status = FwpmProviderGetByKey0(Engine, &WFPENUM_PROVIDER, &Provider);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (Provider != NULL)
+    {
+        ok(IsEqualGUID(&Provider->providerKey, &WFPENUM_PROVIDER), "wrong provider key\n");
+        ok(SameString(Provider->displayData.name, L"WfpEnum provider"),
+           "name %S\n", Provider->displayData.name);
+        ok(SameString(Provider->displayData.description, L"the one the other objects point at"),
+           "description %S\n", Provider->displayData.description);
+        ok(SameString(Provider->serviceName, L"WfpEnumSvc"), "serviceName %S\n", Provider->serviceName);
+        ok_eq_ulong(Provider->providerData.size, 4UL);
+        ok(Provider->providerData.data != NULL && !memcmp(Provider->providerData.data, "abcd", 4),
+           "wrong provider data\n");
+        ok_eq_ulong(Provider->flags, 0UL);
+        FwpmFreeMemory0((PVOID *)&Provider);
+        ok(Provider == NULL, "not cleared\n");
+    }
+
+    Provider = (PVOID)1;
+    Status = FwpmProviderGetByKey0(Engine, &WFPENUM_UNKNOWN, &Provider);
+    ok_eq_hex(Status, STATUS_FWP_PROVIDER_NOT_FOUND);
+    ok(Provider == NULL, "output not cleared: %p\n", Provider);
+    Status = FwpmProviderGetByKey0(Engine, NULL, &Provider);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+    Status = FwpmProviderGetByKey0(Engine, &WFPENUM_PROVIDER, NULL);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+}
+
+/* Several at a time, unlike the sublayers above: a batch must not lose or repeat one. */
+static
+VOID
+TestProviderEnum(
+    _In_ HANDLE Engine)
+{
+    const GUID *Keys[3] = { &WFPENUM_PROVIDER, NULL, NULL };
+    FWPM_PROVIDER_ENUM_TEMPLATE0 Template;
+    FWPM_PROVIDER0 **Entries;
+    HANDLE Enum = NULL;
+    UINT32 Returned, Index;
+    NTSTATUS Status;
+    SEEN Seen;
+
+    RtlZeroMemory(&Seen, sizeof(Seen));
+    RtlZeroMemory(&Template, sizeof(Template));
+    /* The template holds one reserved field: given or not, every provider comes back. */
+    Status = FwpmProviderCreateEnumHandle0(Engine, &Template, &Enum);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        return;
+    }
+    for (Seen.Calls = 0; Seen.Calls < 1000; Seen.Calls++)
+    {
+        Entries = NULL;
+        Returned = 0xFFFF;
+        Status = FwpmProviderEnum0(Engine, Enum, 4, &Entries, &Returned);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (!NT_SUCCESS(Status) || Returned == 0)
+        {
+            ok(Returned == 0, "Returned %u\n", Returned);
+            break;
+        }
+        ok(Returned <= 4, "Returned %u for four asked\n", Returned);
+        for (Index = 0; Index < Returned; Index++)
+        {
+            ok(Entries != NULL && Entries[Index] != NULL &&
+               Entries[Index]->displayData.name != NULL, "no entry or name\n");
+            if (Entries == NULL || Entries[Index] == NULL)
+            {
+                continue;
+            }
+            CountKeys(&Seen, &Entries[Index]->providerKey, Keys);
+            if (IsEqualGUID(&Entries[Index]->providerKey, &WFPENUM_PROVIDER))
+            {
+                ok(SameString(Entries[Index]->displayData.name, L"WfpEnum provider"),
+                   "name %S\n", Entries[Index]->displayData.name);
+                ok(SameString(Entries[Index]->serviceName, L"WfpEnumSvc"),
+                   "serviceName %S\n", Entries[Index]->serviceName);
+            }
+        }
+        if (Entries != NULL)
+        {
+            FwpmFreeMemory0((PVOID *)&Entries);
+        }
+    }
+    /* Exactly once, however the batches fell. */
+    ok_eq_ulong(Seen.Ours[0], 1UL);
+
+    Status = FwpmProviderDestroyEnumHandle0(Engine, Enum);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = FwpmProviderDestroyEnumHandle0(Engine, Enum);
+    ok_eq_hex(Status, STATUS_INVALID_HANDLE);
 }
 
 static
@@ -727,6 +834,8 @@ RunTests(
 
     if (NT_SUCCESS(AddObjects(Engine)))
     {
+        TestProviderGet(Engine);
+        TestProviderEnum(Engine);
         TestSubLayerGet(Engine);
         TestSubLayerEnum(Engine);
         TestCalloutEnum(Engine, DeviceObject);
