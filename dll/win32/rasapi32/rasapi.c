@@ -189,24 +189,6 @@ DWORD WINAPI RasHangUpW(HRASCONN hrasconn)
 }
 
 /**************************************************************************
- *                 RasDeleteEntryA		[RASAPI32.7]
- */
-DWORD WINAPI RasDeleteEntryA(LPCSTR a, LPCSTR b)
-{
-	FIXME("(%s,%s),stub!\n",debugstr_a(a),debugstr_a(b));
-	return 0;
-}
-
-/**************************************************************************
- *                 RasDeleteEntryW		[RASAPI32.8]
- */
-DWORD WINAPI RasDeleteEntryW(LPCWSTR a, LPCWSTR b)
-{
-	FIXME("(%s,%s),stub!\n",debugstr_w(a),debugstr_w(b));
-	return 0;
-}
-
-/**************************************************************************
  *                 RasEnumAutodialAddressesA	[RASAPI32.14]
  */
 DWORD WINAPI RasEnumAutodialAddressesA(LPSTR *a, LPDWORD b, LPDWORD c)

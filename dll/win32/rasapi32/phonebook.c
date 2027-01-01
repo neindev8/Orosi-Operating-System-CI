@@ -181,8 +181,8 @@ RasEnumEntriesA(LPCSTR Reserved, LPCSTR Path, LPRASENTRYNAMEA Buffer, LPDWORD By
     return EnumEntries(Path ? Wide : NULL, Buffer, Bytes, Count, TRUE);
 }
 
-DWORD WINAPI
-RasValidateEntryNameW(LPCWSTR Path, LPCWSTR Entry)
+static DWORD
+CheckEntry(LPCWSTR Path, LPCWSTR Entry, BOOL Delete)
 {
     PHONEBOOK *Books;
     DWORD Index, Error;
@@ -197,28 +197,58 @@ RasValidateEntryNameW(LPCWSTR Path, LPCWSTR Entry)
     Error = ReadBooks(Path, &Books);
     if (Error)
         return Error;
-    for (Index = 0; Index < 2 && !Error; Index++)
+    for (Index = 0; Index < 2; Index++)
     {
         for (Name = Books[Index].Names; *Name; Name += wcslen(Name) + 1)
         {
             if (!lstrcmpiW(Name, Entry))
             {
-                Error = ERROR_ALREADY_EXISTS;
-                break;
+                if (!Delete)
+                    Error = ERROR_ALREADY_EXISTS;
+                else if (!WritePrivateProfileStringW(Name, NULL, NULL, Books[Index].Path))
+                    Error = ERROR_CANNOT_WRITE_PHONEBOOK;
+                goto Done;
             }
         }
     }
+    if (Delete)
+        Error = ERROR_CANNOT_FIND_PHONEBOOK_ENTRY;
+Done:
     HeapFree(GetProcessHeap(), 0, Books);
     return Error;
+}
+
+static DWORD
+CheckEntryA(LPCSTR Path, LPCSTR Entry, BOOL Delete)
+{
+    WCHAR Wide[MAX_PATH + 1], Name[RAS_MaxEntryName + 1];
+
+    if (!Entry || !MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, Entry, -1, Name, ARRAYSIZE(Name)) ||
+        (Path && !MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, Path, -1, Wide, ARRAYSIZE(Wide))))
+        return ERROR_INVALID_NAME;
+    return CheckEntry(Path ? Wide : NULL, Name, Delete);
+}
+
+DWORD WINAPI
+RasValidateEntryNameW(LPCWSTR Path, LPCWSTR Entry)
+{
+    return CheckEntry(Path, Entry, FALSE);
 }
 
 DWORD WINAPI
 RasValidateEntryNameA(LPCSTR Path, LPCSTR Entry)
 {
-    WCHAR Wide[MAX_PATH + 1], Name[RAS_MaxEntryName + 1];
+    return CheckEntryA(Path, Entry, FALSE);
+}
 
-    if (!Entry || !MultiByteToWideChar(CP_ACP, 0, Entry, -1, Name, ARRAYSIZE(Name)) ||
-        (Path && !MultiByteToWideChar(CP_ACP, 0, Path, -1, Wide, ARRAYSIZE(Wide))))
-        return ERROR_INVALID_NAME;
-    return RasValidateEntryNameW(Path ? Wide : NULL, Name);
+DWORD WINAPI
+RasDeleteEntryW(LPCWSTR Path, LPCWSTR Entry)
+{
+    return CheckEntry(Path, Entry, TRUE);
+}
+
+DWORD WINAPI
+RasDeleteEntryA(LPCSTR Path, LPCSTR Entry)
+{
+    return CheckEntryA(Path, Entry, TRUE);
 }
