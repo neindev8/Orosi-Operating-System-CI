@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     CloseUnread.c
+    SendBufferShrink.c
     BufferedRecv.c
     AsyncSelectOrder.c
     BusyLoopback.c
