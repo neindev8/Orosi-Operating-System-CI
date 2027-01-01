@@ -212,6 +212,7 @@ BEGIN
     IDS_ERROR_BAD_VALUE "\n%1!s! 不是 %2!s! 可接受的值。\n"
     IDS_ERROR_ALREADY_DHCP "\n此接口上已启用 DHCP。\n"
     IDS_ERROR_GET_PROPERTIES "\n获取接口 %1!s! 的配置时出错。\n"
+    IDS_ERROR_SET_PROPERTIES "\n应用接口 %1!s! 的配置时出错。\n"
 
     IDS_ERROR_ADD_DHCP_ADDRESS "\n无法将静态 IP 地址添加到配置为使用 DHCP 的接口。\n"
     IDS_ERROR_DELETE_DHCP_ADDRESS "\n无法删除通过 DHCP 配置的 IP 地址。\n"

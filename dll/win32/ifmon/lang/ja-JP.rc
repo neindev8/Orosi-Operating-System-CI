@@ -223,6 +223,7 @@ BEGIN
     IDS_ERROR_BAD_VALUE "\n%1!s! は %2!s! に使用できる値ではありません。\n"
     IDS_ERROR_ALREADY_DHCP "\nこのインターフェイスでは DHCP が既に有効です。\n"
     IDS_ERROR_GET_PROPERTIES "\nインターフェイス %1!s! の構成の取得中にエラーが発生しました。\n"
+    IDS_ERROR_SET_PROPERTIES "\nインターフェイス %1!s! の構成の適用中にエラーが発生しました。\n"
 
     IDS_ERROR_ADD_DHCP_ADDRESS "\nDHCP 用に構成されたインターフェイスには静的 IP アドレスを追加できません。\n"
     IDS_ERROR_DELETE_DHCP_ADDRESS "\nDHCP で構成された IP アドレスは削除できません。\n"

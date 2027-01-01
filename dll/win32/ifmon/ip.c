@@ -1555,7 +1555,12 @@ IpSetAddress(
         return dwError;
     }
 
-    for (i = 0; i < (dwArgCount - dwCurrentIndex); i++)
+    /* An argument that is refused ends the command. dwError used to carry
+     * both this argument's verdict and the command's, so a good argument
+     * after a bad one put it back to ERROR_SUCCESS and the refusal was
+     * forgotten: netsh printed why the value was no good and then went on
+     * to carry out the rest of the line. */
+    for (i = 0; i < (dwArgCount - dwCurrentIndex) && dwError == ERROR_SUCCESS; i++)
     {
         DPRINT("Tag %lu: %lu\n", i, pdwTagType[i]);
 
@@ -1794,7 +1799,17 @@ IpSetAddress(
                          L"", L"");
     }
 
-    SetInterfaceProperties(&InterfaceGUID, &NewProperties);
+    hr = SetInterfaceProperties(&InterfaceGUID, &NewProperties);
+    if (FAILED(hr))
+    {
+        /* The properties did not take. Saying nothing here is what let a
+         * failed set leave netsh reporting that it had succeeded. */
+        PrintMessageFromModule(hDllInstance,
+                               IDS_ERROR_SET_PROPERTIES,
+                               pszName);
+        dwError = ERROR_SUPPRESS_OUTPUT;
+        goto done;
+    }
 
 done:
     if (pszParameterBuffer)
