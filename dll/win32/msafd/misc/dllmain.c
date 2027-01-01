@@ -1862,7 +1862,7 @@ WSPAccept(
     if (!NT_SUCCESS(Status))
     {
         NtClose( SockEvent );
-        MsafdReturnWithErrno( Status, lpErrno, 0, NULL );
+        MsafdReturnCancellable( Status, NULL, lpErrno, 0, NULL );
         return INVALID_SOCKET;
     }
 
@@ -1896,7 +1896,7 @@ WSPAccept(
             if (!NT_SUCCESS(Status))
             {
                 NtClose( SockEvent );
-                MsafdReturnWithErrno( Status, lpErrno, 0, NULL );
+                MsafdReturnCancellable( Status, NULL, lpErrno, 0, NULL );
                 return INVALID_SOCKET;
             }
 
@@ -1938,7 +1938,7 @@ WSPAccept(
                 if (!NT_SUCCESS(Status))
                 {
                     NtClose( SockEvent );
-                    MsafdReturnWithErrno( Status, lpErrno, 0, NULL );
+                    MsafdReturnCancellable( Status, NULL, lpErrno, 0, NULL );
                     return INVALID_SOCKET;
                 }
             }
@@ -2047,7 +2047,7 @@ WSPAccept(
 
             if (!NT_SUCCESS(Status))
             {
-                MsafdReturnWithErrno( Status, lpErrno, 0, NULL );
+                MsafdReturnCancellable( Status, NULL, lpErrno, 0, NULL );
                 return INVALID_SOCKET;
             }
 
@@ -2098,12 +2098,18 @@ WSPAccept(
         Status = IOSB.Status;
     }
 
-    Socket->SharedData->SocketLastError = TranslateNtStatusError(Status);
+    /* WSPAccept is the blocking shape - an overlapped accept goes through AcceptEx - so a
+     * cancelled accept is reported as interrupted rather than aborted. */
+    if (Status == STATUS_CANCELLED)
+        Socket->SharedData->SocketLastError = WSAEINTR;
+    else
+        Socket->SharedData->SocketLastError = TranslateNtStatusError(Status);
+
     if (!NT_SUCCESS(Status))
     {
         NtClose(SockEvent);
         WSPCloseSocket( AcceptSocket, lpErrno );
-        MsafdReturnWithErrno( Status, lpErrno, 0, NULL );
+        MsafdReturnCancellable( Status, NULL, lpErrno, 0, NULL );
         return INVALID_SOCKET;
     }
 

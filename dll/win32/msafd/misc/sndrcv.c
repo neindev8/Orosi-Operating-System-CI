@@ -440,7 +440,7 @@ WSPRecv(SOCKET Handle,
     }
 
     TRACE("Leaving (%lx %ld)\n", Status, NumberOfBytesRead);
-    return MsafdReturnWithErrno(Status, lpErrno, NumberOfBytesRead, lpNumberOfBytesRead);
+    return MsafdReturnCancellable(Status, lpOverlapped, lpErrno, NumberOfBytesRead, lpNumberOfBytesRead);
 }
 
 static
@@ -693,7 +693,7 @@ MsafdRecvFrom(SOCKET Handle,
     }
 
     TRACE("Leaving (%lx %ld)\n", Status, NumberOfBytesRead);
-    return MsafdReturnWithErrno(Status, lpErrno, NumberOfBytesRead, lpNumberOfBytesRead);
+    return MsafdReturnCancellable(Status, lpOverlapped, lpErrno, NumberOfBytesRead, lpNumberOfBytesRead);
 }
 
 int
@@ -964,7 +964,7 @@ WSPSend(SOCKET Handle,
         SockReenableAsyncSelectEvent(Socket, FD_WRITE);
 
     TRACE("Leaving (%lx %ld)\n", Status, NumberOfBytesSent);
-    return MsafdReturnWithErrno(Status, lpErrno, NumberOfBytesSent, lpNumberOfBytesSent);
+    return MsafdReturnCancellable(Status, lpOverlapped, lpErrno, NumberOfBytesSent, lpNumberOfBytesSent);
 }
 
 int
@@ -1185,7 +1185,7 @@ WSPSendTo(SOCKET Handle,
     SockReenableAsyncSelectEvent(Socket, FD_WRITE);
 
     TRACE("Leaving (%lx %ld)\n", Status, NumberOfBytesSent);
-    return MsafdReturnWithErrno(Status, lpErrno, NumberOfBytesSent, lpNumberOfBytesSent);
+    return MsafdReturnCancellable(Status, lpOverlapped, lpErrno, NumberOfBytesSent, lpNumberOfBytesSent);
 }
 
 INT
