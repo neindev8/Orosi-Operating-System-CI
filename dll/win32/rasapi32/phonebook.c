@@ -182,7 +182,7 @@ RasEnumEntriesA(LPCSTR Reserved, LPCSTR Path, LPRASENTRYNAMEA Buffer, LPDWORD By
 }
 
 static DWORD
-CheckEntry(LPCWSTR Path, LPCWSTR Entry, BOOL Delete)
+FindEntry(LPCWSTR Path, LPCWSTR Entry, WCHAR *BookPath)
 {
     PHONEBOOK *Books;
     DWORD Index, Error;
@@ -203,16 +203,13 @@ CheckEntry(LPCWSTR Path, LPCWSTR Entry, BOOL Delete)
         {
             if (!lstrcmpiW(Name, Entry))
             {
-                if (!Delete)
-                    Error = ERROR_ALREADY_EXISTS;
-                else if (!WritePrivateProfileStringW(Name, NULL, NULL, Books[Index].Path))
-                    Error = ERROR_CANNOT_WRITE_PHONEBOOK;
+                if (BookPath)
+                    CopyMemory(BookPath, Books[Index].Path, sizeof(Books[Index].Path));
                 goto Done;
             }
         }
     }
-    if (Delete)
-        Error = ERROR_CANNOT_FIND_PHONEBOOK_ENTRY;
+    Error = ERROR_CANNOT_FIND_PHONEBOOK_ENTRY;
 Done:
     HeapFree(GetProcessHeap(), 0, Books);
     return Error;
@@ -226,13 +223,17 @@ CheckEntryA(LPCSTR Path, LPCSTR Entry, BOOL Delete)
     if (!Entry || !MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, Entry, -1, Name, ARRAYSIZE(Name)) ||
         (Path && !MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, Path, -1, Wide, ARRAYSIZE(Wide))))
         return ERROR_INVALID_NAME;
-    return CheckEntry(Path ? Wide : NULL, Name, Delete);
+    return Delete ? RasDeleteEntryW(Path ? Wide : NULL, Name) :
+                    RasValidateEntryNameW(Path ? Wide : NULL, Name);
 }
 
 DWORD WINAPI
 RasValidateEntryNameW(LPCWSTR Path, LPCWSTR Entry)
 {
-    return CheckEntry(Path, Entry, FALSE);
+    DWORD Error = FindEntry(Path, Entry, NULL);
+    if (Error == ERROR_CANNOT_FIND_PHONEBOOK_ENTRY)
+        return ERROR_SUCCESS;
+    return Error ? Error : ERROR_ALREADY_EXISTS;
 }
 
 DWORD WINAPI
@@ -244,11 +245,223 @@ RasValidateEntryNameA(LPCSTR Path, LPCSTR Entry)
 DWORD WINAPI
 RasDeleteEntryW(LPCWSTR Path, LPCWSTR Entry)
 {
-    return CheckEntry(Path, Entry, TRUE);
+    WCHAR Book[MAX_PATH + 1];
+    DWORD Error = FindEntry(Path, Entry, Book);
+    if (Error)
+        return Error;
+    return WritePrivateProfileStringW(Entry, NULL, NULL, Book) ? ERROR_SUCCESS : ERROR_CANNOT_WRITE_PHONEBOOK;
 }
 
 DWORD WINAPI
 RasDeleteEntryA(LPCSTR Path, LPCSTR Entry)
 {
     return CheckEntryA(Path, Entry, TRUE);
+}
+
+static DWORD
+ReadNumber(LPCWSTR Book, LPCWSTR Name, LPCWSTR Field, DWORD *Number)
+{
+    WCHAR Text[12];
+    DWORD Index, Value = 0;
+    DWORD Length = GetPrivateProfileStringW(Name, Field, L"0", Text, ARRAYSIZE(Text), Book);
+    if (!Length || Length >= ARRAYSIZE(Text) - 1)
+        return ERROR_CORRUPT_PHONEBOOK;
+    for (Index = 0; Index < Length; Index++)
+    {
+        DWORD Digit = Text[Index] - L'0';
+        if (Digit > 9 || Value > (MAXDWORD - Digit) / 10)
+            return ERROR_CORRUPT_PHONEBOOK;
+        Value = Value * 10 + Digit;
+    }
+    *Number = Value;
+    return ERROR_SUCCESS;
+}
+
+static DWORD
+ReadProperties(LPCWSTR Book, LPCWSTR Name, RASENTRYW *Entry)
+{
+    WCHAR Device[RAS_MaxDeviceName + 2], Phone[RAS_MaxPhoneNumber + 2];
+    DWORD Error = ReadNumber(Book, Name, L"Type", &Entry->dwType);
+
+    if (Error)
+        return Error;
+    if (GetPrivateProfileStringW(Name, L"DEVICE", NULL, Device, ARRAYSIZE(Device), Book) >=
+        ARRAYSIZE(Entry->szDeviceName) || !Device[0])
+        return ERROR_CORRUPT_PHONEBOOK;
+    if (GetPrivateProfileStringW(Name, L"PhoneNumber", L"", Phone, ARRAYSIZE(Phone), Book) >=
+        ARRAYSIZE(Entry->szLocalPhoneNumber))
+        return ERROR_CORRUPT_PHONEBOOK;
+    if (!Entry->dwType)
+    {
+        if (!lstrcmpiW(Device, L"vpn"))
+            Entry->dwType = RASET_Vpn;
+        else if (!lstrcmpiW(Device, L"modem"))
+            Entry->dwType = RASET_Phone;
+    }
+    if (Entry->dwType != RASET_Vpn && Entry->dwType != RASET_Phone)
+        return ERROR_NOT_SUPPORTED;
+    Entry->dwSize = sizeof(*Entry);
+    StringCchCopyW(Entry->szDeviceType, ARRAYSIZE(Entry->szDeviceType),
+                   Entry->dwType == RASET_Vpn ? L"vpn" : L"modem");
+    StringCchCopyW(Entry->szDeviceName, ARRAYSIZE(Entry->szDeviceName), Device);
+    StringCchCopyW(Entry->szLocalPhoneNumber, ARRAYSIZE(Entry->szLocalPhoneNumber), Phone);
+    Error = ReadNumber(Book, Name, L"CountryID", &Entry->dwCountryID);
+    if (!Error)
+        Error = ReadNumber(Book, Name, L"CountryCode", &Entry->dwCountryCode);
+    if (!Error)
+        Error = ReadNumber(Book, Name, L"DataEncryption", &Entry->dwEncryptionType);
+    if (!Error && Entry->dwType == RASET_Vpn)
+        Error = ReadNumber(Book, Name, L"VpnStrategy", &Entry->dwVpnStrategy);
+    return Error;
+}
+
+static DWORD
+GetProperties(LPCWSTR Path, LPCWSTR Name, void *Output, DWORD *Size, DWORD *DeviceSize,
+              BOOL Ansi, WCHAR *Resolved)
+{
+    WCHAR Book[MAX_PATH + 1];
+    RASENTRYW Entry = {0};
+    RASENTRYA Narrow = {0};
+    DWORD Required = Ansi ? sizeof(Narrow) : sizeof(Entry), Capacity, Error;
+
+    if (!Size || !Name || !Name[0])
+        return ERROR_INVALID_PARAMETER;
+    Capacity = *Size;
+    if (Output && Capacity >= sizeof(DWORD) && *(DWORD *)Output != Required)
+        return ERROR_INVALID_SIZE;
+    Error = FindEntry(Path, Name, Book);
+    if (Error)
+        return Error;
+    Error = ReadProperties(Book, Name, &Entry);
+    if (Error)
+        return Error;
+    if (Resolved)
+        CopyMemory(Resolved, Book, sizeof(Book));
+    *Size = Required;
+    if (DeviceSize)
+        *DeviceSize = 0;
+    if (!Output || Capacity < Required)
+        return ERROR_BUFFER_TOO_SMALL;
+    if (!Ansi)
+    {
+        CopyMemory(Output, &Entry, sizeof(Entry));
+        return ERROR_SUCCESS;
+    }
+    Narrow.dwSize = sizeof(Narrow);
+    Narrow.dwType = Entry.dwType;
+    Narrow.dwCountryID = Entry.dwCountryID;
+    Narrow.dwCountryCode = Entry.dwCountryCode;
+    Narrow.dwEncryptionType = Entry.dwEncryptionType;
+    Narrow.dwVpnStrategy = Entry.dwVpnStrategy;
+    if (!WideCharToMultiByte(CP_ACP, 0, Entry.szDeviceType, -1, Narrow.szDeviceType,
+                             ARRAYSIZE(Narrow.szDeviceType), NULL, NULL) ||
+        !WideCharToMultiByte(CP_ACP, 0, Entry.szDeviceName, -1, Narrow.szDeviceName,
+                             ARRAYSIZE(Narrow.szDeviceName), NULL, NULL) ||
+        !WideCharToMultiByte(CP_ACP, 0, Entry.szLocalPhoneNumber, -1, Narrow.szLocalPhoneNumber,
+                             ARRAYSIZE(Narrow.szLocalPhoneNumber), NULL, NULL))
+        return GetLastError();
+    CopyMemory(Output, &Narrow, sizeof(Narrow));
+    return ERROR_SUCCESS;
+}
+
+DWORD WINAPI
+RasGetEntryPropertiesW(LPCWSTR Path, LPCWSTR Name, LPRASENTRYW Entry, LPDWORD Size,
+                       LPBYTE Device, LPDWORD DeviceSize)
+{
+    UNREFERENCED_PARAMETER(Device);
+    return GetProperties(Path, Name, Entry, Size, DeviceSize, FALSE, NULL);
+}
+
+DWORD WINAPI
+RasGetEntryPropertiesA(LPCSTR Path, LPCSTR Name, LPRASENTRYA Entry, LPDWORD Size,
+                       LPBYTE Device, LPDWORD DeviceSize)
+{
+    WCHAR Wide[MAX_PATH + 1], Section[RAS_MaxEntryName + 1];
+    UNREFERENCED_PARAMETER(Device);
+    if (!Name)
+        return ERROR_INVALID_PARAMETER;
+    if (!MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, Name, -1, Section, ARRAYSIZE(Section)) ||
+        (Path && !MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, Path, -1, Wide, ARRAYSIZE(Wide))))
+        return ERROR_INVALID_NAME;
+    return GetProperties(Path ? Wide : NULL, Section, Entry, Size, DeviceSize, TRUE, NULL);
+}
+
+static BOOL
+ValidPhone(LPCWSTR Phone)
+{
+    SIZE_T Length;
+    if (FAILED(StringCchLengthW(Phone, RAS_MaxPhoneNumber + 1, &Length)) ||
+        !Length || Phone[0] == L' ' || Phone[Length - 1] == L' ')
+        return FALSE;
+    while (*Phone)
+    {
+        if (*Phone < 32 || *Phone == L'"' || *Phone == L'\'')
+            return FALSE;
+        Phone++;
+    }
+    return TRUE;
+}
+
+DWORD WINAPI
+RasSetEntryPropertiesW(LPCWSTR Path, LPCWSTR Name, LPRASENTRYW Entry, DWORD Size,
+                       LPBYTE Device, DWORD DeviceSize)
+{
+    WCHAR Book[MAX_PATH + 1];
+    RASENTRYW Current = {0};
+    DWORD Error;
+
+    if (!Entry || !Name || !Name[0])
+        return ERROR_INVALID_PARAMETER;
+    if (Size < sizeof(*Entry) || Entry->dwSize != sizeof(*Entry))
+        return ERROR_INVALID_SIZE;
+    if (Size != sizeof(*Entry) || Device || DeviceSize || Entry->dwAlternateOffset)
+        return ERROR_NOT_SUPPORTED;
+    if (!ValidPhone(Entry->szLocalPhoneNumber))
+        return ERROR_INVALID_PARAMETER;
+    Error = FindEntry(Path, Name, Book);
+    if (Error)
+        return Error == ERROR_CANNOT_FIND_PHONEBOOK_ENTRY ? ERROR_NOT_SUPPORTED : Error;
+    Error = ReadProperties(Book, Name, &Current);
+    if (Error)
+        return Error;
+    CopyMemory(Current.szLocalPhoneNumber, Entry->szLocalPhoneNumber, sizeof(Current.szLocalPhoneNumber));
+    if (memcmp(&Current, Entry, sizeof(Current)))
+        return ERROR_NOT_SUPPORTED;
+    if (!WritePrivateProfileStringW(Name, L"PhoneNumber", Entry->szLocalPhoneNumber, Book))
+        return ERROR_CANNOT_WRITE_PHONEBOOK;
+    return ERROR_SUCCESS;
+}
+
+DWORD WINAPI
+RasSetEntryPropertiesA(LPCSTR Path, LPCSTR Name, LPRASENTRYA Entry, DWORD Size,
+                       LPBYTE Device, DWORD DeviceSize)
+{
+    WCHAR Wide[MAX_PATH + 1], Section[RAS_MaxEntryName + 1];
+    RASENTRYA Current = {0};
+    WCHAR Book[MAX_PATH + 1], Phone[RAS_MaxPhoneNumber + 1];
+    DWORD Bytes = sizeof(Current), Error;
+
+    if (!Entry || !Name || !Name[0])
+        return ERROR_INVALID_PARAMETER;
+    if (Size < sizeof(*Entry) || Entry->dwSize != sizeof(*Entry))
+        return ERROR_INVALID_SIZE;
+    if (Size != sizeof(*Entry) || Device || DeviceSize || Entry->dwAlternateOffset)
+        return ERROR_NOT_SUPPORTED;
+    if (!MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, Name, -1, Section, ARRAYSIZE(Section)) ||
+        (Path && !MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, Path, -1, Wide, ARRAYSIZE(Wide))))
+        return ERROR_INVALID_NAME;
+    Current.dwSize = sizeof(Current);
+    Error = GetProperties(Path ? Wide : NULL, Section, &Current, &Bytes, NULL, TRUE, Book);
+    if (Error)
+        return Error == ERROR_CANNOT_FIND_PHONEBOOK_ENTRY ? ERROR_NOT_SUPPORTED : Error;
+    CopyMemory(Current.szLocalPhoneNumber, Entry->szLocalPhoneNumber, sizeof(Current.szLocalPhoneNumber));
+    if (memcmp(&Current, Entry, sizeof(Current)))
+        return ERROR_NOT_SUPPORTED;
+    if (!memchr(Entry->szLocalPhoneNumber, 0, sizeof(Entry->szLocalPhoneNumber)) ||
+        !MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, Entry->szLocalPhoneNumber, -1,
+                             Phone, ARRAYSIZE(Phone)) || !ValidPhone(Phone))
+        return ERROR_INVALID_PARAMETER;
+    if (!WritePrivateProfileStringW(Section, L"PhoneNumber", Phone, Book))
+        return ERROR_CANNOT_WRITE_PHONEBOOK;
+    return ERROR_SUCCESS;
 }

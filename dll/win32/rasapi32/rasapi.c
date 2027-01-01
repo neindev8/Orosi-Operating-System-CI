@@ -361,59 +361,6 @@ DWORD WINAPI RasSetAutodialParamW(DWORD a, LPVOID b, DWORD c)
 	return 0;
 }
 
-/**************************************************************************
- *                 RasSetEntryPropertiesA	[RASAPI32.67]
- */
-DWORD WINAPI RasSetEntryPropertiesA(LPCSTR lpszPhonebook, LPCSTR lpszEntry,
-	LPRASENTRYA lpRasEntry, DWORD dwEntryInfoSize, LPBYTE lpbDeviceInfo,
-	DWORD dwDeviceInfoSize
-) {
-	FIXME("(%s,%s,%p,%ld,%p,%ld), stub!\n",
-		debugstr_a(lpszPhonebook),debugstr_a(lpszEntry),
-		lpRasEntry,dwEntryInfoSize,lpbDeviceInfo,dwDeviceInfoSize
-	);
-	FIXME("Rasentry:\n");
-	FIXME("\tdwfOptions %lx\n",lpRasEntry->dwfOptions);
-	FIXME("\tszLocalPhoneNumber %s\n",debugstr_a(lpRasEntry->szLocalPhoneNumber));
-	return 0;
-}
-
-/**************************************************************************
- *                 RasSetEntryPropertiesW	[RASAPI32.68]
- */
-DWORD WINAPI RasSetEntryPropertiesW(LPCWSTR lpszPhonebook, LPCWSTR lpszEntry,
-	LPRASENTRYW lpRasEntry, DWORD dwEntryInfoSize, LPBYTE lpbDeviceInfo,
-	DWORD dwDeviceInfoSize
-) {
-	FIXME("(%s,%s,%p,%ld,%p,%ld), stub!\n",
-		debugstr_w(lpszPhonebook),debugstr_w(lpszEntry),
-		lpRasEntry,dwEntryInfoSize,lpbDeviceInfo,dwDeviceInfoSize
-	);
-	return 0;
-}
-
-/**************************************************************************
- *                 RasGetEntryPropertiesA	[RASAPI32.@]
- */
-DWORD WINAPI RasGetEntryPropertiesA(LPCSTR lpszPhonebook, LPCSTR lpszEntry, LPRASENTRYA lpRasEntry,
-	LPDWORD lpdwEntryInfoSize, LPBYTE lpbDeviceInfo, LPDWORD lpdwDeviceInfoSize
-) {
-	FIXME("(%s,%s,%p,%p,%p,%p), stub!\n", debugstr_a(lpszPhonebook), debugstr_a(lpszEntry), lpRasEntry,
-          lpdwEntryInfoSize, lpbDeviceInfo, lpdwDeviceInfoSize);
-	return 0;
-}
-
-/**************************************************************************
- *                 RasGetEntryPropertiesW   [RASAPI32.@]
- */
-DWORD WINAPI RasGetEntryPropertiesW(LPCWSTR lpszPhonebook, LPCWSTR lpszEntry, LPRASENTRYW lpRasEntry,
-    LPDWORD lpdwEntryInfoSize, LPBYTE lpbDeviceInfo, LPDWORD lpdwDeviceInfoSize
-) {
-    FIXME("(%s,%s,%p,%p,%p,%p), stub!\n", debugstr_w(lpszPhonebook), debugstr_w(lpszEntry), lpRasEntry,
-          lpdwEntryInfoSize, lpbDeviceInfo, lpdwDeviceInfoSize);
-    return 0;
-}
-
 DWORD WINAPI RasGetErrorStringA(UINT uErrorValue, LPSTR lpszErrorString, DWORD cBufSize)
 {
     FIXME("(0x%08x,%p,0x%08lx), stub!\n", uErrorValue, lpszErrorString, cBufSize);
