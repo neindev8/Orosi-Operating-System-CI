@@ -17,6 +17,11 @@
    prefix, because its lowest bit is clear. */
 #define BCAST_PROBE_V4      0x0a4d000b
 #define TEST_PREFIX_V4      24
+/* 10.77.0.24, on the same /24 as the address above, and 10.77.0.0 itself */
+#define NEIGHBOUR_ADDRESS_V4 0x0a4d0018
+#define TEST_NETWORK_V4     0x0a4d0000
+/* Wide enough that 10.77.0.0/24 is no longer the address's own network */
+#define WIDE_PREFIX_V4      16
 
 /* Lifetimes to write. Both are finite and distinguishable from the infinite
    value the initializer leaves, so a read-back cannot pass by accident. */
@@ -70,6 +75,37 @@ static VOID FillRow(_Out_ PMIB_UNICASTIPADDRESS_ROW Row, _In_ ULONG HostAddress)
     Row->Address.si_family = AF_INET;
     Row->Address.Ipv4.sin_family = AF_INET;
     Row->Address.Ipv4.sin_addr.s_addr = htonl(HostAddress);
+}
+
+/* Whether this interface has exactly this route: the network, the prefix
+   length it was given with, and nothing else standing in for it. The length
+   matters as much as the address here - widening 10.77.0.8 from /24 to /16
+   produces 10.77.0.0/16, the same base address as the /24 it left, so an
+   address-only check would be satisfied by the very route whose arrival is
+   the thing in question. */
+static BOOLEAN HasRoute(_In_ ULONG HostNetwork, _In_ UINT8 PrefixLength)
+{
+    MIB_IPFORWARD_TABLE2 *Routes = NULL;
+    BOOLEAN Found = FALSE;
+    ULONG i;
+
+    if (GetIpForwardTable2(AF_INET, &Routes) != NO_ERROR)
+        return FALSE;
+    for (i = 0; i < Routes->NumEntries; i++)
+    {
+        const MIB_IPFORWARD_ROW2 *Route = &Routes->Table[i];
+
+        if (Route->InterfaceLuid.Value == TestLuid.Value &&
+            Route->DestinationPrefix.Prefix.si_family == AF_INET &&
+            Route->DestinationPrefix.PrefixLength == PrefixLength &&
+            Route->DestinationPrefix.Prefix.Ipv4.sin_addr.s_addr == htonl(HostNetwork))
+        {
+            Found = TRUE;
+            break;
+        }
+    }
+    FreeMibTable(Routes);
+    return Found;
 }
 
 START_TEST(SetUnicastIpAddressEntry)
@@ -373,6 +409,74 @@ START_TEST(SetUnicastIpAddressEntry)
                leave it on the interface for whatever runs next. */
             FillRow(&Row, SHORT_ADDRESS_V4);
             DeleteUnicastIpAddressEntry(&Row);
+        }
+    }
+
+
+    /* Two addresses on one network, and the one holding its on-link route
+       moves off it. The other is still on 10.77.0.0/24, so that route has
+       to stay behind for it: an address leaving a network it shares does
+       not take the network away from what is left. Nothing else exercises
+       this path, which is why it is here. */
+    {
+        MIB_UNICASTIPADDRESS_ROW Owner, Neighbour;
+        DWORD OwnerError, NeighbourError;
+
+        /* Whatever ran before this, start from a clean pair. */
+        FillRow(&Owner, TEST_ADDRESS_V4);
+        DeleteUnicastIpAddressEntry(&Owner);
+        FillRow(&Neighbour, NEIGHBOUR_ADDRESS_V4);
+        DeleteUnicastIpAddressEntry(&Neighbour);
+
+        FillRow(&Owner, TEST_ADDRESS_V4);
+        Owner.OnLinkPrefixLength = TEST_PREFIX_V4;
+        OwnerError = CreateUnicastIpAddressEntry(&Owner);
+
+        FillRow(&Neighbour, NEIGHBOUR_ADDRESS_V4);
+        Neighbour.OnLinkPrefixLength = TEST_PREFIX_V4;
+        NeighbourError = CreateUnicastIpAddressEntry(&Neighbour);
+
+        if (OwnerError != NO_ERROR || NeighbourError != NO_ERROR)
+        {
+            skip("two addresses on one network could not be set up: %lu and %lu\n",
+                 OwnerError, NeighbourError);
+        }
+        else
+        {
+            /* Before anything moves. Without this, a tree that never had the
+               /24 at all would look the same afterwards as one that lost it,
+               and the check below would be about nothing. */
+            ok(HasRoute(TEST_NETWORK_V4, TEST_PREFIX_V4),
+               "two addresses are on 10.77.0.0/24 and there is no route for it\n");
+
+            FillRow(&Owner, TEST_ADDRESS_V4);
+            Error = GetUnicastIpAddressEntry(&Owner);
+            ok(Error == NO_ERROR, "reading back the address just created: %lu\n", Error);
+            Owner.OnLinkPrefixLength = WIDE_PREFIX_V4;
+            Error = SetUnicastIpAddressEntry(&Owner);
+            ok(Error == NO_ERROR, "widening the prefix to /%u: %lu\n",
+               (unsigned)WIDE_PREFIX_V4, Error);
+
+            /* The address that moved takes its new network with it. */
+            ok(HasRoute(TEST_NETWORK_V4, WIDE_PREFIX_V4),
+               "10.77.0.8 was widened to /%u and got no route for that network\n",
+               (unsigned)WIDE_PREFIX_V4);
+
+            /* And leaves the old one behind for the address still on it. */
+            ok(HasRoute(TEST_NETWORK_V4, TEST_PREFIX_V4),
+               "the 10.77.0.0/24 route went with the address that moved off that "
+               "network, and 10.77.0.24 is still on it\n");
+        }
+
+        if (NeighbourError == NO_ERROR)
+        {
+            FillRow(&Neighbour, NEIGHBOUR_ADDRESS_V4);
+            DeleteUnicastIpAddressEntry(&Neighbour);
+        }
+        if (OwnerError == NO_ERROR)
+        {
+            FillRow(&Owner, TEST_ADDRESS_V4);
+            DeleteUnicastIpAddressEntry(&Owner);
         }
     }
 
