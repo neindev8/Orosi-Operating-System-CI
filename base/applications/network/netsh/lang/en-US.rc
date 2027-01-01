@@ -82,6 +82,8 @@ BEGIN
     IDS_HLP_GROUP_DELETE   "Deletes a configuration entry from a list of entries.\n"
     IDS_HLP_GROUP_SET      "Updates configuration settings.\n"
     IDS_HLP_GROUP_SHOW     "Displays information.\n"
+    IDS_INVALID_ARGUMENT   "'%ls' is not a valid argument for this command.\n"
+    IDS_DUPLICATE_TAG      "Two or more arguments in the command have the same name.\n"
 END
 
 STRINGTABLE

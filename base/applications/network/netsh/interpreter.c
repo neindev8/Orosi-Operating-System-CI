@@ -226,8 +226,15 @@ InterpretCommand(
                     {
                         if (dwError == ERROR_SHOW_USAGE)
                         {
+                            /* The usage text is the answer to the command, not an error on top
+                             * of it: netsh prints it and leaves. Measured on Win11 26100.1742
+                             * (job j122): a command refused for its syntax - an extra argument
+                             * on a show, an argument whose tag the command does not have, in
+                             * either order - prints the usage and exits 0. The refusals that do
+                             * not print usage, a duplicated tag and a value a tag cannot take,
+                             * exit 1 and still do. */
                             PrintCommandHelp(pTempContext, pGroup, pCommand);
-                            dwError = ERROR_SUPPRESS_OUTPUT;
+                            dwError = ERROR_SUCCESS;
                         }
                     }
                     else

@@ -82,6 +82,8 @@ BEGIN
     IDS_HLP_GROUP_DELETE   "エントリの一覧から構成エントリを削除します。\n"
     IDS_HLP_GROUP_SET      "構成設定を更新します。\n"
     IDS_HLP_GROUP_SHOW     "情報を表示します。\n"
+    IDS_INVALID_ARGUMENT   "'%ls' is not a valid argument for this command.\n"
+    IDS_DUPLICATE_TAG      "Two or more arguments in the command have the same name.\n"
 END
 
 STRINGTABLE

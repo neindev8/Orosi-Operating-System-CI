@@ -66,3 +66,7 @@
 #define IDS_HLP_GROUP_DELETE     361
 #define IDS_HLP_GROUP_SET        362
 #define IDS_HLP_GROUP_SHOW       363
+
+/* Arguments the command cannot take */
+#define IDS_INVALID_ARGUMENT     370
+#define IDS_DUPLICATE_TAG        371

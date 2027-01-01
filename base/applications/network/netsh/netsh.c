@@ -416,6 +416,14 @@ MatchTagsInCmdLine(
                 (_wcsnicmp(ppwcArguments[i], pttTags[j].pwszTag, dwTagLength) == 0))
             {
                 DPRINT("Found tag %S\n", pttTags[j].pwszTag);
+
+                /* The same tag twice is refused by name, and the command does not run */
+                if (pttTags[j].bPresent != FALSE)
+                {
+                    ConResPrintf(StdErr, IDS_DUPLICATE_TAG);
+                    return ERROR_SUPPRESS_OUTPUT;
+                }
+
                 pttTags[j].bPresent = TRUE;
                 pdwTagType[i - dwCurrentIndex] = j;
 
@@ -423,6 +431,20 @@ MatchTagsInCmdLine(
                 wcscpy(ppwcArguments[i], pszEqual + 1);
                 break;
             }
+        }
+
+        /* An argument carrying a tag this command does not have is refused by name. Passing it
+         * to the loop below would hand it to whichever positional tag happened to be free, and
+         * the command would then complain about that tag instead of this argument. A bare word
+         * with no tag at all is a different thing and still goes positional, which is what
+         * Windows does with it. */
+        if (pdwTagType[i - dwCurrentIndex] == (DWORD)-1)
+        {
+            *pszEqual = UNICODE_NULL;
+            ConResPrintf(StdErr, IDS_INVALID_ARGUMENT, ppwcArguments[i]);
+            *pszEqual = L'=';
+            ConResPrintf(StdErr, ERROR_INVALID_SYNTAX);
+            return ERROR_SHOW_USAGE;
         }
     }
 

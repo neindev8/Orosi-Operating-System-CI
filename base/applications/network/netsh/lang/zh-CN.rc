@@ -82,6 +82,8 @@ BEGIN
     IDS_HLP_GROUP_DELETE   "在项目列表上删除一个配置项目。\n"
     IDS_HLP_GROUP_SET      "更新配置设置。\n"
     IDS_HLP_GROUP_SHOW     "显示信息。\n"
+    IDS_INVALID_ARGUMENT   "'%ls' is not a valid argument for this command.\n"
+    IDS_DUPLICATE_TAG      "Two or more arguments in the command have the same name.\n"
 END
 
 STRINGTABLE
