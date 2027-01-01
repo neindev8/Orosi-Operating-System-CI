@@ -378,8 +378,15 @@ static NTSTATUS ReceiveActivity( PAFD_FCB FCB, PIRP Irp ) {
         /* Success here means that we got an EOF.  Complete a pending read
          * with zero bytes if we haven't yet overread, then kill the others.
          */
+        /* An abort the application asked for on its own socket. The receive
+           direction is shut down the same way a shutdown(SD_RECEIVE) shuts it,
+           so ReceiveShutdown alone cannot tell the two apart, and the answer
+           each one owes a waiting caller is not the same. */
+        const BOOLEAN AbortedLocally =
+            (FCB->DisconnectFlags & TDI_DISCONNECT_ABORT) != 0;
+
         while( !IsListEmpty( &FCB->PendingIrpList[FUNCTION_RECV] ) ) {
-            if (FCB->ReceiveShutdown)
+            if (FCB->ReceiveShutdown && !AbortedLocally)
             {
                 if (!Irp)
                     break;
@@ -402,13 +409,25 @@ static NTSTATUS ReceiveActivity( PAFD_FCB FCB, PIRP Irp ) {
             /* Unexpected disconnect by the remote host or graceful disconnect */
             Status = FCB->LastReceiveStatus;
 
+            /* What the transport reports for a connection the application
+               aborted itself is a reset, because from down there a teardown
+               looks the same whichever end asked for it. Up here the two are
+               not the same event and do not owe the caller the same answer:
+               a reset is something the peer did, and this was not. */
+            if (AbortedLocally)
+                Status = STATUS_LOCAL_DISCONNECT;
+
             NextIrp->IoStatus.Status = Status;
             NextIrp->IoStatus.Information = 0;
             if( NextIrp == Irp ) RetStatus = Status;
             if( NextIrp->MdlAddress ) UnlockRequest( NextIrp, IoGetCurrentIrpStackLocation( NextIrp ) );
             (void)IoSetCancelRoutine(NextIrp, NULL);
             IoCompleteRequest( NextIrp, IO_NETWORK_INCREMENT );
-            if (FCB->ReceiveShutdown)
+            /* One end of the stream is one answer, so a shutdown stops here having
+               given it. An abort is not an answer to one caller: every receive
+               waiting on the socket is owed it, and stopping after the first would
+               leave the rest exactly as stuck as before. */
+            if (FCB->ReceiveShutdown && !AbortedLocally)
                 break;
         }
     } else {

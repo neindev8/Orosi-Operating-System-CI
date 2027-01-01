@@ -1167,6 +1167,24 @@ AfdDisconnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         FCB->TdiReceiveClosed = TRUE;
         FCB->ReceiveShutdown = TRUE;
 
+        /* Mark an abort before cancelling rather than after telling the transport.
+           The cancellation below completes into ReceiveActivity, and what that
+           owes the receives already waiting depends on this mark; stored further
+           down with the transport's flags, it is read unset by a completion that
+           runs at once, and the waiting receives are passed over. Measured: with
+           the mark stored late, a receive arriving afterwards is answered
+           correctly and the ones already waiting still hang.
+
+           Not for a shutdown of the receive direction alone, which returns below
+           without telling the transport anything and must keep the behaviour it
+           has. */
+        if ((DisReq->DisconnectType & AFD_DISCONNECT_ABORT) &&
+            !((DisReq->DisconnectType & AFD_DISCONNECT_RECV) &&
+              !(DisReq->DisconnectType & AFD_DISCONNECT_SEND)))
+        {
+            FCB->DisconnectFlags |= TDI_DISCONNECT_ABORT;
+        }
+
         /* Try to cancel a pending TDI receive IRP if there was one in progress */
         if (FCB->ReceiveIrp.InFlightRequest)
             IoCancelIrp(FCB->ReceiveIrp.InFlightRequest);
