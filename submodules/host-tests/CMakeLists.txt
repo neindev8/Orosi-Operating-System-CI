@@ -26,6 +26,7 @@ option(HOST_TEST_DHCPCSVC "Build native DHCP client tests" ON)
 option(HOST_TEST_USB "Build native USB host controller tests" ON)
 option(HOST_TEST_STORPORT "Build native Storport tests" ON)
 option(HOST_TEST_DXGKRNL "Build native DirectX graphics kernel tests" ON)
+option(HOST_TEST_WFP "Build native WFP engine tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_DHCPCSVC)
     add_subdirectory(dhcpcsvc)
@@ -49,6 +50,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_TCPIP)
     add_subdirectory(tcpip)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_WFP)
+    add_subdirectory(wfp)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_ACPI)
