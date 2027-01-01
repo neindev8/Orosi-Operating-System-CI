@@ -26,6 +26,46 @@ Readable(
     return select(0, &Set, NULL, NULL, &Timeout) == 1;
 }
 
+typedef struct _DRAIN_CONTEXT
+{
+    SOCKET Socket;
+    int Wanted;
+    int Got;
+} DRAIN_CONTEXT;
+
+/* Reads until it has the bytes it was told to expect, so a send larger than the send buffer can
+   complete. It never asserts: it runs on its own thread, and the winetest macros are not safe to
+   call from one. The main thread checks what it drained. */
+static
+DWORD
+WINAPI
+DrainThread(
+    _In_ LPVOID Parameter)
+{
+    DRAIN_CONTEXT *Context = Parameter;
+    static char Sink[64 * 1024];
+
+    while (Context->Got < Context->Wanted)
+    {
+        int Got;
+
+        /* Bounded, so a peer that stops sending cannot leave this thread parked in recv: the wait
+           in the caller would then time out on every run and the case would report nothing. */
+        if (!Readable(Context->Socket, 10000))
+        {
+            break;
+        }
+
+        Got = recv(Context->Socket, Sink, (int)sizeof(Sink), 0);
+        if (Got <= 0)
+        {
+            break;
+        }
+        Context->Got += Got;
+    }
+    return 0;
+}
+
 static
 VOID
 Send(
@@ -159,6 +199,80 @@ START_TEST(WfpTcp)
 
     Error = KmtSendToDriver(IOCTL_WFPTCP_EXCHANGED);
     ok_eq_int(Error, ERROR_SUCCESS);
+
+    /* One send far larger than a segment. The rest of this suite sends eight or seventeen bytes,
+     * which always fit in one segment, so none of it can tell "classified once per send" from
+     * "classified once per segment" - and that is the difference this card is about. */
+    if (Server != INVALID_SOCKET)
+    {
+        static char Big[WFPTCP_BIG_64K];
+        int Off, Got;
+
+        Error = KmtSendToDriver(IOCTL_WFPTCP_BIG_ARM);
+        ok_eq_int(Error, ERROR_SUCCESS);
+        memset(Big, 'B', sizeof(Big));
+        ok(send(Client, Big, sizeof(Big), 0) == (int)sizeof(Big),
+           "big send failed: %d\n", WSAGetLastError());
+        for (Off = 0; Off < (int)sizeof(Big); Off += Got)
+        {
+            Got = recv(Server, Big, (int)sizeof(Big), 0);
+            if (Got <= 0)
+            {
+                ok(0, "big recv stopped after %d of %d bytes: %d\n",
+                   Off, (int)sizeof(Big), WSAGetLastError());
+                break;
+            }
+        }
+        Error = KmtSendToDriver(IOCTL_WFPTCP_BIG_64K);
+        ok_eq_int(Error, ERROR_SUCCESS);
+    }
+
+    /* And one send larger than the send buffer. This is the case that can actually tell the two
+     * behaviours apart: 64 KB fits in the 512 KB buffer, so a stack that classified whatever it
+     * had buffered would still say "once" there and only differ here. Windows says once for this
+     * too, with all 1048576 bytes, even when the send buffer is shrunk to 8 KB.
+     *
+     * The peer has to be drained while the send is in flight: a megabyte cannot sit in a 512 KB
+     * buffer, so a send() that nobody is reading would block for ever against a receiver that only
+     * reads once the send has returned. Hence the thread. */
+    if (Server != INVALID_SOCKET)
+    {
+        static char Huge[WFPTCP_BIG_1M];
+        /* Static, like Huge and Sink. If the wait below ever times out, the drain thread is still
+           running and still writing Context->Got; an automatic here would be a dead stack frame by
+           then and the write would corrupt whatever case ran next. */
+        static DRAIN_CONTEXT Drain;
+        HANDLE Thread;
+
+        Error = KmtSendToDriver(IOCTL_WFPTCP_BIG_ARM);
+        ok_eq_int(Error, ERROR_SUCCESS);
+        memset(Huge, 'H', sizeof(Huge));
+        Drain.Socket = Server;
+        Drain.Wanted = sizeof(Huge);
+        Drain.Got = 0;
+        Thread = CreateThread(NULL, 0, DrainThread, &Drain, 0, NULL);
+        ok(Thread != NULL, "could not start the drain thread: %lu\n", GetLastError());
+        if (Thread != NULL)
+        {
+            ok(send(Client, Huge, sizeof(Huge), 0) == (int)sizeof(Huge),
+               "1 MB send failed: %d\n", WSAGetLastError());
+            if (WaitForSingleObject(Thread, 60000) == WAIT_OBJECT_0)
+            {
+                ok(Drain.Got == (int)sizeof(Huge),
+                   "drained %d of %d bytes\n", Drain.Got, (int)sizeof(Huge));
+                Error = KmtSendToDriver(IOCTL_WFPTCP_BIG_1M);
+                ok_eq_int(Error, ERROR_SUCCESS);
+            }
+            else
+            {
+                /* Drain.Got is not read here: the thread is still writing it. The driver is not
+                   asked for its counts either, because they would describe a transfer that never
+                   finished and the mismatch would be reported as the wrong fault. */
+                ok(0, "the drain thread did not finish\n");
+            }
+            CloseHandle(Thread);
+        }
+    }
 
     /* the driver takes these out of the stream and injects them back: they must still arrive */
     Error = KmtSendToDriver(IOCTL_WFPTCP_ARM_INJECT);

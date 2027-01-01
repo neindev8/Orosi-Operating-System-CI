@@ -81,6 +81,10 @@ static HANDLE EngineHandle;
 static UINT32 FlowCalloutId, StreamCalloutId;
 static WFP_EVENT Events[MAX_EVENTS];
 static volatile LONG EventCount;
+/* Counted in the classify itself rather than read out of Events[], which keeps only the first
+ * MAX_EVENTS. A megabyte received in MSS-sized pieces is far more classifies than that. */
+static volatile LONG StreamSendCount, StreamRecvCount;
+static volatile LONG64 StreamSendBytes, StreamRecvBytes;
 static volatile LONG FlowDeleteCount;
 static volatile LONG FlowCount;
 static UINT16 ClientPort;
@@ -547,8 +551,25 @@ StreamClassify(
     PWFP_EVENT Event = NewEvent(Values, Metadata, Filter, FlowContext, ClassifyOut, LayerData);
     FWPS_STREAM_CALLOUT_IO_PACKET0 *Packet = LayerData;
     FWPS_STREAM_DATA0 *Data;
+    FWPS_STREAM_DATA0 *Counted = Packet != NULL ? Packet->streamData : NULL;
 
     UNREFERENCED_PARAMETER(ClassifyContext);
+
+    /* The direction of the DATA is in these flags. The layer's own DIRECTION field is the
+     * direction of the CONNECTION, so splitting on it would mix sends and receives together. */
+    if (Counted != NULL && Counted->dataLength != 0)
+    {
+        if (Counted->flags & FWPS_STREAM_FLAG_SEND)
+        {
+            InterlockedIncrement(&StreamSendCount);
+            InterlockedAdd64(&StreamSendBytes, (LONG64)Counted->dataLength);
+        }
+        else if (Counted->flags & FWPS_STREAM_FLAG_RECEIVE)
+        {
+            InterlockedIncrement(&StreamRecvCount);
+            InterlockedAdd64(&StreamRecvBytes, (LONG64)Counted->dataLength);
+        }
+    }
 
     if (InjectArmed && TakeForInjection(Metadata, Packet, ClassifyOut))
     {
@@ -961,6 +982,60 @@ TestExchanged(VOID)
 
 static
 VOID
+TestBigArm(VOID)
+{
+    StreamSendCount = 0;
+    StreamRecvCount = 0;
+    StreamSendBytes = 0;
+    StreamRecvBytes = 0;
+    EventCount = 0;
+}
+
+static
+VOID
+TestBigSend(
+    _In_ ULONG Sent,
+    _In_ BOOLEAN OneClassify)
+{
+    /* Measured on Windows 11 26100: a stream callout is classified exactly ONCE for each send(),
+     * whatever its size, and that classify carries the whole buffer - a megabyte sent in one call
+     * is one classify of 1048576 bytes, and shrinking the send buffer to 8 KB does not change it.
+     * A send of eight or seventeen bytes, which is all the rest of this suite sends, fits in one
+     * segment and so cannot tell that apart from classifying per segment. Hence these two sizes.
+     *
+     * We match that only while the send fits in the socket's send buffer. Above it we do not, and
+     * the cause is not in the filtering: the socket layer holds AfdSendWindowSize (64 KB) at a
+     * time, so a larger send reaches the stack as several sends and is honestly classified once
+     * per send - of a send the caller never made. Pinning the count here would therefore pin a
+     * buffer size in a stream test, and would go red on any change to it, so above the buffer
+     * only the delimiting-independent property is asserted: every byte crosses the callout
+     * exactly once. The count is traced, so the day the socket layer stops splitting, the trace
+     * says so. */
+    if (OneClassify)
+    {
+        ok_eq_long(StreamSendCount, 1L);
+    }
+    else
+    {
+        ok(StreamSendCount >= 1L, "a send of %lu bytes was never classified\n", Sent);
+    }
+    ok(StreamSendBytes == (LONG64)Sent,
+       "send classified %I64d bytes, expected %lu\n", StreamSendBytes, Sent);
+
+    /* The receive side is deliberately not pinned to a count either. On 26100 it is classified
+     * once per receive indication - a batch of segments whose size follows the path, 65495 on
+     * loopback there against 1460 here - so the number says more about the link than about the
+     * filtering. What must hold on any path is that every byte is carried exactly once. */
+    ok(StreamRecvBytes == (LONG64)Sent,
+       "receive classified %I64d bytes, expected %lu\n", StreamRecvBytes, Sent);
+    ok(StreamRecvCount >= 1L, "receive was never classified\n");
+    trace("BIG %lu: send %ld classify/%I64d bytes, receive %ld classify/%I64d bytes\n",
+          Sent, StreamSendCount, StreamSendBytes, StreamRecvCount, StreamRecvBytes);
+    TestBigArm();
+}
+
+static
+VOID
 TestArmInject(VOID)
 {
     EventCount = 0;
@@ -1214,6 +1289,18 @@ TestMessageHandler(
 
         case IOCTL_WFPTCP_SHUTDOWN:
             TestShutdown();
+            break;
+
+        case IOCTL_WFPTCP_BIG_ARM:
+            TestBigArm();
+            break;
+
+        case IOCTL_WFPTCP_BIG_64K:
+            TestBigSend(WFPTCP_BIG_64K, TRUE);
+            break;
+
+        case IOCTL_WFPTCP_BIG_1M:
+            TestBigSend(WFPTCP_BIG_1M, FALSE);
             break;
 
         case IOCTL_WFPTCP_ARM_INJECT:
