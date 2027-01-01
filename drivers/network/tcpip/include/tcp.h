@@ -216,6 +216,9 @@ VOID
 TCPAddInterfaceAddress(PIP_NTE Nte);
 
 VOID
+TCPSetInterfaceAddressPrefix(PIP_NTE Nte);
+
+VOID
 TCPRemoveInterfaceAddress(PIP_NTE Nte);
 
 VOID

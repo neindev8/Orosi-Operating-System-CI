@@ -1223,22 +1223,67 @@ static ULONGLONG NteUntilFromSeconds(ULONG Seconds)
  * The DAD state is deliberately not writable. Windows 11 26100 ignores a
  * caller-set DadState, measured rather than assumed, so accepting one here
  * would be a difference from Windows and not a feature. */
-NTSTATUS IPSetAddressRwV4(PIP4_ADDRESS_INFO Info)
+/* Write an address's read-write fields, and its on-link prefix with them.
+ *
+ * The prefix comes in here rather than through the row because what this
+ * writes has no field for one, and because the two have to be decided
+ * together: every refusal below happens before anything is applied, so a
+ * caller that is told no can be sure nothing moved. Applying the lifetimes
+ * first and then refusing the prefix would be the partial success this
+ * table's tests exist to catch.
+ *
+ * Measured on Windows 11 26100, in
+ * win11-26100-setunicastipaddressentry-prefix-change.txt run j107: a
+ * changed prefix returns success and the address reads back with it, and
+ * the new network appears in the route table. Taking 10.0.2.77 from /24 to
+ * /16 adds 10.0.0.0/16 and 10.0.255.255/32, and leaves 10.0.2.0/24 where it
+ * is, because the DHCP address still holds that network. The /24 goes only
+ * when the address holding it is the one that moves. A prefix longer than
+ * the family allows is refused with ERROR_INVALID_PARAMETER and the address
+ * keeps what it had; 0 and 32 are both accepted and stored as given.
+ *
+ * Three things hold a prefix and they move together or not at all: the
+ * address's mask and the broadcast that comes off it, the on-link route,
+ * which is a route to a network and so changes when the network does, and
+ * the copy lwIP keeps on its netif, which is what the transport reads to
+ * decide what is on-link.
+ */
+NTSTATUS IPSetAddressRwV4(PIP4_ADDRESS_INFO Info, ULONG Prefix, BOOLEAN PrefixChanged)
 {
     NTSTATUS Status = STATUS_NOT_FOUND;
+    IPv4_RAW_ADDRESS Netmask = 0;
+    IP_ADDRESS OldNetwork, NewNetwork;
+    PNEIGHBOR_CACHE_ENTRY NCE;
+    PIP_NTE Found = NULL, Successor = NULL;
+    BOOLEAN LeftOldNetwork = FALSE, OwnsNewNetwork = FALSE;
     PLIST_ENTRY Entry;
     KIRQL OldIrql;
 
     if (Info->ValidLifetime < Info->PreferredLifetime)
         return STATUS_INVALID_PARAMETER;
 
+    if (PrefixChanged)
+    {
+        if (Prefix > 32)
+            return STATUS_INVALID_PARAMETER;
+
+        /* A prefix of zero covers everything, and shifting a 32-bit word by
+         * 32 is not defined, so that one case is written out. */
+        Netmask = DH2N(Prefix != 0 ? (0xFFFFFFFFu << (32 - Prefix)) : 0);
+    }
+
+    ExAcquireFastMutex(&NetTableMutex);
+
     TcpipAcquireSpinLock(&NetTableListLock, &OldIrql);
     for (Entry = NetTableListHead.Flink; Entry != &NetTableListHead; Entry = Entry->Flink)
     {
         PIP_NTE Nte = CONTAINING_RECORD(Entry, IP_NTE, ListEntry);
 
-        if (Nte->Interface->Index != Info->Index || Nte->Unicast.Address.IPv4Address != Info->Address)
+        if (Nte->Interface->Index != Info->Index ||
+            Nte->Unicast.Address.IPv4Address != Info->Address)
+        {
             continue;
+        }
 
         /* An address already queued for removal is on its way out, and the
          * worker will delete it whatever is written here. Extending the
@@ -1250,6 +1295,19 @@ NTSTATUS IPSetAddressRwV4(PIP4_ADDRESS_INFO Info)
             break;
         }
 
+        /* The all-ones host address of a prefix is that prefix's directed
+         * broadcast, and an address cannot be added on one. A prefix change
+         * that would turn this address into one is refused for the same
+         * reason, which is the check the add path makes. Refused here, with
+         * nothing written yet. */
+        if (PrefixChanged && Netmask != 0xFFFFFFFF &&
+            (Info->Address & ~Netmask) == ~Netmask)
+        {
+            Status = STATUS_INVALID_PARAMETER;
+            break;
+        }
+
+        /* Nothing below this refuses. */
         Nte->PreferredUntil = NteUntilFromSeconds(Info->PreferredLifetime);
         Nte->ValidUntil = NteUntilFromSeconds(Info->ValidLifetime);
         Nte->PrefixOrigin = Info->Origin;
@@ -1266,10 +1324,87 @@ NTSTATUS IPSetAddressRwV4(PIP4_ADDRESS_INFO Info)
             Nte->DadState = IpDadStatePreferred;
         }
 
+        if (PrefixChanged && Nte->Netmask.Address.IPv4Address != Netmask)
+        {
+            AddrWidenAddress(&OldNetwork, &Nte->Unicast, &Nte->Netmask);
+
+            /* Who answers for the network being left. The removal path hands
+             * the route to a survivor on the same network rather than taking
+             * it away, and an address moving off that network is the same
+             * event as far as the others on it are concerned. Found before
+             * the mask changes, because that is what decides the network. */
+            if (Nte->RouteOwner)
+            {
+                Successor = NteFindPrefix(Nte);
+                LeftOldNetwork = TRUE;
+            }
+
+            AddrInitIPv4(&Nte->Netmask, Netmask);
+            AddrInitIPv4(&Nte->Broadcast,
+                         DN2H(Netmask) >= 0xFFFFFFFE
+                             ? 0xFFFFFFFF
+                             : (Info->Address | ~Netmask));
+
+            /* And who answers for the network being joined: an address that
+             * arrives on a network another one already holds does not take
+             * the route from it. */
+            Nte->RouteOwner = !NteFindPrefix(Nte);
+            OwnsNewNetwork = Nte->RouteOwner;
+            if (Successor)
+                Successor->RouteOwner = TRUE;
+
+            AddrWidenAddress(&NewNetwork, &Nte->Unicast, &Nte->Netmask);
+
+            /* The interface reports the mask of its preferred address, so it
+             * has to be asked again now that one of them has moved. */
+            NteRefreshInterface(Nte->Interface);
+            Found = Nte;
+        }
+
         Status = STATUS_SUCCESS;
         break;
     }
     TcpipReleaseSpinLock(&NetTableListLock, OldIrql);
+
+    if (Found)
+    {
+        if (LeftOldNetwork)
+        {
+            NCE = NBLocateNeighbor(&Found->Unicast, Found->Interface);
+            if (NCE)
+            {
+                RouterRemoveRoute(&OldNetwork, &Found->Unicast);
+                NBDereferenceNeighbor(NCE);
+            }
+
+            if (Successor)
+            {
+                NCE = NBLocateNeighbor(&Successor->Unicast, Found->Interface);
+                if (NCE)
+                {
+                    RouterAddRoute(&OldNetwork, &Successor->Netmask, NCE, 1);
+                    NBDereferenceNeighbor(NCE);
+                }
+            }
+        }
+
+        if (OwnsNewNetwork)
+        {
+            NCE = NBLocateNeighbor(&Found->Unicast, Found->Interface);
+            if (NCE)
+            {
+                if (!RouterAddRoute(&NewNetwork, &Found->Netmask, NCE, 1))
+                    TI_DbgPrint(MIN_TRACE, ("Could not add route due to insufficient resources.\n"));
+                NBDereferenceNeighbor(NCE);
+            }
+        }
+
+        /* lwIP holds the mask it was given when the address went on, and the
+         * transport routes from that copy rather than from this table. */
+        TCPSetInterfaceAddressPrefix(Found);
+    }
+
+    ExReleaseFastMutex(&NetTableMutex);
 
     return Status;
 }

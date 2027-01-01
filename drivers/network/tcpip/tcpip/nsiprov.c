@@ -740,7 +740,7 @@ typedef struct _TI_NSI_INTERFACE_SETTINGS
 typedef struct _TI_NSI_UNICAST_SETTINGS TI_NSI_UNICAST_SETTINGS;
 
 /* interface.c: writes the fields of an existing IPv4 address that may change */
-NTSTATUS IPSetAddressRwV4(PIP4_ADDRESS_INFO Info);
+NTSTATUS IPSetAddressRwV4(PIP4_ADDRESS_INFO Info, ULONG Prefix, BOOLEAN PrefixChanged);
 
 /* main.c: wakes the watchers of the old change event. Declared here rather
  * than taken from tcpip.h, which this file keeps out on purpose. */
@@ -1998,7 +1998,13 @@ TiNsiIp4UnicastSetAll(
     Info.ValidLifetime = Settings.ValidLifetime;
     Info.Origin = Settings.PrefixOrigin;
     Info.SuffixOrigin = Settings.SuffixOrigin;
-    Status = IPSetAddressRwV4(&Info);
+    /* The prefix goes in with the rest rather than after it. What this
+     * write reaches has no field for a prefix, so it is passed beside the
+     * row: the write decides on all of it at once, and a prefix it will not
+     * take is refused before the lifetimes are applied rather than after. */
+    Status = IPSetAddressRwV4(&Info, Settings.OnLinkPrefix,
+                              (BOOLEAN)(Settings.OnLinkPrefix != Old.on_link_prefix));
+
     if (NT_SUCCESS(Status))
     {
         /* The store serves readers from a cached table, so a write that does

@@ -399,6 +399,46 @@ TCPAddInterfaceAddressCallback(void *arg)
     TCPSelectDefaultInterface();
 }
 
+static
+void
+TCPSetInterfaceAddressPrefixCallback(void *arg)
+{
+    struct tcp_address_msg *msg = arg;
+    PIP_NTE Nte = msg->Nte;
+    struct netif *Netif = Nte->TCPContext;
+    ip4_addr_t ipaddr, netmask;
+
+    if (!Netif)
+        return;
+
+    /* An address that went on as an alias was given a host mask on purpose,
+     * so that only it answers there. Its prefix lives in the route table and
+     * there is nothing on the netif to move. */
+    if (Netif != Nte->Interface->TCPContext)
+        return;
+
+    ipaddr.addr = Nte->Unicast.Address.IPv4Address;
+    netmask.addr = Nte->Netmask.Address.IPv4Address;
+    netif_set_netmask(Netif, &netmask);
+    (void)ipaddr;
+}
+
+/* Tell lwIP the address has a different prefix now. The netif keeps the mask
+ * it was handed when the address went on, and the transport decides what is
+ * on-link from that copy, so an address whose prefix moved in the interface
+ * table while the netif still held the old one would be two answers to the
+ * same question. */
+VOID
+TCPSetInterfaceAddressPrefix(PIP_NTE Nte)
+{
+    struct tcp_address_msg msg;
+
+    msg.Nte = Nte;
+    msg.Alias = NULL;
+
+    (void)tcpip_callback_wait(TCPSetInterfaceAddressPrefixCallback, &msg);
+}
+
 VOID
 TCPAddInterfaceAddress(PIP_NTE Nte)
 {

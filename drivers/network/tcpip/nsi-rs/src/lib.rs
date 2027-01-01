@@ -158,7 +158,8 @@ pub fn unicast_merge(
         if new.on_link_prefix > IPV4_MAX_PREFIX {
             return Err(STATUS_INVALID_PARAMETER);
         }
-        return Err(STATUS_NOT_SUPPORTED);
+        s.on_link_prefix = new.on_link_prefix;
+        any = true;
     }
 
     *settings = s;
