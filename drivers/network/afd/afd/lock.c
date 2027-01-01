@@ -131,8 +131,29 @@ AfdTransportAddressFits(PTRANSPORT_ADDRESS Address, ULONG Available)
         if (Available - Offset < FIELD_OFFSET(TA_ADDRESS, Address))
             return FALSE;
         TypeSize = TdiAddressSizeFromType(Entry->AddressType);
-        if (i == 0 && (!TypeSize || Entry->AddressLength < TypeSize))
-            return FALSE;
+        if (i == 0)
+        {
+            if (!TypeSize)
+                return FALSE;
+
+            /* A unix address is variable-length: the canonical size is the most a path can need,
+             * not a length every address must carry. Windows accepts a bind shorter than the whole
+             * sockaddr, so require only a path byte here and let the transport's parser clamp.
+             * Fixed-size types keep the stricter rule, where a short entry would leave the
+             * connection-info helpers reading past the address. */
+            if (Entry->AddressType == TDI_ADDRESS_TYPE_UNIX)
+            {
+                /* No lower bound: binding with only the address family carries no path bytes at
+                 * all, which is how an unnamed unix socket is bound, and the transport already
+                 * treats an empty path as an unnamed endpoint. */
+                if (Entry->AddressLength > TypeSize)
+                    return FALSE;
+            }
+            else if (Entry->AddressLength < TypeSize)
+            {
+                return FALSE;
+            }
+        }
         if (Available - Offset - FIELD_OFFSET(TA_ADDRESS, Address) < Entry->AddressLength)
             return FALSE;
         Offset += FIELD_OFFSET(TA_ADDRESS, Address) + Entry->AddressLength;
