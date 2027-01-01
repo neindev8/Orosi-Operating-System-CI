@@ -151,13 +151,13 @@ pub fn unicast_merge(
         any = true;
     }
     if new.on_link_prefix != old.on_link_prefix {
+        // Measured on Windows 11 26100 (run j107): a prefix longer than
+        // the family allows is refused with ERROR_INVALID_PARAMETER and the
+        // address keeps what it had, while 0 and 32 are both accepted and
+        // stored as given. So the only refusal that run found is below.
         if new.on_link_prefix > IPV4_MAX_PREFIX {
             return Err(STATUS_INVALID_PARAMETER);
         }
-        // Nothing below this carries a prefix length: the row the kernel
-        // applies has no field for it and the apply path never touches the
-        // mask. Accepting the change here would report a success that
-        // changed nothing, which is worse than saying it is not supported.
         return Err(STATUS_NOT_SUPPORTED);
     }
 
@@ -472,5 +472,76 @@ mod tests {
             tcpip_nsi_interface_merge(&n as *const _ as *const u8, &o as *const _ as *const u8, 240, AF_INET, &mut s, &mut c)
         };
         assert_eq!((r, c), (STATUS_SUCCESS, 0));
+    }
+
+    // The prefix cases below are Windows 11 26100, measured in
+    // win11-26100-setunicastipaddressentry-prefix-change.txt run j107: a
+    // changed prefix is applied and read back, a prefix past the family's
+    // maximum is refused with ERROR_INVALID_PARAMETER, and 0 and 32 are
+    // both stored as given.
+
+    fn urow() -> UnicastRw {
+        UnicastRw {
+            preferred_lifetime: LIFETIME_INFINITE,
+            valid_lifetime: LIFETIME_INFINITE,
+            prefix_origin: 1,
+            suffix_origin: 1,
+            on_link_prefix: 24,
+            unk: [0; 2],
+        }
+    }
+
+    fn usettings() -> UnicastSettings {
+        UnicastSettings {
+            preferred_lifetime: LIFETIME_INFINITE,
+            valid_lifetime: LIFETIME_INFINITE,
+            prefix_origin: 1,
+            suffix_origin: 1,
+            on_link_prefix: 24,
+        }
+    }
+
+    #[test]
+    fn a_shorter_prefix_is_applied() {
+        let mut n = urow();
+        n.on_link_prefix = 16;
+        let mut s = usettings();
+        assert_eq!(unicast_merge(&n, &urow(), &mut s), Ok(true));
+        assert_eq!(s.on_link_prefix, 16);
+    }
+
+    #[test]
+    fn a_longer_prefix_is_applied_too() {
+        let mut n = urow();
+        n.on_link_prefix = 32;
+        let mut s = usettings();
+        assert_eq!(unicast_merge(&n, &urow(), &mut s), Ok(true));
+        assert_eq!(s.on_link_prefix, 32);
+    }
+
+    #[test]
+    fn a_zero_prefix_is_stored_as_given() {
+        let mut n = urow();
+        n.on_link_prefix = 0;
+        let mut s = usettings();
+        assert_eq!(unicast_merge(&n, &urow(), &mut s), Ok(true));
+        assert_eq!(s.on_link_prefix, 0);
+    }
+
+    #[test]
+    fn a_prefix_past_the_maximum_is_refused_and_nothing_changes() {
+        let mut n = urow();
+        n.on_link_prefix = 33;
+        n.preferred_lifetime = 120;
+        let mut s = usettings();
+        assert_eq!(unicast_merge(&n, &urow(), &mut s), Err(STATUS_INVALID_PARAMETER));
+        assert_eq!(s, usettings());
+    }
+
+    #[test]
+    fn the_same_prefix_is_not_a_change() {
+        let mut s = usettings();
+        assert_eq!(unicast_merge(&urow(), &urow(), &mut s), Ok(false));
+        assert_eq!(s, usettings());
     }
 }

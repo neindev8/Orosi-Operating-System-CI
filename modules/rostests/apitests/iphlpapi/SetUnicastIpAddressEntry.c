@@ -12,6 +12,10 @@
 
 #define TEST_ADDRESS_V4     0x0a4d0008  /* 10.77.0.8, host order */
 #define ABSENT_ADDRESS_V4   0x0a4d00f8  /* 10.77.0.248, never created */
+/* 10.77.0.11: its low two bits are set, so a /30 makes it that network's
+   directed broadcast. The address above can never be one, whatever the
+   prefix, because its lowest bit is clear. */
+#define BCAST_PROBE_V4      0x0a4d000b
 #define TEST_PREFIX_V4      24
 
 /* Lifetimes to write. Both are finite and distinguishable from the infinite
@@ -156,26 +160,25 @@ START_TEST(SetUnicastIpAddressEntry)
            Read.OnLinkPrefixLength, PrefixBefore);
     }
 
-    /* A prefix length the address does not have now. Reporting success and
-       leaving the old prefix in place is the silent success this suite
-       exists to catch, so the call has to either apply the new prefix or
-       say it will not. */
+    /* A prefix length the address does not have now.
+       Measured on Windows 11 26100, in
+       win11-26100-setunicastipaddressentry-prefix-change.txt run j107: the
+       call returns NO_ERROR and the address reads back with the prefix
+       that was asked for, on a static address and on a DHCP lease alike. Reporting
+       success and leaving the old prefix in place is the silent success
+       this suite exists to catch. */
     {
-        UINT8 NewPrefix = (PrefixBefore == 24) ? 25 : 24;
+        UINT8 NewPrefix = (PrefixBefore == 24) ? 16 : 24;
 
         FillRow(&Row, TEST_ADDRESS_V4);
         Row.PreferredLifetime = TEST_PREFERRED;
         Row.ValidLifetime = TEST_VALID;
         Row.OnLinkPrefixLength = NewPrefix;
         Error = SetUnicastIpAddressEntry(&Row);
+        ok(Error == NO_ERROR,
+           "a changed prefix length gave %lu, where Windows applies it and "
+           "returns NO_ERROR\n", Error);
 
-        /*
-         * One check either way, so this always runs. Written as two
-         * branches it reported nothing at all on a machine where the call
-         * was refused, and the suite's count moved with it: the silent
-         * success it exists to catch went unseen on every leg where the
-         * refusal path was taken.
-         */
         if (Error == NO_ERROR)
         {
             Read.OnLinkPrefixLength = 0;
@@ -189,18 +192,93 @@ START_TEST(SetUnicastIpAddressEntry)
             {
                 ok(Read.OnLinkPrefixLength == NewPrefix,
                    "the set reported success for prefix length %u but the "
-                   "address still has %u\n", NewPrefix,
+                   "address has %u\n", NewPrefix,
                    Read.OnLinkPrefixLength);
             }
+
+            /* Put it back, so that what follows sees the address the rest of
+               this file was written against. */
+            FillRow(&Row, TEST_ADDRESS_V4);
+            Row.PreferredLifetime = TEST_PREFERRED;
+            Row.ValidLifetime = TEST_VALID;
+            Row.OnLinkPrefixLength = PrefixBefore;
+            SetUnicastIpAddressEntry(&Row);
+        }
+    }
+
+    /* A prefix longer than the family has. Measured in the same run: 33 is
+       refused with ERROR_INVALID_PARAMETER and the address keeps what it
+       had, which is the one refusal that run found in this field. */
+    {
+        FillRow(&Row, TEST_ADDRESS_V4);
+        Row.PreferredLifetime = TEST_PREFERRED;
+        Row.ValidLifetime = TEST_VALID;
+        Row.OnLinkPrefixLength = 33;
+        Error = SetUnicastIpAddressEntry(&Row);
+        ok(Error == ERROR_INVALID_PARAMETER,
+           "prefix length 33 on an IPv4 address gave %lu, where Windows "
+           "refuses it with ERROR_INVALID_PARAMETER\n", Error);
+
+        Read.OnLinkPrefixLength = 0;
+        FillRow(&Read, TEST_ADDRESS_V4);
+        if (GetUnicastIpAddressEntry(&Read) == NO_ERROR)
+        {
+            ok(Read.OnLinkPrefixLength == PrefixBefore,
+               "a refused prefix length left the address on %u, where it "
+               "should still have %u\n", Read.OnLinkPrefixLength,
+               PrefixBefore);
+        }
+    }
+
+    /* A prefix the address cannot take, asked for together with new
+       lifetimes. Whether Windows refuses a prefix that would make the
+       address its own network's broadcast is not measured, so this does not
+       say which answer is right: it says the answer has to be all of one or
+       all of the other. A refusal that has already written the lifetimes is
+       the partial success this suite exists to catch, and it reads back as
+       a failed call on an address that quietly changed. */
+    {
+        MIB_UNICASTIPADDRESS_ROW Probe;
+
+        FillRow(&Probe, BCAST_PROBE_V4);
+        DeleteUnicastIpAddressEntry(&Probe);
+
+        FillRow(&Probe, BCAST_PROBE_V4);
+        Probe.OnLinkPrefixLength = TEST_PREFIX_V4;
+        if (CreateUnicastIpAddressEntry(&Probe) != NO_ERROR)
+        {
+            skip("could not create the address for the broadcast case\n");
         }
         else
         {
-            /* Refusing is a legitimate answer; refusing with an error that
-             * says something else is not. */
-            ok(Error == ERROR_INVALID_PARAMETER,
-               "a changed prefix length was refused with %lu, where a "
-               "refusal of this is ERROR_INVALID_PARAMETER\n", Error);
-            trace("a changed prefix length was refused with %lu\n", Error);
+            FillRow(&Probe, BCAST_PROBE_V4);
+            Probe.PreferredLifetime = TEST_PREFERRED;
+            Probe.ValidLifetime = TEST_VALID;
+            Probe.OnLinkPrefixLength = 30;
+            Error = SetUnicastIpAddressEntry(&Probe);
+
+            FillRow(&Read, BCAST_PROBE_V4);
+            if (GetUnicastIpAddressEntry(&Read) != NO_ERROR)
+            {
+                ok(0, "the broadcast-case address could not be read back\n");
+            }
+            else if (Error == NO_ERROR)
+            {
+                ok(Read.OnLinkPrefixLength == 30,
+                   "the set was accepted but the address has prefix %u\n",
+                   Read.OnLinkPrefixLength);
+            }
+            else
+            {
+                ok(Read.ValidLifetime != TEST_VALID ||
+                   Read.PreferredLifetime != TEST_PREFERRED,
+                   "the set was refused with %lu, yet the lifetimes it "
+                   "carried were applied: preferred %lu valid %lu\n",
+                   Error, Read.PreferredLifetime, Read.ValidLifetime);
+            }
+
+            FillRow(&Probe, BCAST_PROBE_V4);
+            DeleteUnicastIpAddressEntry(&Probe);
         }
     }
 
