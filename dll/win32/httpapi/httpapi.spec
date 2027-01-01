@@ -1,5 +1,5 @@
 @ stub HttpAddFragmentToCache
-@ stdcall -stub HttpAddUrl(ptr wstr ptr)
+@ stdcall HttpAddUrl(ptr wstr ptr)
 @ stdcall -stub HttpAddUrlToUrlGroup(int64 wstr int64 long)
 @ stdcall HttpCloseRequestQueue(ptr)
 @ stdcall HttpCloseServerSession(int64)
@@ -36,9 +36,9 @@
 @ stdcall HttpReceiveHttpRequest(ptr int64 long ptr long ptr ptr)
 @ stdcall -stub HttpReceiveRequestEntityBody(ptr int64 long ptr long ptr ptr)
 @ stub HttpRemoveAllUrlsFromConfigGroup
-@ stdcall -stub HttpRemoveUrl(ptr wstr)
+@ stdcall HttpRemoveUrl(ptr wstr)
 @ stdcall -stub HttpRemoveUrlFromUrlGroup(int64 wstr long)
-@ stdcall -stub HttpSendHttpResponse(ptr int64 long ptr ptr ptr ptr long ptr ptr)
+@ stdcall HttpSendHttpResponse(ptr int64 long ptr ptr ptr ptr long ptr ptr)
 @ stub HttpSendResponseEntityBody
 @ stub HttpSetAppPoolInformation
 @ stub HttpSetConfigGroupInformation

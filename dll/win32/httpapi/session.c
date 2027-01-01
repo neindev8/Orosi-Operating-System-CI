@@ -10,6 +10,7 @@
 #include <winsvc.h>
 #include <winioctl.h>
 #include <drivers/http/httpqueue.h>
+#include <strsafe.h>
 
 #define HTTP_MAX_OBJECTS 4096
 
@@ -249,7 +250,7 @@ HttpCreateHttpHandle(PHANDLE Handle, ULONG Reserved)
 }
 
 static ULONG
-HttpQueueControl(HANDLE Queue, DWORD Code)
+HttpControlInput(HANDLE Queue, DWORD Code, PVOID Input, ULONG Size)
 {
     OVERLAPPED Overlapped = {0};
     DWORD Signature = 0, Bytes = 0, Error = ERROR_SUCCESS;
@@ -258,7 +259,7 @@ HttpQueueControl(HANDLE Queue, DWORD Code)
     if (!Event)
         return GetLastError();
     Overlapped.hEvent = (HANDLE)((ULONG_PTR)Event | 1);
-    if (!DeviceIoControl(Queue, Code, NULL, 0, &Signature, sizeof(Signature), &Bytes, &Overlapped))
+    if (!DeviceIoControl(Queue, Code, Input, Size, &Signature, sizeof(Signature), &Bytes, &Overlapped))
     {
         Error = GetLastError();
         if (Error == ERROR_IO_PENDING)
@@ -268,6 +269,122 @@ HttpQueueControl(HANDLE Queue, DWORD Code)
     if (!Error && Code == IOCTL_HTTP_QUEUE_CHECK &&
         (Bytes != sizeof(Signature) || Signature != HTTP_QUEUE_SIGNATURE))
         return ERROR_INVALID_HANDLE;
+    return Error;
+}
+
+static ULONG
+HttpQueueControl(HANDLE Queue, DWORD Code)
+{
+    return HttpControlInput(Queue, Code, NULL, 0);
+}
+
+static ULONG
+HttpLoopbackUrl(HANDLE Queue, PCWSTR Url, DWORD Code)
+{
+    static const WCHAR Prefix[] = L"http://127.0.0.1:";
+    ULONG Port = 0, Error;
+
+    if (!Url)
+        return ERROR_INVALID_PARAMETER;
+    if (wcsncmp(Url, Prefix, ARRAYSIZE(Prefix) - 1))
+        return ERROR_NOT_SUPPORTED;
+    Url += ARRAYSIZE(Prefix) - 1;
+    if (*Url == '0')
+        return ERROR_INVALID_PARAMETER;
+    while (*Url >= '0' && *Url <= '9')
+    {
+        Port = Port * 10 + *Url++ - '0';
+        if (Port > 65535)
+            return ERROR_INVALID_PARAMETER;
+    }
+    if (!Port || *Url != '/')
+        return ERROR_INVALID_PARAMETER;
+    if (Url[1] || Port < 1024)
+        return ERROR_NOT_SUPPORTED;
+    Error = HttpQueueControl(Queue, IOCTL_HTTP_QUEUE_CHECK);
+    return Error ? Error : HttpControlInput(Queue, Code, &Port, sizeof(Port));
+}
+
+ULONG WINAPI
+HttpAddUrl(HANDLE Queue, PCWSTR Url, PVOID Reserved)
+{
+    if (Reserved)
+        return ERROR_INVALID_PARAMETER;
+    return HttpLoopbackUrl(Queue, Url, IOCTL_HTTP_LISTEN);
+}
+
+ULONG WINAPI
+HttpRemoveUrl(HANDLE Queue, PCWSTR Url)
+{
+    return HttpLoopbackUrl(Queue, Url, IOCTL_HTTP_UNLISTEN);
+}
+
+ULONG WINAPI
+HttpSendHttpResponse(HANDLE Queue, HTTP_REQUEST_ID Id, ULONG Flags, HTTP_RESPONSE *Response,
+                     HTTP_CACHE_POLICY *Cache, ULONG *Returned, PVOID Reserved, ULONG ReservedSize,
+                     OVERLAPPED *Overlapped, HTTP_LOG_DATA *Log)
+{
+    HTTP_REPLY *Reply;
+    HTTP_RESPONSE_V1 *Base;
+    ULONG Error, Body = 0, Index;
+    SIZE_T Length;
+    HTTP_DATA_CHUNK *Chunk;
+    HRESULT Result;
+
+    if (!Id || !Response || Reserved || ReservedSize)
+        return ERROR_INVALID_PARAMETER;
+    Base = &Response->s;
+    if (Flags || Cache || Overlapped || Log || Base->Flags ||
+        Base->Headers.UnknownHeaderCount || Base->Headers.TrailerCount ||
+        Base->EntityChunkCount > 1)
+        return ERROR_NOT_SUPPORTED;
+    for (Index = 0; Index < HttpHeaderResponseMaximum; Index++)
+        if (Base->Headers.KnownHeaders[Index].RawValueLength)
+            return ERROR_NOT_SUPPORTED;
+    if (Base->StatusCode < 200 || Base->StatusCode > 599 ||
+        Base->ReasonLength > 128 || (Base->ReasonLength && !Base->pReason))
+        return ERROR_INVALID_PARAMETER;
+    for (Index = 0; Index < Base->ReasonLength; Index++)
+        if (Base->pReason[Index] < 32 || Base->pReason[Index] > 126)
+            return ERROR_INVALID_PARAMETER;
+    if (Base->StatusCode == 204 || Base->StatusCode == 304)
+        return ERROR_NOT_SUPPORTED;
+    Chunk = Base->pEntityChunks;
+    if (Base->EntityChunkCount)
+    {
+        if (!Chunk)
+            return ERROR_INVALID_PARAMETER;
+        if (Chunk->DataChunkType != HttpDataChunkFromMemory)
+            return ERROR_NOT_SUPPORTED;
+        Body = Chunk->FromMemory.BufferLength;
+        if (Body && !Chunk->FromMemory.pBuffer)
+            return ERROR_INVALID_PARAMETER;
+    }
+    Error = HttpQueueControl(Queue, IOCTL_HTTP_QUEUE_CHECK);
+    if (Error)
+        return Error;
+    Reply = HeapAlloc(GetProcessHeap(), 0, sizeof(*Reply));
+    if (!Reply)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    Reply->RequestId = Id;
+    Result = StringCbPrintfA(Reply->Data, sizeof(Reply->Data),
+                             "HTTP/1.1 %u %.*s\r\nConnection: close\r\nContent-Length: %lu\r\n\r\n",
+                             Base->StatusCode, Base->ReasonLength,
+                             Base->ReasonLength ? Base->pReason : "", Body);
+    if (FAILED(Result) || FAILED(StringCbLengthA(Reply->Data, sizeof(Reply->Data), &Length)) ||
+        Body > sizeof(Reply->Data) - Length)
+        Error = ERROR_NOT_SUPPORTED;
+    else
+    {
+        if (Body)
+            CopyMemory(Reply->Data + Length, Chunk->FromMemory.pBuffer, Body);
+        Length += Body;
+        Error = HttpControlInput(Queue, IOCTL_HTTP_REPLY, Reply,
+                                 FIELD_OFFSET(HTTP_REPLY, Data) + (ULONG)Length);
+        if (!Error && Returned)
+            *Returned = (ULONG)Length;
+    }
+    HeapFree(GetProcessHeap(), 0, Reply);
     return Error;
 }
 

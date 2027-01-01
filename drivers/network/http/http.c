@@ -10,6 +10,9 @@
 #include <wsk.h>
 #include <wdmsec.h>
 #include <drivers/http/httpqueue.h>
+#include <http.h>
+#include <ntstrsafe.h>
+#include "frame.h"
 
 #define HTTP_TAG 'qptH'
 #define HTTP_MAX_WAITERS 16
@@ -22,8 +25,19 @@ typedef struct _HTTP_QUEUE
     LIST_ENTRY Waiters;
     ULONG Count;
     BOOLEAN Shutdown;
+    KMUTEX Control;
+    HANDLE Thread;
+    KEVENT Stop, Started, Ready, Replied, Sent, Completed;
+    NTSTATUS Result;
+    ULONG Port;
+    PIRP Operation;
+    ULONGLONG Id;
+    ULONG ReplySize;
+    CHAR Data[HTTP_MAX_HEADER_BYTES];
 } HTTP_QUEUE;
 
+static WSK_PROVIDER_NPI Provider;
+static DECLSPEC_ALIGN(8) LONG64 NextId;
 static WSK_REGISTRATION Registration;
 static const WSK_CLIENT_DISPATCH ClientDispatch = { MAKE_WSK_VERSION(1, 0), 0, NULL };
 static WSK_CLIENT_NPI Client = { NULL, &ClientDispatch };
@@ -63,6 +77,7 @@ HttpInsert(PIO_CSQ Csq, PIRP Irp, PVOID Context)
     if (Queue->Count >= HTTP_MAX_WAITERS)
         return STATUS_QUOTA_EXCEEDED;
     InsertTailList(&Queue->Waiters, &Irp->Tail.Overlay.ListEntry);
+    KeSetEvent(&Queue->Ready, IO_NO_INCREMENT, FALSE);
     Queue->Count++;
     return STATUS_SUCCESS;
 }
@@ -73,6 +88,8 @@ HttpRemove(PIO_CSQ Csq, PIRP Irp)
     HTTP_QUEUE *Queue = CONTAINING_RECORD(Csq, HTTP_QUEUE, Csq);
     RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
     Queue->Count--;
+    if (!Queue->Count)
+        KeClearEvent(&Queue->Ready);
 }
 
 static PIRP NTAPI
@@ -95,16 +112,311 @@ HttpCancel(PIO_CSQ Csq, PIRP Irp)
 }
 
 static VOID
+HttpStop(HTTP_QUEUE *Queue)
+{
+    if (!Queue->Thread)
+        return;
+    KeSetEvent(&Queue->Stop, IO_NO_INCREMENT, FALSE);
+    ZwWaitForSingleObject(Queue->Thread, FALSE, NULL);
+    ZwClose(Queue->Thread);
+    Queue->Thread = NULL;
+}
+
+static VOID
 HttpShutdown(HTTP_QUEUE *Queue)
 {
     KIRQL Irql;
     PIRP Irp;
 
+    KeWaitForSingleObject(&Queue->Control, Executive, KernelMode, FALSE, NULL);
     KeAcquireSpinLock(&Queue->Lock, &Irql);
     Queue->Shutdown = TRUE;
     KeReleaseSpinLock(&Queue->Lock, Irql);
+    HttpStop(Queue);
+    KeReleaseMutex(&Queue->Control, FALSE);
     while ((Irp = IoCsqRemoveNextIrp(&Queue->Csq, NULL)) != NULL)
         HttpComplete(Irp, STATUS_CANCELLED, 0);
+}
+
+static NTSTATUS NTAPI
+HttpIoDone(PDEVICE_OBJECT Device, PIRP Irp, PVOID Context)
+{
+    UNREFERENCED_PARAMETER(Device);
+    UNREFERENCED_PARAMETER(Irp);
+    KeSetEvent(Context, IO_NO_INCREMENT, FALSE);
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+static PIRP
+HttpPrepare(HTTP_QUEUE *Queue)
+{
+    IoReuseIrp(Queue->Operation, STATUS_UNSUCCESSFUL);
+    KeClearEvent(&Queue->Completed);
+    IoSetCompletionRoutine(Queue->Operation, HttpIoDone, &Queue->Completed, TRUE, TRUE, TRUE);
+    return Queue->Operation;
+}
+
+static BOOLEAN
+HttpWait(HTTP_QUEUE *Queue, PKEVENT Event, ULONG Seconds)
+{
+    PVOID Objects[] = { Event, &Queue->Stop };
+    LARGE_INTEGER Limit;
+    Limit.QuadPart = -10000000LL * Seconds;
+    return KeWaitForMultipleObjects(2, Objects, WaitAny, Executive, KernelMode,
+                                    FALSE, Seconds ? &Limit : NULL, NULL) == STATUS_WAIT_0;
+}
+
+static NTSTATUS
+HttpFinish(HTTP_QUEUE *Queue, ULONG Seconds)
+{
+    if (!HttpWait(Queue, &Queue->Completed, Seconds))
+    {
+        IoCancelIrp(Queue->Operation);
+        KeWaitForSingleObject(&Queue->Completed, Executive, KernelMode, FALSE, NULL);
+    }
+    return Queue->Operation->IoStatus.Status;
+}
+
+static VOID
+HttpDisconnect(HTTP_QUEUE *Queue, PWSK_SOCKET Socket)
+{
+    const WSK_PROVIDER_BASIC_DISPATCH *Basic = Socket->Dispatch;
+    Basic->WskCloseSocket(Socket, HttpPrepare(Queue));
+    KeWaitForSingleObject(&Queue->Completed, Executive, KernelMode, FALSE, NULL);
+}
+
+static NTSTATUS
+HttpTransfer(HTTP_QUEUE *Queue, PWSK_SOCKET Socket, BOOLEAN Send, ULONG Offset, ULONG Length)
+{
+    const WSK_PROVIDER_CONNECTION_DISPATCH *Ops = Socket->Dispatch;
+    WSK_BUF Buffer;
+    NTSTATUS Status;
+
+    Buffer.Mdl = IoAllocateMdl(Queue->Data + Offset, Length, FALSE, FALSE, NULL);
+    if (!Buffer.Mdl)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    MmBuildMdlForNonPagedPool(Buffer.Mdl);
+    Buffer.Offset = 0;
+    Buffer.Length = Length;
+    if (Send)
+        Ops->WskSend(Socket, &Buffer, 0, HttpPrepare(Queue));
+    else
+        Ops->WskReceive(Socket, &Buffer, 0, HttpPrepare(Queue));
+    Status = HttpFinish(Queue, 5);
+    IoFreeMdl(Buffer.Mdl);
+    if (NT_SUCCESS(Status) && (!Queue->Operation->IoStatus.Information ||
+        Queue->Operation->IoStatus.Information > Length))
+        return STATUS_CONNECTION_DISCONNECTED;
+    return Status;
+}
+
+static BOOLEAN
+HttpDeliver(HTTP_QUEUE *Queue, HTTP_FRAME *Frame, SOCKADDR_IN *Addresses)
+{
+    HTTP_REQUEST Request = {0};
+    HTTP_REQUEST_V1 *Base = &Request.s;
+    ULONG Size = sizeof(Request) + 2 * sizeof(SOCKADDR_IN) + Frame->HeaderBytes;
+    PIRP Irp;
+    PCHAR Output, User;
+    KIRQL Level;
+
+    if (!HttpWait(Queue, &Queue->Ready, 5))
+        return FALSE;
+    Irp = IoCsqRemoveNextIrp(&Queue->Csq, NULL);
+    if (!Irp)
+        return FALSE;
+    if (MmGetMdlByteCount(Irp->MdlAddress) < Size)
+    {
+        HttpComplete(Irp, STATUS_BUFFER_TOO_SMALL, 0);
+        return FALSE;
+    }
+    Output = MmGetSystemAddressForMdlSafe(Irp->MdlAddress, NormalPagePriority);
+    if (!Output)
+    {
+        HttpComplete(Irp, STATUS_INSUFFICIENT_RESOURCES, 0);
+        return FALSE;
+    }
+    User = (PCHAR)MmGetMdlVirtualAddress(Irp->MdlAddress) + sizeof(Request);
+    Base->Address.pLocalAddress = (PSOCKADDR)User;
+    Base->Address.pRemoteAddress = (PSOCKADDR)(User + sizeof(SOCKADDR_IN));
+    User += 2 * sizeof(SOCKADDR_IN);
+    Base->ConnectionId = Base->RawConnectionId = Base->RequestId = InterlockedIncrement64(&NextId);
+    Base->Version.MajorVersion = Base->Version.MinorVersion = 1;
+    Base->Verb = HttpVerbGET;
+    Base->BytesReceived = Frame->HeaderBytes;
+    Base->RawUrlLength = (USHORT)Frame->TargetLength;
+    Base->pRawUrl = User + Frame->TargetOffset;
+    Base->Headers.KnownHeaders[HttpHeaderHost].RawValueLength = (USHORT)Frame->HostLength;
+    Base->Headers.KnownHeaders[HttpHeaderHost].pRawValue = User + Frame->HostOffset;
+    RtlCopyMemory(Output, &Request, sizeof(Request));
+    RtlCopyMemory(Output + sizeof(Request), Addresses, 2 * sizeof(SOCKADDR_IN));
+    RtlCopyMemory(Output + sizeof(Request) + 2 * sizeof(SOCKADDR_IN), Queue->Data, Frame->HeaderBytes);
+    KeAcquireSpinLock(&Queue->Lock, &Level);
+    KeClearEvent(&Queue->Replied);
+    Queue->Id = Base->RequestId;
+    KeReleaseSpinLock(&Queue->Lock, Level);
+    HttpComplete(Irp, STATUS_SUCCESS, Size);
+    return TRUE;
+}
+
+static VOID
+HttpServe(HTTP_QUEUE *Queue, PWSK_SOCKET Socket, SOCKADDR_IN *Addresses, PCSTR Host, SIZE_T HostLength)
+{
+    HTTP_FRAME Frame;
+    ULONG Used = 0;
+    KIRQL Level;
+    ULONG Reads = 0;
+    HTTP_PARSE_STATUS Parsed;
+    BOOLEAN Reply;
+    do
+    {
+        if (++Reads > 32 || Used == sizeof(Queue->Data) ||
+            !NT_SUCCESS(HttpTransfer(Queue, Socket, FALSE, Used, sizeof(Queue->Data) - Used)))
+            return;
+        Used += (ULONG)Queue->Operation->IoStatus.Information;
+        Parsed = HttpParseFrame(Queue->Data, Used, &Frame);
+    } while (Parsed == HttpParseIncomplete);
+    if (Parsed != HttpParseComplete || Frame.HeaderBytes != Used || Frame.BodyBytes ||
+        Frame.MethodLength != 3 || RtlCompareMemory(Queue->Data, "GET", 3) != 3 ||
+        Queue->Data[Frame.TargetOffset + Frame.TargetLength + 8] != '1' ||
+        Frame.HostLength != HostLength ||
+        RtlCompareMemory(Queue->Data + Frame.HostOffset, Host, HostLength) != HostLength ||
+        !HttpDeliver(Queue, &Frame, Addresses))
+        return;
+    HttpWait(Queue, &Queue->Replied, 10);
+    KeAcquireSpinLock(&Queue->Lock, &Level);
+    Queue->Id = 0;
+    Reply = KeReadStateEvent(&Queue->Replied) != 0;
+    KeReleaseSpinLock(&Queue->Lock, Level);
+    if (!Reply)
+        return;
+    Queue->Result = HttpTransfer(Queue, Socket, TRUE, 0, Queue->ReplySize);
+    if (NT_SUCCESS(Queue->Result) && Queue->Operation->IoStatus.Information != Queue->ReplySize)
+        Queue->Result = STATUS_DEVICE_DATA_ERROR;
+    KeSetEvent(&Queue->Sent, IO_NO_INCREMENT, FALSE);
+}
+
+static VOID NTAPI
+HttpWorker(PVOID Context)
+{
+    HTTP_QUEUE *Queue = Context;
+    SOCKADDR_IN Addresses[2] = {0};
+    PWSK_SOCKET Listener = NULL, Socket;
+    const WSK_PROVIDER_LISTEN_DISPATCH *Ops = NULL;
+    NTSTATUS Status = STATUS_INSUFFICIENT_RESOURCES;
+    CHAR Host[24];
+    SIZE_T HostLength = 0;
+
+    Addresses[0].sin_family = AF_INET;
+    Addresses[0].sin_port = RtlUshortByteSwap((USHORT)Queue->Port);
+    Addresses[0].sin_addr.s_addr = RtlUlongByteSwap(0x7f000001);
+    Queue->Operation = IoAllocateIrp(1, FALSE);
+    if (Queue->Operation)
+    {
+        Provider.Dispatch->WskSocket(Provider.Client, AF_INET, SOCK_STREAM, IPPROTO_TCP,
+                                     WSK_FLAG_LISTEN_SOCKET, NULL, NULL, NULL, NULL, NULL,
+                                     HttpPrepare(Queue));
+        Status = HttpFinish(Queue, 5);
+        if (NT_SUCCESS(Status))
+        {
+            Listener = (PWSK_SOCKET)Queue->Operation->IoStatus.Information;
+            Ops = Listener->Dispatch;
+            Ops->WskBind(Listener, (PSOCKADDR)Addresses, 0, HttpPrepare(Queue));
+            Status = HttpFinish(Queue, 5);
+        }
+    }
+    if (NT_SUCCESS(Status))
+        Status = RtlStringCbPrintfA(Host, sizeof(Host), "127.0.0.1:%lu", Queue->Port);
+    if (NT_SUCCESS(Status))
+        Status = RtlStringCbLengthA(Host, sizeof(Host), &HostLength);
+    Queue->Result = Status;
+    KeSetEvent(&Queue->Started, IO_NO_INCREMENT, FALSE);
+    while (NT_SUCCESS(Status) && !KeReadStateEvent(&Queue->Stop))
+    {
+        RtlZeroMemory(Addresses, sizeof(Addresses));
+        Ops->WskAccept(Listener, 0, NULL, NULL, (PSOCKADDR)Addresses,
+                       (PSOCKADDR)&Addresses[1], HttpPrepare(Queue));
+        Status = HttpFinish(Queue, 0);
+        if (!NT_SUCCESS(Status))
+            break;
+        Socket = (PWSK_SOCKET)Queue->Operation->IoStatus.Information;
+        if (Addresses[1].sin_family == AF_INET &&
+            Addresses[1].sin_addr.s_addr == RtlUlongByteSwap(0x7f000001))
+            HttpServe(Queue, Socket, Addresses, Host, HostLength);
+        HttpDisconnect(Queue, Socket);
+    }
+    if (Listener)
+        HttpDisconnect(Queue, Listener);
+    if (Queue->Operation)
+        IoFreeIrp(Queue->Operation);
+    PsTerminateSystemThread(Status);
+}
+
+static NTSTATUS
+HttpControl(HTTP_QUEUE *Queue, ULONG Code, PVOID Buffer, ULONG Size)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    NTSTATUS Status = STATUS_INVALID_PARAMETER;
+    HTTP_REPLY *Reply = Buffer;
+    ULONG Port;
+    KIRQL Level;
+
+    KeWaitForSingleObject(&Queue->Control, Executive, KernelMode, FALSE, NULL);
+    if (Queue->Shutdown)
+        Status = STATUS_CANCELLED;
+    else if (Code == IOCTL_HTTP_REPLY)
+    {
+        if (Size > FIELD_OFFSET(HTTP_REPLY, Data) && Size <= sizeof(*Reply) && Reply->RequestId)
+        {
+            KeAcquireSpinLock(&Queue->Lock, &Level);
+            if (Reply->RequestId == Queue->Id)
+            {
+                Queue->Id = 0;
+                Queue->ReplySize = Size - FIELD_OFFSET(HTTP_REPLY, Data);
+                RtlCopyMemory(Queue->Data, Reply->Data, Queue->ReplySize);
+                KeSetEvent(&Queue->Replied, IO_NO_INCREMENT, FALSE);
+                Status = STATUS_SUCCESS;
+            }
+            KeReleaseSpinLock(&Queue->Lock, Level);
+            if (NT_SUCCESS(Status))
+            {
+                KeWaitForSingleObject(&Queue->Sent, Executive, KernelMode, FALSE, NULL);
+                Status = Queue->Result;
+            }
+        }
+    }
+    else if (Size == sizeof(Port))
+    {
+        Port = *(PULONG)Buffer;
+        if (Code == IOCTL_HTTP_UNLISTEN)
+        {
+            Status = STATUS_OBJECT_NAME_NOT_FOUND;
+            if (Queue->Thread && Port == Queue->Port)
+            {
+                HttpStop(Queue);
+                Status = STATUS_SUCCESS;
+            }
+        }
+        else if (Queue->Thread)
+            Status = STATUS_OBJECT_NAME_COLLISION;
+        else if (Port >= 1024 && Port <= 65535)
+        {
+            Queue->Port = Port;
+            KeClearEvent(&Queue->Stop);
+            InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+            Status = PsCreateSystemThread(&Queue->Thread, SYNCHRONIZE, &Attributes,
+                                          NULL, NULL, HttpWorker, Queue);
+            if (NT_SUCCESS(Status))
+            {
+                KeWaitForSingleObject(&Queue->Started, Executive, KernelMode, FALSE, NULL);
+                Status = Queue->Result;
+                if (!NT_SUCCESS(Status))
+                    HttpStop(Queue);
+            }
+        }
+    }
+    KeReleaseMutex(&Queue->Control, FALSE);
+    return Status;
 }
 
 static NTSTATUS
@@ -123,6 +435,13 @@ HttpOpen(PFILE_OBJECT File)
         {
             RtlZeroMemory(Queue, sizeof(*Queue));
             KeInitializeSpinLock(&Queue->Lock);
+            KeInitializeMutex(&Queue->Control, 0);
+            KeInitializeEvent(&Queue->Stop, NotificationEvent, FALSE);
+            KeInitializeEvent(&Queue->Ready, NotificationEvent, FALSE);
+            KeInitializeEvent(&Queue->Started, SynchronizationEvent, FALSE);
+            KeInitializeEvent(&Queue->Replied, NotificationEvent, FALSE);
+            KeInitializeEvent(&Queue->Sent, SynchronizationEvent, FALSE);
+            KeInitializeEvent(&Queue->Completed, NotificationEvent, FALSE);
             InitializeListHead(&Queue->Waiters);
             Status = IoCsqInitializeEx(&Queue->Csq, HttpInsert, HttpRemove, HttpPeek,
                                        HttpAcquire, HttpRelease, HttpCancel);
@@ -186,7 +505,22 @@ HttpDispatch(PDEVICE_OBJECT Device, PIRP Irp)
                 Status = STATUS_SUCCESS;
                 break;
 
+            case IOCTL_HTTP_LISTEN:
+            case IOCTL_HTTP_UNLISTEN:
+            case IOCTL_HTTP_REPLY:
+                Status = HttpControl(Queue, Stack->Parameters.DeviceIoControl.IoControlCode,
+                                     Irp->AssociatedIrp.SystemBuffer,
+                                     Stack->Parameters.DeviceIoControl.InputBufferLength);
+                break;
+
             case IOCTL_HTTP_QUEUE_RECEIVE:
+#ifdef _WIN64
+                if (IoIs32bitProcess(Irp))
+                {
+                    Status = STATUS_NOT_SUPPORTED;
+                    break;
+                }
+#endif
                 if (!Length || Length > HTTP_QUEUE_MAX_RECEIVE || !Irp->MdlAddress)
                 {
                     Status = STATUS_INVALID_PARAMETER;
@@ -207,6 +541,7 @@ HttpUnload(PDRIVER_OBJECT Driver)
 {
     IoDeleteSymbolicLink(&Link);
     IoDeleteDevice(Driver->DeviceObject);
+    WskReleaseProviderNPI(&Registration);
     WskDeregister(&Registration);
 }
 
@@ -222,6 +557,12 @@ DriverEntry(PDRIVER_OBJECT Driver, PUNICODE_STRING RegistryPath)
     if (!NT_SUCCESS(Status))
         return Status;
 
+    Status = WskCaptureProviderNPI(&Registration, WSK_NO_WAIT, &Provider);
+    if (!NT_SUCCESS(Status))
+    {
+        WskDeregister(&Registration);
+        return Status;
+    }
     Status = IoCreateDeviceSecure(Driver, 0, &Name, FILE_DEVICE_NETWORK, FILE_DEVICE_SECURE_OPEN,
                                   FALSE, &SDDL_DEVOBJ_SYS_ALL_ADM_ALL, NULL, &Device);
     if (NT_SUCCESS(Status))
@@ -239,6 +580,7 @@ DriverEntry(PDRIVER_OBJECT Driver, PUNICODE_STRING RegistryPath)
         }
         IoDeleteDevice(Device);
     }
+    WskReleaseProviderNPI(&Registration);
     WskDeregister(&Registration);
     return Status;
 }
