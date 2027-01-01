@@ -307,6 +307,227 @@ TestPeerResetControl(void)
     closesocket(Client);
 }
 
+/* The same ioctl an abort uses, with the caller naming the directions instead.
+   Kept apart from AbortTheConnection so a reader can see at a glance which of
+   these tests asks for an abort and which asks for a shutdown. */
+static NTSTATUS
+ShutdownTheConnection(SOCKET Socket, ULONG DisconnectType)
+{
+    IO_STATUS_BLOCK IoStatus;
+    AFD_DISCONNECT_INFO Disconnect;
+
+    Disconnect.DisconnectType = DisconnectType;
+    Disconnect.Timeout.QuadPart = 0;
+
+    RtlZeroMemory(&IoStatus, sizeof(IoStatus));
+    return NtDeviceIoControlFile((HANDLE)Socket,
+                                 NULL,
+                                 NULL,
+                                 NULL,
+                                 &IoStatus,
+                                 IOCTL_AFD_DISCONNECT,
+                                 &Disconnect,
+                                 sizeof(Disconnect),
+                                 NULL,
+                                 0);
+}
+
+/* A receive that cannot outlive the test.
+
+   The red for this series leaves the peer, and sometimes this end, on a stream
+   that is healthy and empty, where a blocking recv never returns. The first red
+   leg proved how bad that is: the suite stopped at the first failing assertion
+   and printed no result line at all, so the case after it never ran and the
+   harness reported neither a pass nor a failure. A test that hangs on its own
+   red reports nothing, not even the defect it was written to catch.
+
+   select() decides first, so a stream that says nothing is an answer rather than
+   a stall. RECV_TIMED_OUT is deliberately not a value any assertion accepts. */
+#define RECV_TIMED_OUT (-3)
+
+static int
+RecvWithin(SOCKET Socket, char *Buffer, int Length, ULONG Milliseconds, int *Error)
+{
+    struct timeval Timeout;
+    fd_set Readable;
+    int Ready, Result;
+
+    FD_ZERO(&Readable);
+    FD_SET(Socket, &Readable);
+    Timeout.tv_sec = Milliseconds / 1000;
+    Timeout.tv_usec = (Milliseconds % 1000) * 1000;
+
+    Ready = select(0, &Readable, NULL, NULL, &Timeout);
+    if (Ready == 0)
+    {
+        trace("nothing became readable within %lu ms\n", Milliseconds);
+        *Error = 0;
+        return RECV_TIMED_OUT;
+    }
+    if (Ready == SOCKET_ERROR)
+    {
+        *Error = WSAGetLastError();
+        trace("select failed, error %d\n", *Error);
+        return SOCKET_ERROR;
+    }
+
+    SetLastError(0xdeadbeef);
+    Result = recv(Socket, Buffer, Length, 0);
+    *Error = (Result == SOCKET_ERROR) ? WSAGetLastError() : 0;
+    return Result;
+}
+
+static void
+TestShutdownReceiveOverUnreadData(void)
+{
+    SOCKET Client, Peer;
+    CHAR Buffer[128];
+    NTSTATUS Status;
+    int Result, Error, PeerResult, PeerError;
+    ULONG Readable;
+
+    Client = MakePair(&Peer);
+    if (Client == INVALID_SOCKET)
+    {
+        skip("no connected pair, so nothing to shut down\n");
+        return;
+    }
+
+    /* Data the application never reads. That is the whole difference between
+       this case and a shutdown over an empty receive buffer, which is left
+       alone on purpose. */
+    if (send(Peer, "0123456789", 10, 0) != 10)
+    {
+        skip("could not leave data unread on the socket\n");
+        goto Exit;
+    }
+    Sleep(200);
+
+    Readable = 0;
+    if (ioctlsocket(Client, FIONREAD, &Readable) == 0)
+        trace("%lu byte(s) sat unread before the shutdown\n", Readable);
+
+    Status = ShutdownTheConnection(Client, AFD_DISCONNECT_RECV);
+    trace("the receive-direction shutdown was answered 0x%08lx\n", Status);
+    ok(Status == STATUS_SUCCESS || Status == STATUS_PENDING,
+       "the receive-direction shutdown was answered 0x%08lx\n", Status);
+
+    Result = RecvWithin(Client, Buffer, sizeof(Buffer), 2000, &Error);
+    trace("a receive after the shutdown returned %d, error %d\n", Result, Error);
+
+    /* Measured on Windows 11 26100.1742 (j125): shutting down the receive
+       direction over unread data RESETS the connection. The data is discarded
+       and every later call names WSAECONNABORTED, so this is neither an end of
+       stream nor WSAESHUTDOWN. */
+    ok(Result == SOCKET_ERROR && Error == WSAECONNABORTED,
+       "a receive after the shutdown returned %d error %d, expected WSAECONNABORTED\n",
+       Result, Error);
+
+    /* The other half of a reset is what the peer is told. A shutdown that only
+       stops this end reading would leave the peer on a healthy stream; an abort
+       reaches it. Asking here is what keeps the first assertion honest. */
+    PeerResult = RecvWithin(Peer, Buffer, sizeof(Buffer), 2000, &PeerError);
+    trace("the peer's receive returned %d, error %d\n", PeerResult, PeerError);
+    ok(PeerResult == SOCKET_ERROR && PeerError == WSAECONNRESET,
+       "the peer's receive returned %d error %d, expected WSAECONNRESET\n",
+       PeerResult, PeerError);
+
+Exit:
+    closesocket(Client);
+    if (Peer != INVALID_SOCKET)
+        closesocket(Peer);
+}
+
+static void
+TestShutdownBothLeavesParkedReceive(void)
+{
+    SOCKET Client, Peer;
+    HANDLE Parked;
+    CHAR Buffer[128];
+    NTSTATUS Status;
+    DWORD Waited;
+    int Result, Error, PeerResult, PeerError;
+
+    ParkedResult = -2;
+    ParkedError = -2;
+
+    Client = MakePair(&Peer);
+    if (Client == INVALID_SOCKET)
+    {
+        skip("no connected pair, so nothing to park a receive on\n");
+        return;
+    }
+
+    Parked = CreateThread(NULL, 0, ReceiveForever, (LPVOID)(ULONG_PTR)Client, 0, NULL);
+    if (Parked == NULL)
+    {
+        skip("could not park a receive\n");
+        goto Exit;
+    }
+    Sleep(300);
+
+    /* Both directions, gracefully, with NOTHING unread - the case j125 measured
+       and the one this card is about. */
+    Status = ShutdownTheConnection(Client, AFD_DISCONNECT_RECV | AFD_DISCONNECT_SEND);
+    trace("the graceful shutdown of both directions was answered 0x%08lx\n", Status);
+    ok(Status == STATUS_SUCCESS || Status == STATUS_PENDING,
+       "the graceful shutdown of both directions was answered 0x%08lx\n", Status);
+
+    /* Measured on 26100: the parked receive is NOT completed by the shutdown.
+       It is still pending afterwards. A receive that comes back here has been
+       answered with an end of stream the platform does not give. */
+    Waited = WaitForSingleObject(Parked, 2000);
+    ok(Waited == WAIT_TIMEOUT,
+       "the shutdown completed the parked receive (wait %lu, result %ld error %ld); "
+       "on 26100 it stays pending\n",
+       Waited, (long)ParkedResult, (long)ParkedError);
+
+    /* And it is still a live receive: data the peer sends AFTERWARDS satisfies
+       it, with the receive direction already shut down. This is the half that
+       a fix returning an end of stream early cannot imitate. */
+    if (send(Peer, "0123456789", 10, 0) == 10)
+    {
+        Waited = WaitForSingleObject(Parked, 10000);
+        trace("after 10 later bytes the parked receive returned %ld, error %ld\n",
+              (long)ParkedResult, (long)ParkedError);
+        ok(Waited == WAIT_OBJECT_0,
+           "the parked receive never took the data sent after the shutdown\n");
+        ok(ParkedResult == 10,
+           "the parked receive returned %ld, expected the 10 bytes sent after the shutdown\n",
+           (long)ParkedResult);
+    }
+    else
+    {
+        skip("could not send after the shutdown, so the later-data half is untested\n");
+    }
+
+    /* A receive ISSUED after the shutdown is refused, and named as a shutdown
+       rather than an abort. That distinction is the point: the same socket owes
+       one answer to a call that was already waiting and a different one to a
+       call that arrives later. */
+    Result = RecvWithin(Client, Buffer, sizeof(Buffer), 2000, &Error);
+    trace("a receive issued after the shutdown returned %d, error %d\n", Result, Error);
+    ok(Result == SOCKET_ERROR && Error == WSAESHUTDOWN,
+       "a receive issued after the shutdown returned %d error %d, expected WSAESHUTDOWN\n",
+       Result, Error);
+
+    /* The peer was told the stream ended, not that it was reset. If this says
+       10054 then the graceful path has turned abortive and the fix for the
+       other card in this series has reached a case it was not meant to. */
+    PeerResult = RecvWithin(Peer, Buffer, sizeof(Buffer), 2000, &PeerError);
+    trace("the peer's receive returned %d, error %d\n", PeerResult, PeerError);
+    ok(PeerResult == 0,
+       "the peer's receive returned %d, expected a graceful end of stream\n",
+       PeerResult);
+
+    CloseHandle(Parked);
+
+Exit:
+    closesocket(Client);
+    if (Peer != INVALID_SOCKET)
+        closesocket(Peer);
+}
+
 START_TEST(disconnect)
 {
     WSADATA Data;
@@ -321,6 +542,9 @@ START_TEST(disconnect)
     TestAbortUnderTwoParkedReceives();
     TestAbortWithNothingWaiting();
     TestPeerResetControl();
+
+    TestShutdownReceiveOverUnreadData();
+    TestShutdownBothLeavesParkedReceive();
 
     WSACleanup();
 }
