@@ -12,7 +12,7 @@
  * no sequence is fabricated.
  * LBI_BUILDLAB/LBI_BUILDLABEX are the NT-shaped strings (Orosi version, lab,
  * stamp); LBI_BUILDLABLBI is the ledger label, the same as LBI_LABEL.
- * Grammar: sdk/tools/lbi/lbi_format.py; spec: shared/libernt/lbi/WS-B-LBI-SPEC.md.
+ * Grammar: sdk/tools/lbi/lbi_format.py.
  *
  * Usable from C, C++ and resource scripts (string macros only, plus integers).
  */

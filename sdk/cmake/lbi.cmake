@@ -6,7 +6,6 @@
 #              lbi.json (diagnostics, provenance manifest).
 # COPYRIGHT:   Copyright 2026 Leeway Open Software
 #
-# Spec: shared/libernt/lbi/WS-B-LBI-SPEC.md section 6.
 #
 # Inputs
 #   LBI_ALLOCATION_FILE     lbi-allocation.cmake written by sdk/tools/lbi/lbi_alloc.py

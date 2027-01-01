@@ -40,7 +40,7 @@ struct PersPidl
 };
 #pragma pack(pop)
 
-/* ABI of the page component, see shared/libernt/shell/personalization-cp-namespace/DESIGN.md */
+/* ABI of the personalization page component */
 struct LWPAGE_HOST
 {
     DWORD cbSize;

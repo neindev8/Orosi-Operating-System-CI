@@ -284,8 +284,7 @@ LdrFindResource_U(PVOID BaseAddress,
 }
 
 /*
- * LdrFindResourceEx_U: only what black-box probes of Windows 11 (26100) showed is implemented
- * (shared/libernt/compat-debt/ntdll-research/PROBE-RESULTS.md, group B):
+ * LdrFindResourceEx_U: only what black-box probes of Windows 11 (26100) showed is implemented:
  *  - Flags 0 with Count 3 finds the same entry as LdrFindResource_U at the language level.
  *  - Flags 0 with Count 0, 2 or 5, and Flags 1 with Count 3, fail with 0xC00000F1.
  *  - A NULL Path faults (the exception is not caught), as it does there.
