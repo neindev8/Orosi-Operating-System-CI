@@ -29,9 +29,9 @@ use core::mem::size_of;
 pub const NSI_SET_DEFAULT: u32 = 0;
 /// `IF_MAX_STRING_SIZE` + 1, in WCHARs
 pub const COUNTED_STRING_CHARS: usize = 257;
-/// `IF_MAX_PHYS_ADDRESS_LENGTH`
+/// `sizeof(GUID)`
 pub const GUID_LENGTH: usize = 16;
-
+/// `IF_MAX_PHYS_ADDRESS_LENGTH`
 pub const PHYS_ADDRESS_LENGTH: usize = 32;
 /// `sizeof(NET_LUID)`
 pub const NET_LUID_SIZE: usize = 8;
@@ -99,7 +99,7 @@ fn same_string(a: &CountedString, b: &CountedString) -> bool {
     true
 }
 
-/// Whether two physical addresses say the same thing, by the same reasoning.
+/// Whether two network GUIDs are the same.
 /* Comparing the two arrays with == reads well but compiles, on i686 at least, to a call to
  * memcmp, which a kernel crate with an allowed-externs list does not have. The loop says the
  * same thing in symbols the crate is allowed to reference on every target. */
@@ -114,6 +114,7 @@ fn same_guid(a: &[u8; GUID_LENGTH], b: &[u8; GUID_LENGTH]) -> bool {
     true
 }
 
+/// Whether two physical addresses say the same thing, by the same reasoning.
 fn same_phys(a: &PhysicalAddress, b: &PhysicalAddress) -> bool {
     if a.length != b.length {
         return false;
