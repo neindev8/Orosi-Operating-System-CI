@@ -121,12 +121,13 @@ NsiProxyCopyKeyedInput(
     _In_ ULONG HeaderSize,
     _In_ ULONG KeyOffset,
     _In_ ULONG KeySize,
+    _In_ ULONG MaxSize,
     _Outptr_ PVOID *Copy)
 {
     PVOID Buffer;
 
     *Copy = NULL;
-    if (InputLength < HeaderSize || KeySize > NSIPROXY_MAX_KEY_SIZE || InputLength - KeyOffset < KeySize)
+    if (InputLength < HeaderSize || KeySize > MaxSize || InputLength - KeyOffset < KeySize)
         return STATUS_INVALID_PARAMETER;
     Buffer = ExAllocatePoolWithTag(NonPagedPool, KeyOffset + KeySize, TAG_NSIPROXY);
     if (Buffer == NULL)
@@ -154,7 +155,8 @@ NsiProxyGetAllParameters(
     if (InputLength < HeaderSize)
         return STATUS_INVALID_PARAMETER;
     KeySize = ((struct nsiproxy_get_all_parameters *)Out)->key_size;
-    Status = NsiProxyCopyKeyedInput(Irp, InputLength, HeaderSize, HeaderSize, KeySize, (PVOID *)&In);
+    Status = NsiProxyCopyKeyedInput(Irp, InputLength, HeaderSize, HeaderSize, KeySize,
+                                    NSIPROXY_MAX_KEY_SIZE, (PVOID *)&In);
     if (!NT_SUCCESS(Status))
         return Status;
     Sizes.Key = In->key_size;
@@ -197,10 +199,11 @@ NsiProxySetAllParameters(
         return STATUS_INVALID_PARAMETER;
     KeySize = Header->key_size;
     RwSize = Header->rw_size;
-    if (KeySize > NSIPROXY_MAX_KEY_SIZE || RwSize > NSIPROXY_MAX_KEY_SIZE)
+    if (KeySize > NSIPROXY_MAX_KEY_SIZE || RwSize > NSIPROXY_MAX_SECTION_SIZE)
         return STATUS_INVALID_PARAMETER;
     /* Key and rw follow the header back to back */
-    Status = NsiProxyCopyKeyedInput(Irp, InputLength, HeaderSize, HeaderSize, KeySize + RwSize, (PVOID *)&In);
+    Status = NsiProxyCopyKeyedInput(Irp, InputLength, HeaderSize, HeaderSize, KeySize + RwSize,
+                                    NSIPROXY_MAX_KEYED_INPUT, (PVOID *)&In);
     if (!NT_SUCCESS(Status))
         return Status;
     Status = NsiSetAllParameters(In->first_arg, In->action, &In->module, In->table,
@@ -228,7 +231,8 @@ NsiProxyGetParameter(
     if (InputLength < HeaderSize)
         return STATUS_INVALID_PARAMETER;
     KeySize = ((struct nsiproxy_get_parameter *)Out)->key_size;
-    Status = NsiProxyCopyKeyedInput(Irp, InputLength, HeaderSize, HeaderSize, KeySize, (PVOID *)&In);
+    Status = NsiProxyCopyKeyedInput(Irp, InputLength, HeaderSize, HeaderSize, KeySize,
+                                    NSIPROXY_MAX_KEY_SIZE, (PVOID *)&In);
     if (!NT_SUCCESS(Status))
         return Status;
     if (NT_SUCCESS(NsiQueryTableSizesKm(&In->module, In->table, &Sizes)))

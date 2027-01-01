@@ -36,6 +36,11 @@ typedef struct _OVERLAPPED OVERLAPPED;
 #include <wine/nsi.h>
 
 #define TAG_NSIPROXY 'xPsN'
+/* A key is small. A read-write section is not: the NDIS interface-information row is 1092
+ * bytes, more than any key, and for a write the key and the section travel together in one
+ * buffer. Both bound an allocation whose size comes from user mode, which is all they are for. */
 #define NSIPROXY_MAX_KEY_SIZE 1024
+#define NSIPROXY_MAX_SECTION_SIZE 4096
+#define NSIPROXY_MAX_KEYED_INPUT (NSIPROXY_MAX_KEY_SIZE + NSIPROXY_MAX_SECTION_SIZE)
 
 #endif
