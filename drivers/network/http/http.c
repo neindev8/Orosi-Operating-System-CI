@@ -33,6 +33,7 @@ typedef struct _HTTP_QUEUE
     PIRP Operation;
     ULONGLONG Id;
     ULONG ReplySize;
+    HTTP_UNKNOWN_HEADER Unknown[HTTP_MAX_FIELDS];
     CHAR Data[HTTP_MAX_HEADER_BYTES];
 } HTTP_QUEUE;
 
@@ -211,11 +212,61 @@ HttpTransfer(HTTP_QUEUE *Queue, PWSK_SOCKET Socket, BOOLEAN Send, ULONG Offset, 
 }
 
 static BOOLEAN
+HttpHeaders(HTTP_QUEUE *Queue, HTTP_FRAME *Frame, HTTP_REQUEST_HEADERS *Headers, PCHAR User)
+{
+    static PCSTR const Names[HttpHeaderRequestMaximum] =
+    {
+        "Cache-Control", "Connection", "Date", "Keep-Alive", "Pragma", "Trailer",
+        "Transfer-Encoding", "Upgrade", "Via", "Warning", "Allow", "Content-Length",
+        "Content-Type", "Content-Encoding", "Content-Language", "Content-Location",
+        "Content-MD5", "Content-Range", "Expires", "Last-Modified", "Accept",
+        "Accept-Charset", "Accept-Encoding", "Accept-Language", "Authorization",
+        "Cookie", "Expect", "From", "Host", "If-Match", "If-Modified-Since",
+        "If-None-Match", "If-Range", "If-Unmodified-Since", "Max-Forwards",
+        "Proxy-Authorization", "Referer", "Range", "TE", "Translate", "User-Agent"
+    };
+    ULONG Index, Id;
+    ANSI_STRING Name, Known;
+
+    for (Index = 0; Index < Frame->FieldCount; Index++)
+    {
+        HTTP_FIELD *Field = &Frame->Fields[Index];
+        Name.Buffer = Queue->Data + Field->NameOffset;
+        Name.MaximumLength = Name.Length = Field->NameLength;
+        for (Id = 0; Id < RTL_NUMBER_OF(Names); Id++)
+        {
+            RtlInitAnsiString(&Known, Names[Id]);
+            if (RtlEqualString(&Name, &Known, TRUE))
+                break;
+        }
+        if (Id < HttpHeaderRequestMaximum)
+        {
+            HTTP_KNOWN_HEADER *Header = &Headers->KnownHeaders[Id];
+            if (Header->pRawValue)
+                return FALSE;
+            Header->pRawValue = User + Field->ValueOffset;
+            Header->RawValueLength = Field->ValueLength;
+        }
+        else
+        {
+            HTTP_UNKNOWN_HEADER *Header = &Queue->Unknown[Headers->UnknownHeaderCount++];
+            Header->pName = User + Field->NameOffset;
+            Header->NameLength = Field->NameLength;
+            Header->pRawValue = User + Field->ValueOffset;
+            Header->RawValueLength = Field->ValueLength;
+        }
+    }
+    return TRUE;
+}
+
+static BOOLEAN
 HttpDeliver(HTTP_QUEUE *Queue, HTTP_FRAME *Frame, SOCKADDR_IN *Addresses)
 {
-    HTTP_REQUEST Request = {0};
+    HTTP_REQUEST Request;
     HTTP_REQUEST_V1 *Base = &Request.s;
-    ULONG Size = sizeof(Request) + 2 * sizeof(SOCKADDR_IN) + Frame->HeaderBytes;
+    ULONG Offset = sizeof(Request) + 2 * sizeof(SOCKADDR_IN);
+    ULONG UnknownOffset = ALIGN_UP_BY(Offset + (ULONG)Frame->HeaderBytes, sizeof(PVOID));
+    ULONG Size;
     PIRP Irp;
     PCHAR Output, User;
     KIRQL Level;
@@ -225,6 +276,14 @@ HttpDeliver(HTTP_QUEUE *Queue, HTTP_FRAME *Frame, SOCKADDR_IN *Addresses)
     Irp = IoCsqRemoveNextIrp(&Queue->Csq, NULL);
     if (!Irp)
         return FALSE;
+    RtlZeroMemory(&Request, sizeof(Request));
+    User = MmGetMdlVirtualAddress(Irp->MdlAddress);
+    if (!HttpHeaders(Queue, Frame, &Base->Headers, User + Offset))
+    {
+        HttpComplete(Irp, STATUS_INVALID_PARAMETER, 0);
+        return FALSE;
+    }
+    Size = UnknownOffset + Base->Headers.UnknownHeaderCount * sizeof(HTTP_UNKNOWN_HEADER);
     if (MmGetMdlByteCount(Irp->MdlAddress) < Size)
     {
         HttpComplete(Irp, STATUS_BUFFER_TOO_SMALL, 0);
@@ -236,7 +295,12 @@ HttpDeliver(HTTP_QUEUE *Queue, HTTP_FRAME *Frame, SOCKADDR_IN *Addresses)
         HttpComplete(Irp, STATUS_INSUFFICIENT_RESOURCES, 0);
         return FALSE;
     }
-    User = (PCHAR)MmGetMdlVirtualAddress(Irp->MdlAddress) + sizeof(Request);
+    if (Base->Headers.UnknownHeaderCount)
+    {
+        Base->Headers.pUnknownHeaders = (PHTTP_UNKNOWN_HEADER)(User + UnknownOffset);
+        RtlCopyMemory(Output + UnknownOffset, Queue->Unknown, Size - UnknownOffset);
+    }
+    User += sizeof(Request);
     Base->Address.pLocalAddress = (PSOCKADDR)User;
     Base->Address.pRemoteAddress = (PSOCKADDR)(User + sizeof(SOCKADDR_IN));
     User += 2 * sizeof(SOCKADDR_IN);
@@ -246,11 +310,10 @@ HttpDeliver(HTTP_QUEUE *Queue, HTTP_FRAME *Frame, SOCKADDR_IN *Addresses)
     Base->BytesReceived = Frame->HeaderBytes;
     Base->RawUrlLength = (USHORT)Frame->TargetLength;
     Base->pRawUrl = User + Frame->TargetOffset;
-    Base->Headers.KnownHeaders[HttpHeaderHost].RawValueLength = (USHORT)Frame->HostLength;
-    Base->Headers.KnownHeaders[HttpHeaderHost].pRawValue = User + Frame->HostOffset;
     RtlCopyMemory(Output, &Request, sizeof(Request));
     RtlCopyMemory(Output + sizeof(Request), Addresses, 2 * sizeof(SOCKADDR_IN));
-    RtlCopyMemory(Output + sizeof(Request) + 2 * sizeof(SOCKADDR_IN), Queue->Data, Frame->HeaderBytes);
+    RtlZeroMemory(Output + Offset + Frame->HeaderBytes, UnknownOffset - Offset - Frame->HeaderBytes);
+    RtlCopyMemory(Output + Offset, Queue->Data, Frame->HeaderBytes);
     KeAcquireSpinLock(&Queue->Lock, &Level);
     KeClearEvent(&Queue->Replied);
     Queue->Id = Base->RequestId;
@@ -266,11 +329,13 @@ HttpServe(HTTP_QUEUE *Queue, PWSK_SOCKET Socket, SOCKADDR_IN *Addresses, PCSTR H
     ULONG Used = 0;
     KIRQL Level;
     ULONG Reads = 0;
+    ULONGLONG Started = KeQueryInterruptTime();
     HTTP_PARSE_STATUS Parsed;
     BOOLEAN Reply;
     do
     {
-        if (++Reads > 32 || Used == sizeof(Queue->Data) ||
+        if (++Reads > 32 || KeQueryInterruptTime() - Started >= 100000000ULL ||
+            Used == sizeof(Queue->Data) ||
             !NT_SUCCESS(HttpTransfer(Queue, Socket, FALSE, Used, sizeof(Queue->Data) - Used)))
             return;
         Used += (ULONG)Queue->Operation->IoStatus.Information;

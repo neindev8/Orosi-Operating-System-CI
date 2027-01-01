@@ -124,6 +124,11 @@ HttpParseFrame(const char *Buffer, size_t Size, HTTP_FRAME *Frame)
             Value++;
         while (End > Value && (Buffer[End - 1] == ' ' || Buffer[End - 1] == '\t'))
             End--;
+        Result.Fields[Fields - 1].NameOffset = (unsigned short)Start;
+        Result.Fields[Fields - 1].NameLength = (unsigned short)NameLength;
+        Result.Fields[Fields - 1].ValueOffset = (unsigned short)Value;
+        Result.Fields[Fields - 1].ValueLength = (unsigned short)(End - Value);
+        Result.FieldCount = Fields;
 
         if (HttpMatches(Buffer + Start, NameLength, "host"))
         {

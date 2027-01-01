@@ -21,6 +21,14 @@ typedef enum _HTTP_PARSE_STATUS
     HttpParseUnsupported
 } HTTP_PARSE_STATUS;
 
+typedef struct _HTTP_FIELD
+{
+    unsigned short NameOffset;
+    unsigned short NameLength;
+    unsigned short ValueOffset;
+    unsigned short ValueLength;
+} HTTP_FIELD;
+
 typedef struct _HTTP_FRAME
 {
     size_t MethodLength;
@@ -30,6 +38,8 @@ typedef struct _HTTP_FRAME
     size_t HostLength;
     size_t HeaderBytes;
     size_t BodyBytes;
+    unsigned int FieldCount;
+    HTTP_FIELD Fields[HTTP_MAX_FIELDS];
 } HTTP_FRAME;
 
 HTTP_PARSE_STATUS

@@ -250,22 +250,34 @@ HttpCreateHttpHandle(PHANDLE Handle, ULONG Reserved)
 }
 
 static ULONG
-HttpControlInput(HANDLE Queue, DWORD Code, PVOID Input, ULONG Size)
+HttpControlSync(HANDLE Queue, DWORD Code, PVOID Input, ULONG Size,
+                PVOID Output, ULONG Capacity, DWORD *Transferred)
 {
     OVERLAPPED Overlapped = {0};
-    DWORD Signature = 0, Bytes = 0, Error = ERROR_SUCCESS;
+    DWORD Bytes = 0, Error = ERROR_SUCCESS;
     HANDLE Event = CreateEventW(NULL, TRUE, FALSE, NULL);
 
     if (!Event)
         return GetLastError();
     Overlapped.hEvent = (HANDLE)((ULONG_PTR)Event | 1);
-    if (!DeviceIoControl(Queue, Code, Input, Size, &Signature, sizeof(Signature), &Bytes, &Overlapped))
+    if (!DeviceIoControl(Queue, Code, Input, Size, Output, Capacity, &Bytes, &Overlapped))
     {
         Error = GetLastError();
         if (Error == ERROR_IO_PENDING)
             Error = GetOverlappedResult(Queue, &Overlapped, &Bytes, TRUE) ? ERROR_SUCCESS : GetLastError();
     }
     CloseHandle(Event);
+    if (!Error && Transferred)
+        *Transferred = Bytes;
+    return Error;
+}
+
+static ULONG
+HttpControlInput(HANDLE Queue, DWORD Code, PVOID Input, ULONG Size)
+{
+    DWORD Signature = 0, Bytes = 0;
+    ULONG Error = HttpControlSync(Queue, Code, Input, Size, &Signature, sizeof(Signature), &Bytes);
+
     if (!Error && Code == IOCTL_HTTP_QUEUE_CHECK &&
         (Bytes != sizeof(Signature) || Signature != HTTP_QUEUE_SIGNATURE))
         return ERROR_INVALID_HANDLE;
@@ -414,11 +426,15 @@ HttpReceiveHttpRequest(HANDLE Queue, HTTP_REQUEST_ID Id, ULONG Flags, HTTP_REQUE
 
     if (!Request || Size < sizeof(HTTP_REQUEST_V1))
         return ERROR_INVALID_PARAMETER;
-    if (Id || Flags || !Overlapped || Size > HTTP_QUEUE_MAX_RECEIVE)
+    if (!Overlapped && !Returned)
+        return ERROR_INVALID_PARAMETER;
+    if (Id || Flags || Size > HTTP_QUEUE_MAX_RECEIVE)
         return ERROR_NOT_SUPPORTED;
     Error = HttpQueueControl(Queue, IOCTL_HTTP_QUEUE_CHECK);
     if (Error)
         return Error;
+    if (!Overlapped)
+        return HttpControlSync(Queue, IOCTL_HTTP_QUEUE_RECEIVE, NULL, 0, Request, Size, Returned);
     if (!DeviceIoControl(Queue, IOCTL_HTTP_QUEUE_RECEIVE, NULL, 0, Request, Size, &Bytes, Overlapped))
         return GetLastError();
     if (Returned)
