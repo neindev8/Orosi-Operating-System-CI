@@ -58,6 +58,7 @@ WfpTestArmCancelAfterCallout(
 static LIST_ENTRY WfpProviders = { &WfpProviders, &WfpProviders };
 static LIST_ENTRY WfpSubLayers = { &WfpSubLayers, &WfpSubLayers };
 static LIST_ENTRY WfpFilters = { &WfpFilters, &WfpFilters };
+static LIST_ENTRY WfpProviderContexts = { &WfpProviderContexts, &WfpProviderContexts };
 /* Under WfpLock: classifications collecting in more than one round, and commits waiting for none */
 static LONG WfpCollectPins, WfpCommitsWaiting;
 static WFP_SUBLAYER WfpUniversalSubLayer;
@@ -65,6 +66,7 @@ static KSEMAPHORE WfpTransactionLock;
 static LONG WfpInitState;
 static UINT32 WfpNextCalloutId;
 static UINT64 WfpNextFilterId;
+static UINT64 WfpNextProviderContextId;
 static UINT64 WfpFilterSequence;
 
 static
@@ -220,6 +222,27 @@ WfpFindProviderLocked(
         if (IsEqualGUID(&Provider->Key, Key) && !(Provider->State & WFP_STATE_DELETE_PENDING))
         {
             return Provider;
+        }
+    }
+    return NULL;
+}
+
+static
+PWFP_PROVIDER_CONTEXT
+WfpFindProviderContextLocked(
+    _In_ const GUID *Key)
+{
+    PWFP_PROVIDER_CONTEXT Context;
+    PLIST_ENTRY Entry;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+
+    for (Entry = WfpProviderContexts.Flink; Entry != &WfpProviderContexts; Entry = Entry->Flink)
+    {
+        Context = CONTAINING_RECORD(Entry, WFP_PROVIDER_CONTEXT, Link);
+        if (IsEqualGUID(&Context->Key, Key) && !(Context->State & WFP_STATE_DELETE_PENDING))
+        {
+            return Context;
         }
     }
     return NULL;
@@ -422,6 +445,7 @@ WfpCommit(VOID)
     PWFP_FILTER Filter, Added = NULL, Deleted = NULL, Next;
     PWFP_FILTER *Link, *DeletedTail = &Deleted;
     PWFP_PROVIDER Provider;
+    PWFP_PROVIDER_CONTEXT Context;
     PWFP_SUBLAYER SubLayer;
     PWFP_CALLOUT Callout;
     LIST_ENTRY FreeList;
@@ -539,6 +563,18 @@ WfpCommit(VOID)
         }
         Provider->State = 0;
     }
+
+    for (Entry = WfpProviderContexts.Flink; Entry != &WfpProviderContexts; Entry = NextEntry)
+    {
+        NextEntry = Entry->Flink;
+        Context = CONTAINING_RECORD(Entry, WFP_PROVIDER_CONTEXT, Link);
+        if (Context->State & WFP_STATE_DELETE_PENDING)
+        {
+            RemoveEntryList(&Context->Link);
+            InsertTailList(&FreeList, &Context->Link);
+        }
+        Context->State = 0;
+    }
     KeReleaseSpinLock(&WfpLock, OldIrql);
     KeLeaveCriticalRegion();
 
@@ -572,6 +608,7 @@ WfpAbort(VOID)
 {
     PWFP_FILTER Filter, Removed = NULL, Next;
     PWFP_PROVIDER Provider;
+    PWFP_PROVIDER_CONTEXT Context;
     PWFP_SUBLAYER SubLayer;
     PWFP_CALLOUT Callout;
     LIST_ENTRY FreeList;
@@ -645,6 +682,18 @@ WfpAbort(VOID)
             InsertTailList(&FreeList, &Provider->Link);
         }
         Provider->State = 0;
+    }
+
+    for (Entry = WfpProviderContexts.Flink; Entry != &WfpProviderContexts; Entry = NextEntry)
+    {
+        NextEntry = Entry->Flink;
+        Context = CONTAINING_RECORD(Entry, WFP_PROVIDER_CONTEXT, Link);
+        if (Context->State & WFP_STATE_UNCOMMITTED)
+        {
+            RemoveEntryList(&Context->Link);
+            InsertTailList(&FreeList, &Context->Link);
+        }
+        Context->State = 0;
     }
     KeReleaseSpinLock(&WfpLock, OldIrql);
 
@@ -813,6 +862,7 @@ FwpmEngineClose0(
 {
     PWFP_SESSION Session;
     PWFP_PROVIDER Provider;
+    PWFP_PROVIDER_CONTEXT Context;
     PWFP_SUBLAYER SubLayer;
     PWFP_CALLOUT Callout;
     PWFP_FILTER Filter;
@@ -884,6 +934,14 @@ FwpmEngineClose0(
             if (Provider->OwnerSession == Session->Id)
             {
                 Provider->State |= WFP_STATE_DELETE_PENDING;
+            }
+        }
+        for (Entry = WfpProviderContexts.Flink; Entry != &WfpProviderContexts; Entry = Entry->Flink)
+        {
+            Context = CONTAINING_RECORD(Entry, WFP_PROVIDER_CONTEXT, Link);
+            if (Context->OwnerSession == Session->Id)
+            {
+                Context->State |= WFP_STATE_DELETE_PENDING;
             }
         }
         KeReleaseSpinLock(&WfpLock, OldIrql);
@@ -1204,6 +1262,132 @@ FwpmProviderAdd0(
     if (!NT_SUCCESS(Status))
     {
         ExFreePoolWithTag(Provider, WFP_TAG);
+    }
+    return WfpEndOperation(Implicit, Status);
+}
+
+NTSTATUS
+NTAPI
+FwpmProviderContextAdd3(
+    _In_ HANDLE engineHandle,
+    _In_ const FWPM_PROVIDER_CONTEXT3 *providerContext,
+    _In_opt_ PSECURITY_DESCRIPTOR sd,
+    _Out_opt_ UINT64 *id)
+{
+    PWFP_PROVIDER_CONTEXT Context;
+    PWFP_SESSION Session;
+    SIZE_T Header, MgmtSize, DataBytes, Total;
+    UINT64 NewId = 0;
+    BOOLEAN Implicit;
+    NTSTATUS Status;
+    KIRQL OldIrql;
+
+    UNREFERENCED_PARAMETER(sd);
+
+    if (providerContext == NULL)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    /* Only the general context is stored with its payload. The IPsec and IKE types carry policy
+     * structures this engine does not copy yet, and keeping one without its policy would repeat
+     * the very fault this change removes: an add that reports success and stores nothing. It is
+     * refused instead, so a caller is told. That is a divergence, and a known one: the measured
+     * system accepts those types and stores the policy. */
+    if (providerContext->type != FWPM_GENERAL_CONTEXT)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+    /* Measured on Windows 11 26100: a general context with no dataBuffer at all is refused with
+     * FWP_E_NULL_POINTER - the same status as a null IPsec policy, not INVALID_PARAMETER - and the
+     * id output is left alone. */
+    if (providerContext->dataBuffer == NULL)
+    {
+        return STATUS_FWP_NULL_POINTER;
+    }
+    DataBytes = providerContext->dataBuffer->size;
+    /* Chosen, not copied: a size with no data behind it is not validated there for a kernel
+     * caller, which faults inside the add instead, so there is no answer to match. */
+    if ((DataBytes != 0) && (providerContext->dataBuffer->data == NULL))
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    /* Measured before the operation begins, so a malformed blob is refused without an implicit
+     * transaction to abort, as in every other Add. */
+    Status = WfpMgmtSize(&providerContext->displayData, &providerContext->providerData, &MgmtSize);
+    if (!NT_SUCCESS(Status))
+    {
+        return Status;
+    }
+
+    Status = WfpBeginOperation(engineHandle, &Session, &Implicit);
+    if (!NT_SUCCESS(Status))
+    {
+        return Status;
+    }
+
+    Header = ALIGN_UP_BY(sizeof(*Context), sizeof(UINT64));
+
+    /* WfpMgmtSize bounds MgmtSize only at MAXULONG, and DataBytes is the caller's UINT32, so
+     * on a 32-bit kernel this sum can wrap: SIZE_T is four bytes there, and the wrap returns a
+     * block far smaller than the copy below fills. The caller chooses that length, so it is a
+     * pool overflow reachable from user mode rather than merely a short allocation. Check each
+     * addition and refuse; ntintsafe.h carries no RtlSizeTAdd in this tree, so the checks are
+     * written out, with the status WfpMgmtSize already uses for the same thing above. */
+    if ((MgmtSize > (SIZE_T)-1 - Header) || (DataBytes > (SIZE_T)-1 - (Header + MgmtSize)))
+    {
+        return WfpEndOperation(Implicit, STATUS_INTEGER_OVERFLOW);
+    }
+    Total = Header + MgmtSize + DataBytes;
+    Context = ExAllocatePoolWithTag(NonPagedPoolNx, Total, WFP_TAG);
+    if (Context == NULL)
+    {
+        return WfpEndOperation(Implicit, STATUS_INSUFFICIENT_RESOURCES);
+    }
+
+    RtlZeroMemory(Context, sizeof(*Context));
+    Context->Key = providerContext->providerContextKey;
+    Context->Type = providerContext->type;
+    Context->Mgmt = (PWFP_MGMT)((PUCHAR)Context + Header);
+    WfpMgmtFill(Context->Mgmt, &providerContext->displayData, providerContext->flags,
+                providerContext->providerKey, &providerContext->providerData);
+    /* A zero-length blob is a stored value there and not an absence, so it is kept as one: the
+     * record carries size 0 with no data pointer, and the read gives that back. */
+    Context->DataBytes = (ULONG)DataBytes;
+    Context->Data = (DataBytes != 0) ? (PUCHAR)Context + Header + MgmtSize : NULL;
+    if (DataBytes != 0)
+    {
+        RtlCopyMemory(Context->Data, providerContext->dataBuffer->data, DataBytes);
+    }
+    Context->State = WFP_STATE_UNCOMMITTED;
+    Context->OwnerSession = (Session->Flags & FWPM_SESSION_FLAG_DYNAMIC) ? Session->Id : 0;
+
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    if (WfpFindProviderContextLocked(&Context->Key) != NULL)
+    {
+        Status = STATUS_FWP_ALREADY_EXISTS;
+    }
+    else
+    {
+        /* One counter for the engine, taken under the engine lock, so two sessions adding at the
+         * same moment cannot be handed the same id; and never reused, so an id kept across a
+         * delete names nothing rather than naming whatever was added next. */
+        Context->Id = ++WfpNextProviderContextId;
+        NewId = Context->Id;
+        InsertTailList(&WfpProviderContexts, &Context->Link);
+    }
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Context, WFP_TAG);
+    }
+    else if (id != NULL)
+    {
+        /* Written only on success and outside the lock: a caller that passed a poisoned id keeps
+         * its own value when the add fails, and the write cannot fault at DISPATCH_LEVEL. */
+        *id = NewId;
     }
     return WfpEndOperation(Implicit, Status);
 }

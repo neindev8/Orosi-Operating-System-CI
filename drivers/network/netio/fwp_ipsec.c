@@ -79,26 +79,6 @@ FwpmBfeStateUnsubscribeChanges0(
 
 NTSTATUS
 NTAPI
-FwpmProviderContextAdd3(
-    _In_ HANDLE EngineHandle,
-    _In_ CONST VOID *ProviderContext,
-    _In_opt_ PSECURITY_DESCRIPTOR Sd,
-    _Out_opt_ UINT64 *Id)
-{
-    static LONG64 NextId;
-
-    UNREFERENCED_PARAMETER(EngineHandle);
-    UNREFERENCED_PARAMETER(Sd);
-
-    if (ProviderContext == NULL)
-        return STATUS_INVALID_PARAMETER;
-    if (Id != NULL)
-        *Id = (UINT64)InterlockedIncrement64(&NextId);
-    return STATUS_SUCCESS;
-}
-
-NTSTATUS
-NTAPI
 FwpmProviderContextDeleteById0(
     _In_ HANDLE EngineHandle,
     _In_ UINT64 Id)
