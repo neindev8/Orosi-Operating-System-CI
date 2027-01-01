@@ -6,7 +6,7 @@
 """
 lbi-provenance.py - LBI WS-C manifest generator and validator (schema 1.0).
 
-Implements shared/libernt/lbi/WS-C-PROVENANCE.md section 5. Every field is
+Implements section 5 of the WS-C provenance spec. Every field is
 produced by a recorded method; fields without evidence are emitted as null
 with an explicit confidence - this tool never fabricates ancestry.
 

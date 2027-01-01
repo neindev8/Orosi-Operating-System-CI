@@ -1,6 +1,6 @@
 # orosi-update-ui.exe: GUI over libservicing (Orosi Update stage 1 core).
 # STANDALONE: not referenced by base/applications/CMakeLists.txt and not on the ISO; it ships in the S1
-# bundle (see shared/leeway/libernt-update/ui/DESIGN.md). To build it in a local, uncommitted tree add to
+# bundle. To build it in a local, uncommitted tree add to
 # base/system/CMakeLists.txt:        add_subdirectory(servicing/libservicing)
 # and to base/applications/CMakeLists.txt:   add_subdirectory(libernt-update-ui)
 

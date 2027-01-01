@@ -1,5 +1,5 @@
 # Management Renaissance: the native management console (ORSI-INTEGRATION-PLAN.md, lane 1).
-# The application sources under src/, resources/ and tests/ are the Codex delivery, imported
+# The application sources under src/, resources/ and tests/ are the delivered sources, imported
 # unmodified (see NOTICE.md). The MFC42 adapter of the delivery is not built in Orosi.
 # Built only here: the consoles are installed by the module lanes once they qualify.
 
@@ -8,7 +8,7 @@
 option(OROSI_MFC42_ADAPTER "Build the Management Renaissance MFC42 adapter (Windows reference testing only)" OFF)
 if(OROSI_MFC42_ADAPTER)
     message(FATAL_ERROR "OROSI_MFC42_ADAPTER: the MFC42 adapter is not part of the Orosi tree; "
-                        "build it from the Codex delivery on a Windows reference machine.")
+                        "build it from the delivered sources on a Windows reference machine.")
 endif()
 
 # The sources reach Orosi files of the applications they succeed through "../upstream/...";
@@ -42,7 +42,7 @@ target_compile_definitions(mmc_renaissance_core PUBLIC UNICODE _UNICODE NOMINMAX
 target_compile_definitions(mmc_renaissance_core PRIVATE OROSI_IN_TREE)
 target_include_directories(mmc_renaissance_core PUBLIC src ${_mr_mirror}/anchor)
 target_include_directories(mmc_renaissance_core PRIVATE ${REACTOS_SOURCE_DIR}/sdk/lib/udmihelp)
-# The delivery is compiled as handed over; its one -Werror finding (settings.cpp:18) goes back to Codex.
+# The delivery is compiled as handed over; its one -Werror finding (settings.cpp:18) goes back to its authors.
 if(NOT MSVC)
     target_compile_options(mmc_renaissance_core PRIVATE -Wno-misleading-indentation)
 endif()
