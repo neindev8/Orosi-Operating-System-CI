@@ -236,6 +236,13 @@ RunCase(ULONG Case)
 
     WSAStartup(MAKEWORD(2, 2), &Data);
 
+    /* A case that says nothing looks exactly like a case whose answer is a silence, so each one
+     * announces itself and says when it reached the end. A case that ends the process on purpose
+     * never prints its end, which is how a run shows where it stopped rather than leaving a gap
+     * to be read as a measurement. */
+    printf("==CASE %lu START\n", Case);
+    fflush(stdout);
+
     switch (Case)
     {
         case 0: /* nothing between the two calls */
@@ -651,6 +658,9 @@ RunCase(ULONG Case)
             }
             break;
     }
+
+    printf("==CASE %lu END\n", Case);
+    fflush(stdout);
 
     WSACleanup();
 }
