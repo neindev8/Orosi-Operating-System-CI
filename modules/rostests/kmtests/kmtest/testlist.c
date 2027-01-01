@@ -105,6 +105,7 @@ KMT_TESTFUNC Test_TcpIpCancelReceive;
 KMT_TESTFUNC Test_WfpIdent;
 KMT_TESTFUNC Test_WfpBoot;
 KMT_TESTFUNC Test_WfpEnum;
+KMT_TESTFUNC Test_WfpPctx;
 KMT_TESTFUNC Test_WfpListen;
 KMT_TESTFUNC Test_WskName;
 KMT_TESTFUNC Test_WfpPend;
@@ -215,6 +216,7 @@ const KMT_TEST TestList[] =
     { "WfpIdent",                     Test_WfpIdent },
     { "WfpBoot",                      Test_WfpBoot },
     { "WfpEnum",                      Test_WfpEnum },
+    { "WfpPctx",                      Test_WfpPctx },
     { "WfpListen",                    Test_WfpListen },
     { "WskName",                      Test_WskName },
     { "WfpPend",                      Test_WfpPend },
