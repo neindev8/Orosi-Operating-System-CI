@@ -1251,9 +1251,25 @@ AfdDisconnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
     else
     {
         BOOLEAN UnreadData = (FCB->Recv.Content > FCB->Recv.BytesUsed);
+        /* Both directions, gracefully, with nothing unread. The application has
+           stopped reading, but the TRANSPORT is still open: it is told
+           TDI_DISCONNECT_RELEASE below and may still deliver. Measured on 26100
+           (j125 rep B): a receive already waiting is NOT completed by the
+           shutdown and still takes data the peer sends afterwards. The other
+           cases here end the stream for real - they abort, or they return
+           without telling the transport anything - so they keep saying so. */
+        BOOLEAN AppShutdownOnly = !(DisReq->DisconnectType & AFD_DISCONNECT_ABORT) &&
+                                  !UnreadData &&
+                                  (DisReq->DisconnectType & AFD_DISCONNECT_SEND) != 0;
 
-        /* Mark that we can't issue another receive request */
-        FCB->TdiReceiveClosed = TRUE;
+        /* Mark that we can't issue another receive request. TdiReceiveClosed
+           means the TRANSPORT will deliver no more; it is not the place to
+           record that the application shut its own receive side down, which is
+           what ReceiveShutdown says. Setting it for an application shutdown is
+           what stopped RefillSocketBuffer (read.c) posting receives at all, so
+           nothing the peer sent afterwards could ever reach a waiting caller. */
+        if (!AppShutdownOnly)
+            FCB->TdiReceiveClosed = TRUE;
         FCB->ReceiveShutdown = TRUE;
 
         /* Mark an abort before cancelling rather than after telling the transport.
@@ -1276,13 +1292,35 @@ AfdDisconnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
             FCB->DisconnectFlags |= TDI_DISCONNECT_ABORT;
         }
 
-        /* Try to cancel a pending TDI receive IRP if there was one in progress */
-        if (FCB->ReceiveIrp.InFlightRequest)
+        /* Try to cancel a pending TDI receive IRP if there was one in progress.
+           NOT for an application-side shutdown while the transport is still
+           open. Cancelling completes that receive as a no-data failure, which
+           HandleReceiveComplete answers by setting TdiReceiveClosed (read.c) -
+           putting back, microseconds later, the very flag this function just
+           declined to set, and leaving nothing posted to catch what the peer
+           sends afterwards. Measured: with this cancel left unguarded, leg
+           sdboth1 came out byte-identical to the red and the fix above did
+           nothing at all. If the application merely stopped reading and the
+           transport can still deliver, the receive belongs in flight. */
+        if (FCB->ReceiveIrp.InFlightRequest && !AppShutdownOnly)
             IoCancelIrp(FCB->ReceiveIrp.InFlightRequest);
 
-        /* Discard any pending data */
-        FCB->Recv.Content = 0;
-        FCB->Recv.BytesUsed = 0;
+        /* Discard any pending data. NOT for an application-side shutdown, on
+           two counts. There is nothing to discard: UnreadData being false means
+           Content is not greater than BytesUsed, and BytesUsed never exceeds
+           Content, so the two are EQUAL and the buffer is fully consumed. And
+           the receive left in flight above was posted to write at
+           Window + Content as Content stood then - RefillSocketBuffer, read.c:112.
+           Zeroing it here would have the transport write at the old offset while
+           the completion accounts from zero, so a later read would take stale
+           bytes from the start of the window instead of the data that arrived.
+           The cancel used to hide this by ensuring that receive never completed
+           with data. */
+        if (!AppShutdownOnly)
+        {
+            FCB->Recv.Content = 0;
+            FCB->Recv.BytesUsed = 0;
+        }
 
         /* Set a successful receive status to indicate a shutdown on overread */
         FCB->LastReceiveStatus = STATUS_SUCCESS;

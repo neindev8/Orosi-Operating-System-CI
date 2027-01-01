@@ -215,6 +215,12 @@ static VOID AfdSatisfyOobRequests( PAFD_FCB FCB )
     {
         if (FCB->OobLength)
             Status = STATUS_RECEIVE_EXPEDITED;
+        /* Only the transport ending the stream answers a parked out-of-band
+           receive, exactly as for an ordinary one. Measured on 26100 (j135):
+           after shutdown(SD_BOTH) a parked OOB receive is STILL PENDING at 3 s
+           over 3/3 reps, and a FIN from the peer is what completes it, with 0
+           bytes. An application shutting down its own receive side must
+           therefore leave it alone. */
         else if (FCB->TdiReceiveClosed)
             Status = FCB->LastReceiveStatus;
         else
@@ -246,6 +252,17 @@ static NTSTATUS AfdReceiveOob( PAFD_FCB FCB, PIRP Irp, PAFD_RECV_INFO RecvReq )
         Copied = AfdCopyOobData(FCB, RecvReq);
         UnlockBuffers(RecvReq->BufferArray, RecvReq->BufferCount, FALSE);
         return UnlockAndMaybeComplete(FCB, STATUS_RECEIVE_EXPEDITED, Irp, Copied);
+    }
+
+    /* A receive ISSUED after the application shut its own receive side down is
+       refused, out-of-band or not: measured on 26100 (j135), a new recv(MSG_OOB)
+       and a new recv both answer 10058 once the shutdown has happened. The
+       ordinary path is answered in AfdConnectedSocketReadData, which out-of-band
+       receives never reach because they are dispatched here first. */
+    if (FCB->ReceiveShutdown && !FCB->TdiReceiveClosed)
+    {
+        UnlockBuffers(RecvReq->BufferArray, RecvReq->BufferCount, FALSE);
+        return UnlockAndMaybeComplete(FCB, STATUS_END_OF_FILE, Irp, 0);
     }
 
     if (FCB->TdiReceiveClosed)
@@ -889,6 +906,20 @@ AfdConnectedSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         (RecvReq->TdiFlags & TDI_RECEIVE_EXPEDITED) && !FCB->OobInline)
     {
         return AfdReceiveOob(FCB, Irp, RecvReq);
+    }
+
+    /* The application shut its own receive side down while the transport is
+       still open. A receive ISSUED afterwards is refused; one that was ALREADY
+       waiting stays live, which is why this is answered here and not in
+       ReceiveActivity. Measured on 26100 (j125 rep B): the later receive is
+       named a shutdown, not an end of stream - STATUS_END_OF_FILE is what msafd
+       turns into WSAESHUTDOWN. Out-of-band receives are answered above and keep
+       the behaviour they had. */
+    if (!(FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) &&
+        FCB->ReceiveShutdown && !FCB->TdiReceiveClosed)
+    {
+        UnlockBuffers(RecvReq->BufferArray, RecvReq->BufferCount, FALSE);
+        return UnlockAndMaybeComplete(FCB, STATUS_END_OF_FILE, Irp, 0);
     }
 
     if( FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS )
