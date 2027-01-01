@@ -262,7 +262,7 @@ TestBn(void)
 static int
 TestPamCases(const char *FixtureDir)
 {
-    /* Portable negative-case fixture from Pam's review harness (run.py):
+    /* Portable negative-case fixture from the review harness (run.py):
      * each record is name, RSA-2048 modulus, exponent, message, signature
      * and the expected result; all forged blocks are signed with the real
      * private key so only the parser can reject them. */

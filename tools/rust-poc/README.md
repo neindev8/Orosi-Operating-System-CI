@@ -148,7 +148,7 @@ See `kernel/RUST-POC-RESULTS.md` for the eight acceptance tests and their status
 `src/reparse_graft.rs` exports `leeway_rs_poc_validate_mount_point(buf, len)` (C ABI in
 `include/leeway_rs_poc.h`): an alloc-free, lock-free, panic-free validator over an untrusted
 mount-point `REPARSE_DATA_BUFFER`, mirroring the shipped C `IopValidateMountPointBuffer`
-(Stanley, `fix/io3-name-grafting` `1d45eab8da4`). The C fix is the production path and THE
+(`fix/io3-name-grafting` `1d45eab8da4`). The C fix is the production path and THE
 contract; this Rust is differentially tested against it. Invariants (V1-V7) are authoritative
 in `difftest/IO3-NAME-GRAFTING-INVARIANTS.md` and the module doc comment. Returns only
 `STATUS_SUCCESS` or `STATUS_IO_REPARSE_DATA_INVALID`. Experimental; off by default.
@@ -158,7 +158,7 @@ in `difftest/IO3-NAME-GRAFTING-INVARIANTS.md` and the module doc comment. Return
   (`difftest/graft_ref.c`) over a corpus + a boundary-straddling fuzz (default 3,000,000
   iterations). Passes iff 0 disagreements and both status classes were produced. A CI job
   (`io3-differential`) runs it on push. NOTE: this is the author's own reference; the
-  production-equivalence run links the Rust into Stanley's host harness
+  production-equivalence run links the Rust into the host harness
   (`submodules/host-tests/iomgr`, `reparse.c` + `Oracle()`).
 - **cargo-fuzz**: `fuzz/fuzz_targets/reparse_graft.rs` is a libFuzzer differential target
   (seed corpus `fuzz/corpus/reparse_graft/`), run on the Linux private CI.

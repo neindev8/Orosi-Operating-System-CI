@@ -121,7 +121,7 @@ jobs:
           ITERS=2000000 tools/rust-poc/difftest/run-differential.sh
 
   io3-equivalence:
-    # Production-equivalence: the SAME Rust source, linked into Stanley's shipped harness as
+    # Production-equivalence: the SAME Rust source, linked into the shipped harness as
     # IopValidateMountPointBuffer, agrees with his Oracle() + fixed cases + generator, and the
     # C baseline (reparse.c == Oracle) also passes. The harness is pinned to the public
     # LiberNT-CI SHA; the job fails if EITHER side (the Rust or the pinned C/harness) changes.
@@ -178,7 +178,7 @@ jobs:
           RIG="$RUNNER_TEMP/rig" ITERS=1000000 sh tools/rust-poc/ntfs-decode-rs/difftest/run-mp-rig.sh
 
   lrm-equivalence:
-    # LRM-RS: the Rust special-pool engine vs Dwight's C engine (special.c), same contract.
+    # LRM-RS: the Rust special-pool engine vs the C engine (special.c), same contract.
     # Fetches feat/special-pool at a pinned full commit id from the public LiberNT-CI, compiles
     # special.c unmodified against the host poolenv.h stand-in, links the Rust staticlib, and
     # runs the differential (Select/Place/Prepare/Owns/Check + exact corrupt address). Fails on

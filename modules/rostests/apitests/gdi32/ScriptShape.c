@@ -75,7 +75,7 @@ static void test_scriptshape_coverage(void)
     if (hr != S_OK)
         goto done;
 
-    /* ZWJ discrimination (Dwight NIT): if the font HAS a ZWJ glyph this case
+    /* ZWJ discrimination (review NIT): if the font HAS a ZWJ glyph this case
      * cannot prove the skip, so probe it and trace instead of asserting. */
     {
         WORD zwjGlyph = 0;

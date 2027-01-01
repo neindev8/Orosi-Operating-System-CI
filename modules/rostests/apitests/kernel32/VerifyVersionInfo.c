@@ -49,7 +49,7 @@ START_TEST(VerifyVersionInfo)
     ok(Result == TRUE, "Hierarchical: major equal, minor >=: got %d (expected TRUE)\n", Result);
 
     /*
-     * Windows reference table (Pam, Win11 26100, vvi_table2.txt). VerSetConditionMask
+     * Windows reference table (Win11 26100, vvi_table2.txt). VerSetConditionMask
      * sets bit 63; without it a listed field with a zero condition must fail with
      * ERROR_OLD_WIN_VERSION instead of passing.
      */

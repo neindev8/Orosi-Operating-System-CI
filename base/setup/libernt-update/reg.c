@@ -63,7 +63,7 @@ BsRegOpenSm(
 
         /* Single exit below: every failure after RegLoadKeyW unloads the
          * hive, so an error never leaves the file locked for the next run
-         * (Pam review B5). An unreadable Select\\Current or a missing
+         * (review B5). An unreadable Select\\Current or a missing
          * control set is an error, not a silent default. */
         Ret = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
                             L"OrosiUpdateBootstrap\\Select", 0, KEY_READ,

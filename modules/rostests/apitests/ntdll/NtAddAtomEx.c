@@ -669,7 +669,7 @@ START_TEST(NtAddAtomEx)
     }
 
     /* Win11 ties the atom table to the window station: a process that has not
-       loaded user32 is denied every valid add with 0xC0000022 (Pam mvzy's
+       loaded user32 is denied every valid add with 0xC0000022 (the
        win11 baseline), while an invalid flag is still rejected first with
        0xC000000D. Orosi has no such callout and falls back to the kernel atom
        table (ntoskrnl/ex/atom.c). Record the pre-user32 status for the Win11

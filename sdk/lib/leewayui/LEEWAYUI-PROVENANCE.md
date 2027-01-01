@@ -27,7 +27,7 @@ Audit trail for the clean-room LeewayUI ribbon (OWNER DECISION 2026-11-08, `RIBB
 
 ## Entries
 
-### 2026-11-08 — RIBBON-NOTEBOOKBAR-RESEARCH.md (Meredith)
+### 2026-11-08 — RIBBON-NOTEBOOKBAR-RESEARCH.md
 - Type: doc (research)
 - Change: Legal/architecture research — LibreOffice Notebookbar, MS Office UI licence program, ribbon patents, trademarks; comparison + recommendations.
 - Sources consulted (inspiration only): LibreOffice source on github.com/LibreOffice/core + docs.libreoffice.org (architecture concepts only, no code); Microsoft Learn (Windows Ribbon Framework docs); Google Patents / Justia (patent metadata); secondary blogs for the retired Office UI licence. All cited in the doc.
@@ -36,7 +36,7 @@ Audit trail for the clean-room LeewayUI ribbon (OWNER DECISION 2026-11-08, `RIBB
 - Licence: LGPL-3.0+ (documentation)
 - IP clearance: research is NOT distribution clearance; open items tracked.
 
-### 2026-11-08 — RIBBON-CONTROLS-DESIGN.md (Meredith)
+### 2026-11-08 — RIBBON-CONTROLS-DESIGN.md
 - Type: doc (design)
 - Change: v0 ribbon control set, keyboard/a11y, DPI, theming, layout template, prototype target; then updated to OWNER DECISION 2026-11-08 — settled decisions, Visual-identity (Aero-inspired Aureline) §9, Declarative-layout §10, Provenance §11, F0/F1/F2 acceptance checks §12.
 - Sources consulted (inspiration only): APP-MODERNIZATION-PLAN.md, APP-INVENTORY.md (in-tree); public ribbon/Notebookbar behaviour concepts (idea-level, via the research doc). No Microsoft or LibreOffice code/markup/assets.
@@ -78,8 +78,8 @@ Audit trail for the clean-room LeewayUI ribbon (OWNER DECISION 2026-11-08, `RIBB
 
 ### 2026-11-10 — ribbon.h / ribbon.cpp: F1 D-R1 plain-C API and working control (Leeway Open Software)
 - Type: code (F1)
-- Change: plain-C redesign of the F1 header after the Meredith and Pam reviews (`shell/appframework/review/ribbon-h-review-*.md`): `LeewayUICommandState` from query-state with InvalidateCommand/InvalidateAll (G3); layout tree as arrays + counts with per-placement keytips, app-declared group variant order (G11), contextual tabs (G13), keytip collision check (G18), app menu rows, QAT defaults, help id, app name; collections by command id with the last-choice flag (G4); framework ids 0xF001-0xF005 (spec §0); theme from the F0 theme object; icon resolver returning HICONs for (id, size, variant, fg, bg) with the glyph-on-dark and high-contrast mono rules (G10); accelerator text in tooltips (G22); WM_NOTIFY height/QAT/minimise; QAT persistence `HKCU\Software\Leeway\<app>\QAT`; PreTranslateMessage for keytips and Ctrl+F1. ribbon.cpp implements tab strip, band, column packing and variants, all F1 control kinds, popups (menu, gallery, collapsed group, minimised band, app menu, QAT customise), tooltips, keytip badges, focus walk, double-buffered painting.
-- Sources consulted (inspiration only): RIBBON-CONTROLS-DESIGN.md, RIBBON-APPS-SPEC.md, the two reviews, Pam's frame.h; public Win32 API documentation (TrackMouseEvent, CopyAcceleratorTable, GetKeyNameText, WM_NOTIFY, DrawIconEx, DrawState). Behaviour described from the design, not from any product's code; no Microsoft ribbon code, markup, metrics tables or resources.
+- Change: plain-C redesign of the F1 header after the two reviews (`shell/appframework/review/ribbon-h-review-*.md`): `LeewayUICommandState` from query-state with InvalidateCommand/InvalidateAll (G3); layout tree as arrays + counts with per-placement keytips, app-declared group variant order (G11), contextual tabs (G13), keytip collision check (G18), app menu rows, QAT defaults, help id, app name; collections by command id with the last-choice flag (G4); framework ids 0xF001-0xF005 (spec §0); theme from the F0 theme object; icon resolver returning HICONs for (id, size, variant, fg, bg) with the glyph-on-dark and high-contrast mono rules (G10); accelerator text in tooltips (G22); WM_NOTIFY height/QAT/minimise; QAT persistence `HKCU\Software\Leeway\<app>\QAT`; PreTranslateMessage for keytips and Ctrl+F1. ribbon.cpp implements tab strip, band, column packing and variants, all F1 control kinds, popups (menu, gallery, collapsed group, minimised band, app menu, QAT customise), tooltips, keytip badges, focus walk, double-buffered painting.
+- Sources consulted (inspiration only): RIBBON-CONTROLS-DESIGN.md, RIBBON-APPS-SPEC.md, the two reviews, the frame.h; public Win32 API documentation (TrackMouseEvent, CopyAcceleratorTable, GetKeyNameText, WM_NOTIFY, DrawIconEx, DrawState). Behaviour described from the design, not from any product's code; no Microsoft ribbon code, markup, metrics tables or resources.
 - Third-party code added: none
 - Artwork: placeholder glyph (rounded tile with the label's initial) drawn in code; Aureline masters arrive through the resolver (icons/README.md)
 - Licence: LGPL-3.0+

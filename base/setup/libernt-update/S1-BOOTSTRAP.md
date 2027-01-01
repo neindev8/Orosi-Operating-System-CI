@@ -1,6 +1,6 @@
 # S1-BOOTSTRAP: bootstrap online/offline de Orosi Update (etapa 1)
 
-Autoría: Kevin (card `libernt-update-s1-bootstrap`, 2026-10-30). Implementa
+Autoría del proyecto (card `libernt-update-s1-bootstrap`, 2026-10-30). Implementa
 DESIGN-v0 §9 bajo OWNER-STAGE1-CONDITIONS.md. Nombres provisionales
 (condición 1). Nada de esto entra a la ISO.
 
@@ -56,11 +56,11 @@ bundle/
 
 1. `TARGET\Orosi\Servicing\` con el árbol `store`, `journal`, `pending`,
    `backup`, `bin`, `logs`, `bootstrap`. Cada directorio se crea con el DACL
-   protegido de la revisión B1 de Pam: owner SYSTEM, DACL heredable
+   protegido de la revisión B1: owner SYSTEM, DACL heredable
    protegida con únicamente ACEs de allow para SYSTEM y Administrators
    (SDDL `O:SYG:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)`). Es la **misma regla**
    que `CheckSecure`/`CreateSecureDir` de libservicing (patch 0005 de
-   Meredith); el bootstrap la aplica de forma idéntica y, si el árbol ya
+   libservicing); el bootstrap la aplica de forma idéntica y, si el árbol ya
    existe, exige que la cumpla antes de escribir (fail closed: sin ACLs,
    como en FAT, se rechaza).
 2. Los binarios del bundle en sus `dest`, copiados y verificados contra el
@@ -146,7 +146,7 @@ servicio → self-test).
   (2105, 812).
 - `s1core` (SHA-256 + verificación RSA): `base/system/servicing/pending/`
   (importado en esta rama desde `feature/libernt-update-s1-pending`,
-  `bfa62cef6d`, revisión cripto de Pam sin bloqueantes).
+  `bfa62cef6d`, revisión cripto sin bloqueantes).
 
 ## Pruebas
 

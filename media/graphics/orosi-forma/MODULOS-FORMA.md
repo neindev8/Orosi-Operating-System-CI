@@ -5,9 +5,9 @@
 
 # Módulos con iconos Orosi Forma + análisis de versión GPL
 
-Autor: Meredith · 2026-11-23 · **No es asesoría legal.**
+Autor: proyecto · 2026-11-23 · **No es asesoría legal.**
 
-Lista autoritativa de rutas Forma: `media/graphics/orosi-forma/forma-owned.txt` en el árbol (la genera el pipeline de Stanley, `t2owned.py`; ~785 rutas de tandas 1+2). Esta tabla se deriva del manifiesto de la tanda 2 (517 iconos, 145 módulos) agrupada por área de primer nivel; el patrón de versión GPL es idéntico para las rutas de tanda 1 (mismos componentes).
+Lista autoritativa de rutas Forma: `media/graphics/orosi-forma/forma-owned.txt` en el árbol (la genera el pipeline, `t2owned.py`; ~785 rutas de tandas 1+2). Esta tabla se deriva del manifiesto de la tanda 2 (517 iconos, 145 módulos) agrupada por área de primer nivel; el patrón de versión GPL es idéntico para las rutas de tanda 1 (mismos componentes).
 
 ## 1. Áreas que portan Forma (conteo tanda 2)
 

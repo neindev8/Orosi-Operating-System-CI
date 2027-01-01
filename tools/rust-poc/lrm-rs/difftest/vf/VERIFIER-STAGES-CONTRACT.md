@@ -1,8 +1,8 @@
 # LRM-RS — Driver Verifier contract stages + differential
 
 Leeway experimental (LRM-RS lead). `src/vf.rs` is a **clean-room** Rust of the Driver-Verifier
-decision logic the C enforces on a *verified* driver (Dwight's `ntoskrnl/vf/vfirql.c`,
-`ntoskrnl/vf/vfpool.c`, `ntoskrnl/nvs/nt/ntdrvmgmt.c`, observed via Ryan's
+decision logic the C enforces on a *verified* driver (the `ntoskrnl/vf/vfirql.c`,
+`ntoskrnl/vf/vfpool.c`, `ntoskrnl/nvs/nt/ntdrvmgmt.c`, observed via the
 `OBSERVED-CONTRACTS-SPECIAL-POOL-VERIFIER.md`). OUR code: contracts observed, no source copied
 (owner decision 2026-11-14, hybrid). **C reference pinned at `feat/special-pool 5f5f92ed47a`**
 (stage 5 / 2a not yet compile-confirmed in CI, so the diff is pinned, not tracking the branch head).

@@ -27,7 +27,7 @@ static const WCHAR *const g_color_names[LWUI_COLOR_COUNT] = {
 
 /* Aureline light: Aero-inspired blues, our own values (design §9). */
 /* Flat-white light theme matching the owner's Paint reference (values sampled by
- * Pam from owner-reference-paint-ribbon-es.png): white tab strip, flat #F5F6F7
+ * the author from owner-reference-paint-ribbon-es.png): white tab strip, flat #F5F6F7
  * body with no gradient (BAND_BG == BAND_BG2), grey dividers, no Aero blue. */
 static const COLORREF g_light[LWUI_COLOR_COUNT] = {
     RGB(255, 255, 255), RGB(245, 246, 247), RGB(245, 246, 247), RGB(30, 30, 30), RGB(218, 219, 220), RGB(227, 228, 229),

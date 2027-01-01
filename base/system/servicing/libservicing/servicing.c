@@ -1660,7 +1660,7 @@ static DWORD WritePlan(const CTX *c, const BOOL *pending)
             free(tp);
             if (HashErr != ERROR_SUCCESS)
             {
-                /* Fail closed (Pam review H1): a target that exists but
+                /* Fail closed (review H1): a target that exists but
                  * cannot be hashed must abort the plan, not be emitted as
                  * an add-file with no backup — the applier would overwrite
                  * it without an undo and a rollback would DELETE it. */
@@ -1673,7 +1673,7 @@ static DWORD WritePlan(const CTX *c, const BOOL *pending)
         {
             /* LnTargetFile NULL means OOM or an invalid target path; the
              * item must not fall through as an unhashed add-file either
-             * (Pam's residual note on the H1 re-check). */
+             * (the residual note on the H1 re-check). */
             LnBufFree(&b);
             free(path);
             return ERROR_NOT_ENOUGH_MEMORY;

@@ -22,7 +22,7 @@ typedef struct _WL_SPINNER
 {
     HDESK Desktop;
     INBV_SPIN_RECT Rect;
-    ULONG Dpi;                  /* the DPI the rect was built at; logged for Pam's 1:1 check */
+    ULONG Dpi;                  /* the DPI the rect was built at; logged for the 1:1 check */
     PINBV_SPIN_SAMPLE Samples;
     PULONG PixelStart;
     PULONG Ease;                /* INBV_SPIN_EASE_STEPS + 1 entries */
@@ -304,7 +304,7 @@ WlSpinThread(
 
         timeEndPeriod(1);
 
-        /* Pam reads the hand-over from this line, in the cover-fade style: a late frame is an
+        /* The harness reads the hand-over from this line, in the cover-fade style: a late frame is an
          * interval over twice the target. */
         StringCchPrintfA(Line, ARRAYSIZE(Line), "boot-spinner frames=%lu longest-ms=%lu late=%lu target-ms=%u",
                          Frames, Longest, Late, (unsigned)INBV_SPIN_FRAME_MS);

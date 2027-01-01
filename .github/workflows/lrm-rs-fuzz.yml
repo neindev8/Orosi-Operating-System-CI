@@ -1,5 +1,5 @@
 # Coverage-guided (libFuzzer / cargo-fuzz) differential fuzzing of the LRM-RS special-pool engine
-# against Dwight's C engine. The counterpart to the fixed-RNG `lrm-equivalence` job in
+# against the C engine. The counterpart to the fixed-RNG `lrm-equivalence` job in
 # rust-poc-reproducible.yml: libFuzzer's coverage search hunts for C-vs-Rust divergence and panics.
 # Bounded wall-clock per target so it fits a normal CI budget. Host-side only; no kernel link.
 name: lrm-rs-fuzz

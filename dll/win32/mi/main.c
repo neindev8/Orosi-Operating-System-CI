@@ -776,7 +776,7 @@ MI_Result MI_MAIN_CALL MI_Application_InitializeV1(MI_Uint32 flags, const MI_Cha
     return MI_RESULT_OK;
 }
 
-/* compile-time ABI guards (Dwight): natural alignment, documented sizes */
+/* compile-time ABI guards (review): natural alignment, documented sizes */
 C_ASSERT(sizeof(MI_Datetime) == 36);
 C_ASSERT(sizeof(MI_OperationCallbacks) == 9 * sizeof(void*));
 C_ASSERT(sizeof(MI_ClientFT_V1) == 10 * sizeof(void*));

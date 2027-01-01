@@ -5,7 +5,7 @@
 //!
 //! Exercises the EXACT kernel validator source (`src/reparse_graft.rs`, via `#[path]`) and
 //! compares `validate_mount_point` to an independent in-file oracle (`oracle`, different
-//! style) for the same input. Any divergence or panic fails the run. Mirrors Stanley's
+//! style) for the same input. Any divergence or panic fails the run. Mirrors the
 //! shipped contract at `1d45eab8da4` (overlap rule dropped).
 //!
 //! Run on the Linux private CI:

@@ -2,15 +2,15 @@
 // Copyright 2026 Leeway Open Software
 //! LRM-RS — special-pool orchestration layer (on top of the engine in `lib.rs`).
 //!
-//! Clean-room Rust of the NT special-pool glue contract (Dwight's `nvs/nt/ntspecial.c`, observed
-//! via Ryan's `OBSERVED-CONTRACTS-SPECIAL-POOL-VERIFIER.md` and the recovered C reference): the
+//! Clean-room Rust of the NT special-pool glue contract (the `nvs/nt/ntspecial.c`, observed
+//! via the `OBSERVED-CONTRACTS-SPECIAL-POOL-VERIFIER.md` and the recovered C reference): the
 //! `MmUseSpecialPool` routing predicate, the full `MmAllocateSpecialPool`/`MmFreeSpecialPool`
 //! orchestration over the guard-page provider, and the free-time corruption classifier that maps
 //! to the exact `SPECIAL_POOL_DETECTED_MEMORY_CORRUPTION` (0xC1) sub-codes and bug-check
 //! parameters. Our code.
 //!
 //! The page machinery (acquire a guarded page, free to a delayed-reuse window, classify an
-//! address) is Stanley's `MiGuard*` (`nvs/sys/sysguard.c`); it is abstracted here as the
+//! address) is the `MiGuard*` (`nvs/sys/sysguard.c`); it is abstracted here as the
 //! `GuardRegion` FFI trait so the orchestration can run over the real C provider in-kernel or a
 //! mock in host tests. Bug checks are returned as a `BugCheck` value (never a direct trap), so
 //! the kernel shim raises `KeBugCheckEx` on `Err` and the host harness asserts the code+params.

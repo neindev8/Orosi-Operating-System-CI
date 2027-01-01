@@ -3,14 +3,14 @@
 /* Independent C reference oracle for the IO-3 mount-point validator.
  *
  * Deliberately plain, struct-free, byte-level, written independently of the Rust, encoding
- * the SAME contract as Stanley's shipped IopValidateMountPointBuffer at 1d45eab8da4 (the
+ * the SAME contract as the shipped IopValidateMountPointBuffer at 1d45eab8da4 (the
  * overlap rule is DROPPED there: aliased substitute/print names are legal) and as
  * src/reparse_graft.rs / IO3-NAME-GRAFTING-INVARIANTS.md (V1-V7). Returns SUCCESS or
  * IO_REPARSE_DATA_INVALID only; a NULL buffer is a malformed buffer, not caller misuse.
  *
  * NOTE: this is the AUTHOR's own reference, so a 0-disagreement run here shows the Rust
  * agrees with a second transcription of the contract, NOT with the production C. The
- * production-equivalence run links the Rust staticlib into Stanley's host harness
+ * production-equivalence run links the Rust staticlib into the host harness
  * (submodules/host-tests/iomgr, reparse.c + Oracle()); run via difftest/run-io3-harness.sh.
  */
 #include <stddef.h>

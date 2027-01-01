@@ -108,7 +108,7 @@ NTSTATUS NTAPI LrmRsSelfTest(PULONG Detail);
  *
  * The code value LEEWAY_RUST_PANIC (0x4C524D00) is the single generated symbol from
  * sdk/include/reactos/mc/bugcodes.mc (reachable here via <ntoskrnl.h>); it is NOT re-#defined to
- * avoid a duplicate, divergent definition (Dwight review).
+ * avoid a duplicate, divergent definition (review).
  */
 DECLSPEC_NORETURN VOID LrmRsFatalStop(ULONG Reason, const UCHAR *File, SIZE_T FileLen, ULONG Line);
 

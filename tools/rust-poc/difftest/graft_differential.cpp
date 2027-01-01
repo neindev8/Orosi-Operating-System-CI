@@ -1,12 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright 2026 Leeway Open Software */
 /* D-1 host differential for the IO-3 mount-point validator (the swap-equivalent of
- * Stanley's IopValidateMountPointBuffer at 1d45eab8da4).
+ * the IopValidateMountPointBuffer at 1d45eab8da4).
  *
  * Asserts rust(buf,len) == c_ref(buf,len) for a hand corpus + a boundary-straddling fuzz
  * (build-valid-then-perturb). Exit 0 iff 0 disagreements AND both SUCCESS and the invalid
  * status were produced (guards against a vacuous pass). The C reference here is the author's
- * own (graft_ref.c); production equivalence is the separate run against Stanley's reparse.c
+ * own (graft_ref.c); production equivalence is the separate run against the reparse.c
  * in submodules/host-tests/iomgr.
  *
  * Link: this .cpp + graft_ref.c + the Rust host staticlib (see run-differential.sh).

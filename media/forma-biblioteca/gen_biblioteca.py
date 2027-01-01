@@ -20,7 +20,7 @@ extra=[P+"ieframe"+B+"claro"+B+"ietoolbar.svg",P+"ieframe"+B+"oscuro"+B+"ietoolb
  P+"hhctrl.ocx"+B+"claro"+B+"hhtreeview.svg",P+"hhctrl.ocx"+B+"oscuro"+B+"hhtreeview.svg",
  P+"media_record-app.svg"+B+"media"+B+"graphics"+B+"record-app.svg",
  P+"media_control-panel-icons"+B+"media"+B+"graphics"+B+"control-panel-icons"+B+"console.png"]
-# Slots LOTE of B2 modules: they become PE resources in their DLL (Meredith), not library files.
+# Slots LOTE of B2 modules: they become PE resources in their DLL, not library files.
 import re
 LOTE={"admtmpl":{"1","2","3300","3301"},"appmgr":{"202","203","207","219"},"auditnativesnapin":{"102","103","104","111","112","113","120","121"},"authfwgp":{"102","103","104","111","112","113","120","121"},"azroleui":{"103","104","180"},"diagperf":{"300"}}
 def is_lote(ruta):

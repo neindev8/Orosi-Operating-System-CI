@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright 2026 Leeway Open Software */
-/* LRM-RS differential: Dwight's C special-pool engine vs the Rust engine, same contract.
+/* LRM-RS differential: the C special-pool engine vs the Rust engine, same contract.
  * Compares PoolSpecialSelect / PoolSpecialPlace / (Prepare+Owns+Check) on reused t_special.c
  * cases + a deterministic fuzz, including cross-engine pattern agreement and the EXACT corrupt
  * address on free. Exit 0 iff 0 disagreements AND both accept/reject and intact/corrupt
@@ -15,7 +15,7 @@ extern "C" {
 }
 
 /* LRM-RS orchestration layer (mm.rs): MmUseSpecialPool predicate + free-time 0xC1 classifier.
- * Tested against Ryan's OBSERVED-CONTRACTS spec (the C glue ntspecial.c needs expool.h/mint.h
+ * Tested against the OBSERVED-CONTRACTS spec (the C glue ntspecial.c needs expool.h/mint.h
  * stand-ins to compile on host - a follow-up). */
 struct BugCheckC { uint32_t code; uintptr_t p1, p2, p3, p4; };
 extern "C" uint8_t lrm_mm_use_special_pool(uint8_t region_present, uint32_t special_pool_tag, size_t bytes, uint32_t tag);
@@ -110,7 +110,7 @@ static void check_prepare_check(uint8_t *page, size_t bytes, uint32_t offset, ui
 static uint64_t st = 0x243F6A8885A308D3ULL;
 static uint64_t xr(){ uint64_t x=st; x^=x>>12; x^=x<<25; x^=x>>27; st=x; return x*0x2545F4914F6CDD1DULL; }
 
-/* Orchestration (mm.rs) vs Ryan's OBSERVED-CONTRACTS spec: exact 0xC1 sub-codes + params. */
+/* Orchestration (mm.rs) vs the OBSERVED-CONTRACTS spec: exact 0xC1 sub-codes + params. */
 static long g_mm = 0, g_mm_fail = 0;
 static void expect_bc(const char *name, uint8_t raised, const BugCheckC &bc,
                       uint8_t exp_raised, uint32_t code, uintptr_t p1, uintptr_t p2, uintptr_t p3, uintptr_t p4)

@@ -2,7 +2,7 @@
 // Copyright 2026 Leeway Open Software
 //! LRM-RS — Leeway Rust Memory, Special Pool engine (R-1 lead task).
 //!
-//! A clean-room Rust implementation of the SAME NT special-pool ENGINE contract as Dwight's C
+//! A clean-room Rust implementation of the SAME NT special-pool ENGINE contract as the C
 //! (`ntoskrnl/nvs/pool/special/special.c` + `poolspecial.h`, `feat/special-pool a42b006aab7`):
 //! selection by size-class / tag (with `?`/`*` wildcards / `0x2A` select-all), placement at the
 //! page end or start with 16/64/pow2 alignment, a page-address-derived fill pattern written on

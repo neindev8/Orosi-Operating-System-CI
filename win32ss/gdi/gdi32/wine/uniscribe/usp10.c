@@ -3161,7 +3161,7 @@ usp10_char_is_default_ignorable(WCHAR ch)
     /* Format characters that must not decide whether a font "has" a script:
        soft hyphen, BOM/ZWNBSP, ZWNJ/ZWJ, LRM/RLM, the embedding/override
        controls, and the invisible operators. Missing glyphs for these are
-       not a coverage failure (Dwight review SHOULD). */
+       not a coverage failure (review SHOULD). */
     return ch == 0x00AD || ch == 0xFEFF ||
            (ch >= 0x200C && ch <= 0x200F) ||
            (ch >= 0x202A && ch <= 0x202E) ||

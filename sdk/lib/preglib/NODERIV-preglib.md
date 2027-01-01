@@ -2,7 +2,7 @@
 
 **Scope:** `sdk/lib/preglib/*` — the Registry Policy File (PReg) reader/writer
 (`pol.{hpp,cpp}`) and the apply engine (`apply.{hpp,cpp}`, `PregApplyPolicy`).
-**Author:** Meredith (Leeway Open Software). Written 2026-12-07 for gpedit
+**Author:** Leeway Open Software. Written 2026-12-07 for gpedit
 (lane `ci/post1062-gpo`); moved verbatim into this shared static library
 2026-12-07 (lane `ci/post1062-gpo2d`) so both `gpedit.dll` and `userenv.dll`
 link one engine. The move changed no parsing/apply behaviour.

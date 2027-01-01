@@ -5,7 +5,7 @@
  *              (dx2400 STOP 0x1E at cmapi.c:1015). No cmlib link: it reproduces the
  *              pre-fix and post-fix range computations side by side and proves the
  *              pre-fix one under-marks block-aligned and multi-block cells while the
- *              post-fix one (Stanley 3fd048291d) marks every block. Always green; it
+ *              post-fix one (3fd048291d) marks every block. Always green; it
  *              guards the discriminator that t_hvmarkdirty.c exercises on the real code.
  * COPYRIGHT:   Copyright 2026 Leeway Open Software
  */

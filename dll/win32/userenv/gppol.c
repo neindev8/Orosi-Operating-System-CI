@@ -77,7 +77,7 @@ static HRESULT ReadWholeFile(LPCWSTR path, BYTE **buf, SIZE_T *len)
  * LocalSystem and Administrators full control, the user KEY_READ - so the
  * managed policy keys are read-only to the user, matching Windows. Without this
  * the keys inherit HKCU\Software's user-writable ACL and the policy would be
- * advisory only (GPO-2d review MUST, Dwight). Best-effort: a failure leaves the
+ * advisory only (GPO-2d review MUST). Best-effort: a failure leaves the
  * key as-is. PROTECTED stops the permissive parent ACL from being inherited. */
 static void SecureUserPoliciesKey(HKEY hUserRoot, HANDLE hUserToken)
 {
@@ -364,7 +364,7 @@ StartLocalUserPolicyRefresh(IN HKEY hUserRoot, IN HANDLE hUserToken)
 
     /* Auto-reset: one SetEvent wakes one re-apply. Session-local names.
      * Refuse a pre-existing event (ERROR_ALREADY_EXISTS): a squatter may have
-     * created it first with a weaker SD (Dwight SHOULD). */
+     * created it first with a weaker SD (review SHOULD). */
     g_hRefresh = CreateEventW(&sa, FALSE, FALSE, szUserRefreshEvent);
     existedR = (g_hRefresh != NULL && GetLastError() == ERROR_ALREADY_EXISTS);
     g_hForce = CreateEventW(&sa, FALSE, FALSE, szUserForceRefreshEvent);

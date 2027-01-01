@@ -2,12 +2,12 @@
 
 Leeway experimental Rust (R1b). The Rust validator `leeway_rs_poc_validate_mount_point`
 (`tools/rust-poc/src/reparse_graft.rs`) mirrors the **shipped C** correction
-`IopValidateMountPointBuffer` (Stanley, `fix/io3-name-grafting` **`1d45eab8da4`**, after the
+`IopValidateMountPointBuffer` (`fix/io3-name-grafting` **`1d45eab8da4`**, after the
 overlap rule was dropped). The C fix is the production path and **the contract**; the Rust is
 differentially tested against it. The independent C reference oracle here
 (`difftest/graft_ref.c`) is a *second transcription* of the same contract — agreement with it
 shows the Rust is self-consistent, not that it equals production. The production-equivalence
-run links the Rust staticlib into Stanley's host harness (`submodules/host-tests/iomgr`,
+run links the Rust staticlib into the host harness (`submodules/host-tests/iomgr`,
 `reparse.c` + `Oracle()`); that is the run that gates any future C→Rust swap.
 
 Differential equivalence is **not** proof of correctness. These invariants are the stated

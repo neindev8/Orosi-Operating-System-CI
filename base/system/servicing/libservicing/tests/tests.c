@@ -1533,7 +1533,7 @@ static void TestPlanHashFailClosed(void)
     char *plan = NULL;
     PSECURITY_DESCRIPTOR Sd = NULL;
 
-    Section("H1: an existing but unhashable target fails the plan closed (Pam review)");
+    Section("H1: an existing but unhashable target fails the plan closed (review)");
     CHECK(OpenImage(&t, L"planhash"));
     InstallTrust(&t);
     InstallApplierStub(&t);

@@ -253,7 +253,7 @@ static __inline HANDLE NtCurrentProcess(VOID)
 
 /* Map an applier path (\Windows\... or an absolute host path) to the host
  * file, and prove the normalized result stays under the fake root: a
- * "\Windows\..\..\X" must never escape (Pam review E3). */
+ * "\Windows\..\..\X" must never escape (review E3). */
 static __inline NTSTATUS ShimMapPath(PCWSTR Name, WCHAR Out[MAX_PATH * 3])
 {
     WCHAR Tmp[MAX_PATH * 3];

@@ -38,7 +38,7 @@ Como los términos del §7 son **permitidos** por la propia licencia, **no cuent
 - El **arte Forma suelto** (ficheros `.ico/.svg/.png` distribuidos como assets) → **Opción A** (`LICENSE-FORMA.md`, Licencia de arte Forma basada en CC BY-SA 4.0 + marca).
 - El **mismo arte incrustado** en un binario GPL → **Opción C** (estos términos §7(b)/(e) a nivel del binario).
 
-### Advertencia de compatibilidad CC → GPL (nota de Dwight)
+### Advertencia de compatibilidad CC → GPL (nota de revisión)
 
 Creative Commons publica una compatibilidad **unidireccional** de **CC BY-SA 4.0 → GPLv3**, pero esa compatibilidad se refiere a la licencia **CC BY-SA 4.0 sin modificar**. Como la Licencia de arte Forma **añade** una condición de marca, **no** debe asumirse que esa compatibilidad CC se traslade automáticamente a la concesión modificada. Por tanto, la base jurídica para **incrustar** el arte Forma dentro de binarios GPL **descansa en la Opción C** (términos adicionales GPLv3 §7(b)/(e)), **no** en el mecanismo de compatibilidad CC→GPL. El arte Forma **suelto** (no combinado en el binario) se distribuye bajo la Opción A como asset independiente, donde esta cuestión no se plantea.
 
@@ -77,7 +77,7 @@ Because §7 terms are **permitted** by the licence itself, they **do not count a
 - The **loose Forma art** (`.ico/.svg/.png` distributed as assets) → **Option A** (`LICENSE-FORMA.md`, Forma Art License based on CC BY-SA 4.0 + trademark).
 - The **same art embedded** in a GPL binary → **Option C** (these §7(b)/(e) terms at the binary level).
 
-### CC → GPL compatibility caveat (Dwight's note)
+### CC → GPL compatibility caveat (the note)
 
 Creative Commons publishes a **one-way** compatibility from **CC BY-SA 4.0 → GPLv3**, but that compatibility concerns the **unmodified** CC BY-SA 4.0 licence. Because the Forma Art License **adds** a trademark condition, that CC compatibility must **not** be assumed to carry over automatically to the modified grant. Therefore, the legal basis for **embedding** Forma art inside GPL binaries **rests on Option C** (GPLv3 §7(b)/(e) additional terms), **not** on the CC→GPL compatibility mechanism. **Loose** Forma art (not combined into the binary) is distributed under Option A as a standalone asset, where this question does not arise.
 

@@ -1,8 +1,8 @@
 # GPO-2d (user policy at logon) — non-derivation (NODERIV) note
 
 **Scope:** `dll/win32/userenv/gppol.c` (`ApplyLocalUserPolicy`) and the winlogon
-call site in `base/system/winlogon/sas.c` added for it. **Author:** Meredith
-(Leeway Open Software), 2026-12-07, lane `ci/post1062-gpo2d`.
+call site in `base/system/winlogon/sas.c` added for it. **Author:**
+Leeway Open Software, 2026-12-07, lane `ci/post1062-gpo2d`.
 
 These additions are clean-room. No ReactOS, Wine, Samba, or other implementation
 was opened or consulted, and no Microsoft header/source/doc text was copied. The
