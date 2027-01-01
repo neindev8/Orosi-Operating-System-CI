@@ -2,15 +2,15 @@
 @ stdcall -stub HttpAddUrl(ptr wstr ptr)
 @ stdcall -stub HttpAddUrlToUrlGroup(int64 wstr int64 long)
 @ stdcall -stub HttpCloseRequestQueue(ptr)
-@ stdcall -stub HttpCloseServerSession(int64)
-@ stdcall -stub HttpCloseUrlGroup(int64)
+@ stdcall HttpCloseServerSession(int64)
+@ stdcall HttpCloseUrlGroup(int64)
 @ stub HttpCreateAppPool
 @ stub HttpCreateConfigGroup
 @ stub HttpCreateFilter
 @ stdcall -stub HttpCreateHttpHandle(ptr long)
 @ stdcall -stub HttpCreateRequestQueue(long wstr ptr long ptr)
-@ stdcall -stub HttpCreateServerSession(long ptr long)
-@ stdcall -stub HttpCreateUrlGroup(int64 ptr long)
+@ stdcall HttpCreateServerSession(long ptr long)
+@ stdcall HttpCreateUrlGroup(int64 ptr long)
 @ stub HttpDeleteConfigGroup
 @ stdcall -stub HttpDeleteServiceConfiguration(ptr long ptr long ptr)
 @ stub HttpFilterAccept
@@ -23,7 +23,7 @@
 @ stub HttpFilterRawWriteAndAppRead
 @ stub HttpFlushResponseCache
 @ stub HttpGetCounters
-@ stdcall -stub HttpInitialize(long long ptr)
+@ stdcall HttpInitialize(long long ptr)
 @ stub HttpOpenAppPool
 @ stub HttpOpenControlChannel
 @ stub HttpOpenFilter
@@ -48,6 +48,6 @@
 @ stub HttpShutdownAppPool
 @ stub HttpShutdownFilter
 @ stdcall -stub HttpShutdownRequestQueue(ptr)
-@ stdcall -stub HttpTerminate(long ptr)
+@ stdcall HttpTerminate(long ptr)
 @ stub HttpWaitForDemandStart
 @ stub HttpWaitForDisconnect
