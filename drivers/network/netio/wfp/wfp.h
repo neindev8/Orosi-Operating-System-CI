@@ -60,6 +60,9 @@ typedef struct _WFP_PROVIDER
     GUID Key;
     UINT64 OwnerSession;   /* id of the dynamic session that owns it, 0 for none */
     UCHAR State;
+    PWFP_MGMT Mgmt;         /* in the same allocation: the name, the flags, the provider data */
+    ULONG ServiceNameBytes; /* with the NUL, 0 without a service name */
+    PWSTR ServiceName;      /* in the same allocation */
 } WFP_PROVIDER, *PWFP_PROVIDER;
 
 typedef struct _WFP_SUBLAYER

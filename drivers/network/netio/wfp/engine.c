@@ -1137,6 +1137,7 @@ FwpmProviderAdd0(
 {
     PWFP_PROVIDER Provider;
     PWFP_SESSION Session;
+    SIZE_T Header, MgmtSize, ServiceBytes = 0;
     BOOLEAN Implicit;
     NTSTATUS Status;
     KIRQL OldIrql;
@@ -1148,13 +1149,27 @@ FwpmProviderAdd0(
         return STATUS_INVALID_PARAMETER;
     }
 
+    /* Measured before the operation begins, so a malformed blob is refused without an implicit
+     * transaction to abort. The memory of the caller may be paged, so this runs at PASSIVE_LEVEL
+     * and without WfpLock, as in every other Add. */
+    Status = WfpMgmtSize(&provider->displayData, &provider->providerData, &MgmtSize);
+    if (!NT_SUCCESS(Status))
+    {
+        return Status;
+    }
+    if (provider->serviceName != NULL)
+    {
+        ServiceBytes = (wcslen(provider->serviceName) + 1) * sizeof(WCHAR);
+    }
+
     Status = WfpBeginOperation(engineHandle, &Session, &Implicit);
     if (!NT_SUCCESS(Status))
     {
         return Status;
     }
 
-    Provider = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Provider), WFP_TAG);
+    Header = ALIGN_UP_BY(sizeof(*Provider), sizeof(UINT64));
+    Provider = ExAllocatePoolWithTag(NonPagedPoolNx, Header + MgmtSize + ServiceBytes, WFP_TAG);
     if (Provider == NULL)
     {
         return WfpEndOperation(Implicit, STATUS_INSUFFICIENT_RESOURCES);
@@ -1162,6 +1177,16 @@ FwpmProviderAdd0(
 
     RtlZeroMemory(Provider, sizeof(*Provider));
     Provider->Key = provider->providerKey;
+    Provider->Mgmt = (PWFP_MGMT)((PUCHAR)Provider + Header);
+    /* A provider is not owned by another provider: it has no providerKey of its own to record. */
+    WfpMgmtFill(Provider->Mgmt, &provider->displayData, provider->flags, NULL,
+                &provider->providerData);
+    if (ServiceBytes != 0)
+    {
+        Provider->ServiceNameBytes = (ULONG)ServiceBytes;
+        Provider->ServiceName = (PWSTR)((PUCHAR)Provider + Header + MgmtSize);
+        RtlCopyMemory(Provider->ServiceName, provider->serviceName, ServiceBytes);
+    }
     Provider->State = WFP_STATE_UNCOMMITTED;
     Provider->OwnerSession = (Session->Flags & FWPM_SESSION_FLAG_DYNAMIC) ? Session->Id : 0;
 
@@ -3537,6 +3562,7 @@ INT32 __cdecl wfp_enum_filter_selected(UINT32 EnumType, const WFP_ENUM_COND *Fil
 #define WFP_ENUM_SUBLAYER 1
 #define WFP_ENUM_CALLOUT  2
 #define WFP_ENUM_FILTER   3
+#define WFP_ENUM_PROVIDER 4
 
 typedef union _WFP_ENUM_ITEM
 {
@@ -4207,6 +4233,7 @@ WfpEnumObjectLocked(
     _In_ const WFP_ENUM_ITEM *Item)
 {
     PWFP_CALLOUT Callout;
+    PWFP_PROVIDER Provider;
 
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
 
@@ -4222,6 +4249,14 @@ WfpEnumObjectLocked(
                 return NULL;
             }
             return Callout;
+
+        case WFP_ENUM_PROVIDER:
+            Provider = WfpFindProviderLocked(&Item->Key);
+            if (Provider == NULL || (Provider->State & WFP_STATE_DELETE_PENDING))
+            {
+                return NULL;
+            }
+            return Provider;
 
         default:
             return WfpFindFilterLocked(NULL, Item->Id);
@@ -4242,6 +4277,11 @@ WfpEnumOutSize(
         case WFP_ENUM_CALLOUT:
             return ALIGN_UP_BY(sizeof(FWPM_CALLOUT0), sizeof(UINT64)) + WfpMgmtOutSize(((PWFP_CALLOUT)Object)->Mgmt);
 
+        case WFP_ENUM_PROVIDER:
+            return ALIGN_UP_BY(sizeof(FWPM_PROVIDER0), sizeof(UINT64)) +
+                   WfpMgmtOutSize(((PWFP_PROVIDER)Object)->Mgmt) +
+                   ALIGN_UP_BY(((PWFP_PROVIDER)Object)->ServiceNameBytes, sizeof(UINT64));
+
         default:
             return WfpFilterOutSize(Object);
     }
@@ -4257,8 +4297,11 @@ WfpEnumOut(
 {
     PWFP_SUBLAYER SubLayer;
     PWFP_CALLOUT Callout;
+    PWFP_PROVIDER Provider;
     FWPM_SUBLAYER0 *SubLayerOut;
     FWPM_CALLOUT0 *CalloutOut;
+    FWPM_PROVIDER0 *ProviderOut;
+    GUID *NoProviderKey;
     PUCHAR Cursor;
 
     switch (Kind)
@@ -4292,6 +4335,25 @@ WfpEnumOut(
             Cursor = (PUCHAR)Out + ALIGN_UP_BY(sizeof(FWPM_CALLOUT0), sizeof(UINT64));
             WfpMgmtOut(Callout->Mgmt, &CalloutOut->displayData, &CalloutOut->providerKey,
                        &CalloutOut->providerData, &Cursor);
+            break;
+
+        case WFP_ENUM_PROVIDER:
+            Provider = Object;
+            ProviderOut = Out;
+            RtlZeroMemory(ProviderOut, sizeof(*ProviderOut));
+            ProviderOut->providerKey = Provider->Key;
+            ProviderOut->flags = Provider->Mgmt != NULL ? Provider->Mgmt->Flags : 0;
+            Cursor = (PUCHAR)Out + ALIGN_UP_BY(sizeof(FWPM_PROVIDER0), sizeof(UINT64));
+            /* WfpMgmtOut hands back the provider key an object points AT, which a provider does
+             * not have: WfpMgmtFill was given NULL for it, so it is always NULL here. */
+            WfpMgmtOut(Provider->Mgmt, &ProviderOut->displayData, &NoProviderKey,
+                       &ProviderOut->providerData, &Cursor);
+            ASSERT(NoProviderKey == NULL);
+            if (Provider->ServiceNameBytes != 0)
+            {
+                ProviderOut->serviceName = (PWSTR)Cursor;
+                RtlCopyMemory(Cursor, Provider->ServiceName, Provider->ServiceNameBytes);
+            }
             break;
 
         default:
@@ -4412,6 +4474,137 @@ WfpEnumDestroy(
     }
     ExFreePoolWithTag(Enum, WFP_TAG);
     return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+FwpmProviderGetByKey0(
+    _In_ HANDLE engineHandle,
+    _In_ const GUID *key,
+    _Outptr_ FWPM_PROVIDER0 **provider)
+{
+    PWFP_PROVIDER Provider;
+    FWPM_PROVIDER0 *Copy = NULL;
+    NTSTATUS Status = STATUS_SUCCESS;
+    KIRQL OldIrql;
+
+    if (key == NULL || provider == NULL)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+    *provider = NULL;
+
+    WfpInitialize();
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    if (WfpFindSessionLocked(engineHandle) == NULL)
+    {
+        Status = STATUS_INVALID_HANDLE;
+    }
+    else if ((Provider = WfpFindProviderLocked(key)) == NULL ||
+             (Provider->State & WFP_STATE_DELETE_PENDING))
+    {
+        Status = STATUS_FWP_PROVIDER_NOT_FOUND;
+    }
+    else
+    {
+        Copy = ExAllocatePoolWithTag(NonPagedPoolNx, WfpEnumOutSize(WFP_ENUM_PROVIDER, Provider), WFP_TAG);
+        if (Copy == NULL)
+        {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+        }
+        else
+        {
+            WfpEnumOut(WFP_ENUM_PROVIDER, Provider, Copy);
+        }
+    }
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+
+    *provider = Copy;
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+FwpmProviderCreateEnumHandle0(
+    _In_ HANDLE engineHandle,
+    _In_opt_ const FWPM_PROVIDER_ENUM_TEMPLATE0 *enumTemplate,
+    _Out_ HANDLE *enumHandle)
+{
+    PWFP_PROVIDER Provider;
+    PWFP_SESSION Session;
+    PWFP_ENUM Enum = NULL;
+    PLIST_ENTRY Entry;
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG Pass, Count;
+    KIRQL OldIrql;
+
+    /* FWPM_PROVIDER_ENUM_TEMPLATE0 is a single reserved field: there is nothing to select on, and
+     * Windows enumerates every provider whether a template is given or not. */
+    UNREFERENCED_PARAMETER(enumTemplate);
+
+    if (enumHandle == NULL)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+    *enumHandle = NULL;
+
+    WfpInitialize();
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    Session = WfpFindSessionLocked(engineHandle);
+    if (Session == NULL)
+    {
+        Status = STATUS_INVALID_HANDLE;
+    }
+    for (Pass = 0; NT_SUCCESS(Status) && Pass < 2; Pass++)
+    {
+        Count = 0;
+        for (Entry = WfpProviders.Flink; Entry != &WfpProviders; Entry = Entry->Flink)
+        {
+            Provider = CONTAINING_RECORD(Entry, WFP_PROVIDER, Link);
+            if (Provider->State & WFP_STATE_DELETE_PENDING)
+            {
+                continue;
+            }
+            if (Pass == 1)
+            {
+                Enum->Items[Count].Key = Provider->Key;
+            }
+            Count++;
+        }
+        if (Pass == 0 && (Enum = WfpAllocateEnumLocked(Session, WFP_ENUM_PROVIDER, Count)) == NULL)
+        {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+        }
+    }
+    if (NT_SUCCESS(Status))
+    {
+        InsertTailList(&WfpEnums, &Enum->Link);
+        *enumHandle = (HANDLE)(ULONG_PTR)Enum->Handle;
+    }
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+FwpmProviderEnum0(
+    _In_ HANDLE engineHandle,
+    _In_ HANDLE enumHandle,
+    _In_ UINT32 numEntriesRequested,
+    _Outptr_result_buffer_(*numEntriesReturned) FWPM_PROVIDER0 ***entries,
+    _Out_ UINT32 *numEntriesReturned)
+{
+    return WfpEnumNext(engineHandle, enumHandle, WFP_ENUM_PROVIDER, numEntriesRequested,
+                       (PVOID **)entries, numEntriesReturned);
+}
+
+NTSTATUS
+NTAPI
+FwpmProviderDestroyEnumHandle0(
+    _In_ HANDLE engineHandle,
+    _Inout_ HANDLE enumHandle)
+{
+    return WfpEnumDestroy(engineHandle, enumHandle, WFP_ENUM_PROVIDER);
 }
 
 NTSTATUS
