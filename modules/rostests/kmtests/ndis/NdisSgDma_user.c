@@ -101,5 +101,52 @@ START_TEST(NdisSgDma)
         ok(Size >= Required, "Mapping %lu: ScatterGatherListSize %lu, a list needs %lu\n", NdisSgMappings[i], Size, Required);
         trace("Mapping %lu: ScatterGatherListSize %lu, list needs %lu\n", NdisSgMappings[i], Size, Required);
     }
+    /* The DMA addressing contract. LowHigh/LazyHigh must be zero on any machine: a
+     * device that has not claimed 64-bit addressing may not be handed a buffer above
+     * 4 GB. HighHigh is the control - if it is also zero the machine never produced a
+     * high address at all, so those two checks passed without being tested. */
+    {
+        ULONG LowStatus = 0, LowHigh = NDISSG_UNSET, LowCount = 0;
+        ULONG HighStatus = 0, HighHigh = NDISSG_UNSET, HighCount = 0;
+        ULONG LazyHigh = NDISSG_UNSET, LazyCount = 0;
+
+        ok(NdisSgRead(Key, L"LazyCount", &LazyCount) && LazyCount > 0,
+           "No shared memory was allocated before registration (%lu)\n", LazyCount);
+        ok(NdisSgRead(Key, L"LazyHigh", &LazyHigh) && LazyHigh == 0,
+           "Shared memory allocated before any SG DMA registration reached physical high "
+           "part %#lx; with no registration NDIS cannot assume the device addresses "
+           "above 4 GB\n", LazyHigh);
+
+        ok(NdisSgRead(Key, L"LowStatus", &LowStatus) && LowStatus == STATUS_SUCCESS,
+           "32-bit NdisMRegisterScatterGatherDma returned %#lx\n", LowStatus);
+        ok(NdisSgRead(Key, L"LowCount", &LowCount) && LowCount > 0,
+           "No shared memory was allocated under the 32-bit registration (%lu)\n", LowCount);
+        ok(NdisSgRead(Key, L"LowHigh", &LowHigh) && LowHigh == 0,
+           "A miniport that registered SG DMA WITHOUT NDIS_SG_DMA_64_BIT_ADDRESS was given "
+           "shared memory at physical high part %#lx, which the device cannot address\n",
+           LowHigh);
+
+        ok(NdisSgRead(Key, L"HighStatus", &HighStatus) && HighStatus == STATUS_SUCCESS,
+           "64-bit NdisMRegisterScatterGatherDma returned %#lx\n", HighStatus);
+        ok(NdisSgRead(Key, L"HighCount", &HighCount) && HighCount > 0,
+           "No shared memory was allocated under the 64-bit registration (%lu)\n", HighCount);
+
+        /* Read first, then judge. HighHigh starts at NDISSG_UNSET, so testing it for zero
+         * before the read would skip the read and trace the sentinel as if it were a
+         * measurement - a control that reports a number nobody measured is worse than no
+         * control at all. */
+        if (!NdisSgRead(Key, L"HighHigh", &HighHigh))
+            trace("CONTROL: the 64-bit registration recorded no placement result, so there "
+                  "is no control for the two checks above.\n");
+        else if (HighHigh == 0)
+            trace("CONTROL: even a 64-bit registration never produced a physical address "
+                  "above 4 GB on this machine, so the two checks above could not have "
+                  "failed here. Re-run with more than 4 GB of RAM to make them "
+                  "discriminating.\n");
+        else
+            trace("CONTROL: a 64-bit registration reached physical high part %#lx, so the "
+                  "32-bit checks above were able to fail and did not.\n", HighHigh);
+    }
+
     RegCloseKey(Key);
 }

@@ -49,6 +49,85 @@ NdisSgProcessList(
     UNREFERENCED_PARAMETER(Context);
 }
 
+/* Allocate a few shared buffers and record the largest physical high part NDIS returned,
+ * plus how many allocations actually succeeded. Prefix names the registration in force. */
+static
+VOID
+NdisSgProbePlacement(
+    _In_ NDIS_HANDLE MiniportAdapterHandle,
+    _In_ PCWSTR HighName,
+    _In_ PCWSTR CountName)
+{
+    PVOID Virtual[NDISSG_PROBE_COUNT];
+    NDIS_PHYSICAL_ADDRESS Physical[NDISSG_PROBE_COUNT];
+    ULONG MaxHigh = 0;
+    ULONG Count = 0;
+    ULONG i;
+
+    for (i = 0; i < NDISSG_PROBE_COUNT; ++i)
+    {
+        Virtual[i] = NULL;
+        Physical[i].QuadPart = 0;
+        NdisMAllocateSharedMemory(MiniportAdapterHandle, NDISSG_PROBE_SIZE, FALSE,
+                                  &Virtual[i], &Physical[i]);
+        if (Virtual[i] == NULL)
+            continue;
+        ++Count;
+        if (Physical[i].HighPart != 0 && (ULONG)Physical[i].HighPart > MaxHigh)
+            MaxHigh = (ULONG)Physical[i].HighPart;
+    }
+
+    /* Free before reporting: a buffer must go back through the same DMA adapter that
+     * produced it, and the next probe may replace that adapter. */
+    for (i = 0; i < NDISSG_PROBE_COUNT; ++i)
+    {
+        if (Virtual[i] != NULL)
+            NdisMFreeSharedMemory(MiniportAdapterHandle, NDISSG_PROBE_SIZE, FALSE,
+                                  Virtual[i], Physical[i]);
+    }
+
+    NdisSgWrite(HighName, MaxHigh);
+    NdisSgWrite(CountName, Count);
+}
+
+/* Register SG DMA with the given flags, run the placement probe under it, then
+ * deregister. Records the registration status so a failure cannot be read as a clean
+ * probe that simply found nothing. */
+static
+VOID
+NdisSgProbeUnderFlags(
+    _In_ NDIS_HANDLE MiniportAdapterHandle,
+    _In_ ULONG Flags,
+    _In_ PCWSTR StatusName,
+    _In_ PCWSTR HighName,
+    _In_ PCWSTR CountName)
+{
+    NDIS_SG_DMA_DESCRIPTION Description;
+    NDIS_HANDLE DmaHandle = NULL;
+    NDIS_STATUS Status;
+
+    RtlZeroMemory(&Description, sizeof(Description));
+    Description.Header.Type = NDIS_OBJECT_TYPE_SG_DMA_DESCRIPTION;
+    Description.Header.Revision = NDIS_SG_DMA_DESCRIPTION_REVISION_1;
+    Description.Header.Size = NDIS_SIZEOF_SG_DMA_DESCRIPTION_REVISION_1;
+    Description.Flags = Flags;
+    Description.MaximumPhysicalMapping = NDISSG_PROBE_SIZE;
+    Description.ProcessSGListHandler = NdisSgProcessList;
+    Description.ScatterGatherListSize = NDISSG_UNSET;
+
+    Status = NdisMRegisterScatterGatherDma(MiniportAdapterHandle, &Description, &DmaHandle);
+    NdisSgWrite(StatusName, Status);
+    if (Status != NDIS_STATUS_SUCCESS)
+    {
+        NdisSgWrite(HighName, NDISSG_UNSET);
+        NdisSgWrite(CountName, 0);
+        return;
+    }
+
+    NdisSgProbePlacement(MiniportAdapterHandle, HighName, CountName);
+    NdisMDeregisterScatterGatherDma(DmaHandle);
+}
+
 static
 NDIS_STATUS
 NTAPI
@@ -79,6 +158,11 @@ NdisSgInitialize(
     if (Status != NDIS_STATUS_SUCCESS)
         return Status;
 
+    /* Before any registration: the adapter NDIS builds for a miniport that has not yet
+     * said how wide it can address. Only the narrow assumption is safe there, so these
+     * buffers must also come back with a zero high part. */
+    NdisSgProbePlacement(MiniportAdapterHandle, L"LazyHigh", L"LazyCount");
+
     for (i = 0; i < NDISSG_MAPPING_COUNT; ++i)
     {
         RtlZeroMemory(&Description, sizeof(Description));
@@ -98,6 +182,12 @@ NdisSgInitialize(
         if (Status == NDIS_STATUS_SUCCESS)
             NdisMDeregisterScatterGatherDma(DmaHandle);
     }
+    /* 32-bit registration: every buffer must be under 4 GB. */
+    NdisSgProbeUnderFlags(MiniportAdapterHandle, 0, L"LowStatus", L"LowHigh", L"LowCount");
+    /* 64-bit registration: the control described in NdisSgDma.h. */
+    NdisSgProbeUnderFlags(MiniportAdapterHandle, NDIS_SG_DMA_64_BIT_ADDRESS,
+                          L"HighStatus", L"HighHigh", L"HighCount");
+
     NdisSgWrite(L"Done", 1);
     return NDIS_STATUS_FAILURE;
 }
