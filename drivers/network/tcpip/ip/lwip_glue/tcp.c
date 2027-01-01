@@ -94,14 +94,19 @@ LibTCPEmptyQueue(PCONNECTION_ENDPOINT Connection)
     DereferenceObject(Connection);
 }
 
-BOOLEAN LibTCPEnqueuePacket(PCONNECTION_ENDPOINT Connection, PTCP_PCB pcb, struct pbuf *p)
+/* A place in the queue for one segment. It is taken before the stream filter is asked about that
+   segment, and the two halves are separate for that reason alone: see InternalRecvEventHandler. */
+static
+PQUEUE_ENTRY
+LibTCPTakeQueueEntry(VOID)
 {
-    PQUEUE_ENTRY qp;
+    return (PQUEUE_ENTRY)ExAllocateFromNPagedLookasideList(&QueueEntryLookasideList);
+}
 
-    qp = (PQUEUE_ENTRY)ExAllocateFromNPagedLookasideList(&QueueEntryLookasideList);
-    if (qp == NULL)
-        return FALSE;
-
+static
+VOID
+LibTCPEnqueuePacket(PCONNECTION_ENDPOINT Connection, PTCP_PCB pcb, struct pbuf *p, PQUEUE_ENTRY qp)
+{
     qp->p = p;
     qp->Offset = 0;
     qp->Injected = FALSE;
@@ -112,7 +117,6 @@ BOOLEAN LibTCPEnqueuePacket(PCONNECTION_ENDPOINT Connection, PTCP_PCB pcb, struc
     LockObject(Connection);
     InsertTailList(&Connection->PacketQueue, &qp->ListEntry);
     UnlockObject(Connection);
-    return TRUE;
 }
 
 PQUEUE_ENTRY LibTCPDequeuePacket(PCONNECTION_ENDPOINT Connection)
@@ -656,6 +660,7 @@ err_t
 InternalRecvEventHandler(void *arg, PTCP_PCB pcb, struct pbuf *p, const err_t err)
 {
     PCONNECTION_ENDPOINT Connection = arg;
+    PQUEUE_ENTRY qp;
 
     /* Make sure the socket didn't get closed */
     if (!arg)
@@ -669,18 +674,28 @@ InternalRecvEventHandler(void *arg, PTCP_PCB pcb, struct pbuf *p, const err_t er
     if (p)
     {
         LibTCPConfirmPath(pcb);
+
+        /* The place in the queue is taken before the stream filter sees the bytes, and not after.
+           A segment this handler refuses stays with the stack, which offers that same segment
+           again and delivers nothing else in the meantime, so a refusal made after the filter had
+           already been asked would show it the same bytes twice: a callout counting the bytes of a
+           stream, or following a protocol across one, would see a segment repeated, which a stream
+           callout on Windows never does. There is exactly one thing this handler can refuse a
+           segment for, and asking for the place first puts it before the filter rather than after,
+           which is what makes the repeat impossible instead of merely unlikely. */
+        qp = LibTCPTakeQueueEntry();
+        if (qp == NULL)
+            return ERR_MEM;
+
         if (!LibTCPWfpReceive(Connection, p))
         {
+            ExFreeToNPagedLookasideList(&QueueEntryLookasideList, qp);
             tcp_recved(pcb, p->tot_len);
             pbuf_free(p);
             return ERR_OK;
         }
 
-        /* A segment that is refused stays with the stack, which offers it again */
-        /* FIXME: the stream filter above then classifies the same segment a second time */
-        if (!LibTCPEnqueuePacket(Connection, pcb, p))
-            return ERR_MEM;
-
+        LibTCPEnqueuePacket(Connection, pcb, p, qp);
         TCPRecvEventHandler(arg);
     }
     else if (err == ERR_OK)
