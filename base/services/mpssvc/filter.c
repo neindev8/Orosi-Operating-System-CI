@@ -269,14 +269,17 @@ MpsAddLoopbackPermit(
     return FwpmFilterAdd0(Engine, &Filter, NULL, &Id);
 }
 
-/* The profile blocks the inbound connections no allow rule matches (DefaultInboundAction):
-   a block of the lowest weight, under a loopback permit so local traffic keeps working */
-DWORD
-MpsAddDefaultInboundBlock(
+static DWORD
+MpsAddDefaultBlock(
     _In_ HANDLE Engine,
-    _In_ const GUID *SubLayerKey)
+    _In_ const GUID *SubLayerKey,
+    _In_ BOOL Inbound)
 {
-    static const GUID *const Layers[] = { &FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, &FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6 };
+    static const GUID *const Layers[][2] =
+    {
+        { &FWPM_LAYER_ALE_AUTH_CONNECT_V4, &FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4 },
+        { &FWPM_LAYER_ALE_AUTH_CONNECT_V6, &FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6 }
+    };
     FWPM_FILTER0 Filter;
     FWPM_FILTER_CONDITION0 Condition;
     UINT64 Id;
@@ -297,8 +300,8 @@ MpsAddDefaultInboundBlock(
         Condition.conditionValue.uint32 = FWP_CONDITION_FLAG_IS_LOOPBACK;
 
         ZeroMemory(&Filter, sizeof(Filter));
-        Filter.displayData.name = L"Orosi Firewall inbound loopback";
-        Filter.layerKey = *Layers[Index];
+        Filter.displayData.name = Inbound ? L"Orosi Firewall inbound loopback" : L"Orosi Firewall outbound loopback";
+        Filter.layerKey = *Layers[Index][Inbound ? 1 : 0];
         Filter.subLayerKey = *SubLayerKey;
         Filter.action.type = FWP_ACTION_PERMIT;
         Filter.weight.type = FWP_UINT8;
@@ -310,7 +313,8 @@ MpsAddDefaultInboundBlock(
         /* never block a layer whose loopback could not be permitted */
         if (LayerError == ERROR_SUCCESS)
         {
-            Filter.displayData.name = L"Orosi Firewall default inbound block";
+            Filter.displayData.name = Inbound ? L"Orosi Firewall default inbound block" :
+                                                L"Orosi Firewall default outbound block";
             Filter.action.type = FWP_ACTION_BLOCK;
             Filter.weight.uint8 = MPS_WEIGHT_DEFAULT_BLOCK;
             Filter.numFilterConditions = 0;
@@ -323,6 +327,18 @@ MpsAddDefaultInboundBlock(
             Error = LayerError;
     }
     return Error;
+}
+
+DWORD
+MpsAddDefaultInboundBlock(HANDLE Engine, const GUID *SubLayerKey)
+{
+    return MpsAddDefaultBlock(Engine, SubLayerKey, TRUE);
+}
+
+DWORD
+MpsAddDefaultOutboundBlock(HANDLE Engine, const GUID *SubLayerKey)
+{
+    return MpsAddDefaultBlock(Engine, SubLayerKey, FALSE);
 }
 
 /* The rules of the active profile; with AllowInboundExceptions FALSE (DoNotAllowExceptions)

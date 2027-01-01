@@ -31,6 +31,7 @@ typedef struct _MPS_PROFILE_SETTINGS
 {
     BOOL Enabled;               /* EnableFirewall; absent: off */
     BOOL BlockInbound;          /* DefaultInboundAction 1; absent: block, as Windows */
+    BOOL BlockOutbound;
     BOOL NoExceptions;          /* DoNotAllowExceptions: inbound allow rules do not apply */
 } MPS_PROFILE_SETTINGS;
 
@@ -115,6 +116,11 @@ MpsLog(
 
 DWORD
 MpsAddDefaultInboundBlock(
+    _In_ HANDLE Engine,
+    _In_ const GUID *SubLayerKey);
+
+DWORD
+MpsAddDefaultOutboundBlock(
     _In_ HANDLE Engine,
     _In_ const GUID *SubLayerKey);
 

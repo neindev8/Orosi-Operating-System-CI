@@ -470,6 +470,8 @@ START_TEST(mpssvc)
     {
         Error = MpsAddDefaultInboundBlock(Engine, &TestSubLayer);
         ok(Error == ERROR_SUCCESS, "MpsAddDefaultInboundBlock returned %lu\n", Error);
+        Error = MpsAddDefaultOutboundBlock(Engine, &TestSubLayer);
+        ok(Error == ERROR_SUCCESS, "MpsAddDefaultOutboundBlock returned %lu\n", Error);
         ok(ConnectLoopback(Listener, Port, &WsaError), "The default inbound block stopped loopback: %d\n", WsaError);
         FwpmEngineClose0(Engine);
     }

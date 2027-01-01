@@ -187,7 +187,22 @@ MpsReadProfileSettings(
     if (Error == ERROR_SUCCESS)
         Error = MpsReadPolicyDword(PolicyKey, Profile, L"DefaultInboundAction", 1, &Settings->BlockInbound);
     if (Error == ERROR_SUCCESS)
+        Error = MpsReadPolicyDword(PolicyKey, Profile, L"DefaultOutboundAction", 0, &Settings->BlockOutbound);
+    if (Error == ERROR_SUCCESS)
         Error = MpsReadPolicyDword(PolicyKey, Profile, L"DoNotAllowExceptions", 0, &Settings->NoExceptions);
+    return Error;
+}
+
+static DWORD
+MpsStageDefaults(HANDLE Engine, const MPS_PROFILE_SETTINGS *Settings)
+{
+    DWORD Error;
+    if (Settings->Enabled && Settings->BlockOutbound)
+        Error = MpsAddDefaultOutboundBlock(Engine, &FWPM_SUBLAYER_MPSSVC_WF);
+    else
+        Error = MpsAddLoopbackPermit(Engine, &FWPM_SUBLAYER_MPSSVC_WF);
+    if (Error == ERROR_SUCCESS && Settings->Enabled && Settings->BlockInbound)
+        Error = MpsAddDefaultInboundBlock(Engine, &FWPM_SUBLAYER_MPSSVC_WF);
     return Error;
 }
 
@@ -223,9 +238,7 @@ MpsOpenAndLoadEngine(
         return Error;
     }
 
-    Error = MpsAddLoopbackPermit(NewEngine, &FWPM_SUBLAYER_MPSSVC_WF);
-    if (Error == ERROR_SUCCESS && Settings.Enabled && Settings.BlockInbound)
-        Error = MpsAddDefaultInboundBlock(NewEngine, &FWPM_SUBLAYER_MPSSVC_WF);
+    Error = MpsStageDefaults(NewEngine, &Settings);
     if (Error == ERROR_SUCCESS && Settings.Enabled)
     {
         HKEY RulesKey;
@@ -247,19 +260,17 @@ MpsOpenAndLoadEngine(
     {
         FwpmTransactionAbort0(NewEngine);
         FwpmEngineClose0(NewEngine);
-        if (!Initial || !Settings.Enabled || !Settings.BlockInbound)
+        if (!Initial || !Settings.Enabled || (!Settings.BlockInbound && !Settings.BlockOutbound))
             return Error;
 
-        MpsLog(L"profile %u: policy failed (%lu), applying inbound block only\n", Profile, Error);
+        MpsLog(L"profile %u: policy failed (%lu), applying profile defaults only\n", Profile, Error);
         Error = MpsOpenEngine(FWPM_SESSION_FLAG_DYNAMIC, &NewEngine);
         if (Error != ERROR_SUCCESS)
             return Error;
         Error = FwpmTransactionBegin0(NewEngine, 0);
         if (Error == ERROR_SUCCESS)
         {
-            Error = MpsAddDefaultInboundBlock(NewEngine, &FWPM_SUBLAYER_MPSSVC_WF);
-            if (Error == ERROR_SUCCESS)
-                Error = MpsAddLoopbackPermit(NewEngine, &FWPM_SUBLAYER_MPSSVC_WF);
+            Error = MpsStageDefaults(NewEngine, &Settings);
             if (Error == ERROR_SUCCESS)
                 Error = FwpmTransactionCommit0(NewEngine);
             if (Error != ERROR_SUCCESS)

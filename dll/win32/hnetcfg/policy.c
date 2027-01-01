@@ -1714,17 +1714,23 @@ static HRESULT WINAPI fwpolicy2_put_DefaultInboundAction(INetFwPolicy2 *iface, N
 static HRESULT WINAPI fwpolicy2_get_DefaultOutboundAction(INetFwPolicy2 *iface, NET_FW_PROFILE_TYPE2 profileType, NET_FW_ACTION *action)
 {
     fw_policy2 *This = impl_from_INetFwPolicy2( iface );
+    DWORD value;
+    HRESULT hr;
 
-    FIXME("%p %d %p\n", This, profileType, action);
-    return E_NOTIMPL;
+    TRACE("%p %d %p\n", This, profileType, action);
+    if (!action) return E_POINTER;
+    if (FAILED(hr = fwstore_get_profile_dword( profileType, L"DefaultOutboundAction", 0, &value ))) return hr;
+    *action = value ? NET_FW_ACTION_BLOCK : NET_FW_ACTION_ALLOW;
+    return S_OK;
 }
 
 static HRESULT WINAPI fwpolicy2_put_DefaultOutboundAction(INetFwPolicy2 *iface, NET_FW_PROFILE_TYPE2 profileType, NET_FW_ACTION action)
 {
     fw_policy2 *This = impl_from_INetFwPolicy2( iface );
 
-    FIXME("%p %d %d\n", This, profileType, action);
-    return E_NOTIMPL;
+    TRACE("%p %d %d\n", This, profileType, action);
+    if (action != NET_FW_ACTION_ALLOW && action != NET_FW_ACTION_BLOCK) return E_INVALIDARG;
+    return fwstore_set_profile_dword( profileType, L"DefaultOutboundAction", action == NET_FW_ACTION_BLOCK ? 1 : 0 );
 }
 
 static HRESULT WINAPI fwpolicy2_get_IsRuleGroupCurrentlyEnabled(INetFwPolicy2 *iface, BSTR group, VARIANT_BOOL *enabled)

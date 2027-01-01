@@ -50,6 +50,22 @@ static void test_profiles(INetFwPolicy2 *policy)
     hr = INetFwPolicy2_put_DefaultInboundAction(policy, NET_FW_PROFILE2_PUBLIC, (NET_FW_ACTION)7);
     ok(hr == E_INVALIDARG, "A bad action was accepted: 0x%08lx\n", hr);
 
+    hr = INetFwPolicy2_get_DefaultOutboundAction(policy, NET_FW_PROFILE2_PUBLIC, &action);
+    ok(hr == S_OK, "get_DefaultOutboundAction returned 0x%08lx\n", hr);
+    if (hr == S_OK)
+    {
+        NET_FW_ACTION original = action;
+        NET_FW_ACTION changed = original == NET_FW_ACTION_ALLOW ? NET_FW_ACTION_BLOCK : NET_FW_ACTION_ALLOW;
+        hr = INetFwPolicy2_put_DefaultOutboundAction(policy, NET_FW_PROFILE2_PUBLIC, changed);
+        ok(hr == S_OK, "put_DefaultOutboundAction returned 0x%08lx\n", hr);
+        hr = INetFwPolicy2_get_DefaultOutboundAction(policy, NET_FW_PROFILE2_PUBLIC, &action);
+        ok(hr == S_OK && action == changed, "Incorrect outbound action\n");
+        hr = INetFwPolicy2_put_DefaultOutboundAction(policy, NET_FW_PROFILE2_PUBLIC, (NET_FW_ACTION)7);
+        ok(hr == E_INVALIDARG, "Bad outbound action accepted: 0x%08lx\n", hr);
+        hr = INetFwPolicy2_put_DefaultOutboundAction(policy, NET_FW_PROFILE2_PUBLIC, original);
+        ok(hr == S_OK, "Restoring outbound action failed: 0x%08lx\n", hr);
+    }
+
     hr = INetFwPolicy2_put_BlockAllInboundTraffic(policy, NET_FW_PROFILE2_PUBLIC, VARIANT_TRUE);
     ok(hr == S_OK, "put_BlockAllInboundTraffic returned 0x%08lx\n", hr);
     hr = INetFwPolicy2_get_BlockAllInboundTraffic(policy, NET_FW_PROFILE2_PUBLIC, &block);
