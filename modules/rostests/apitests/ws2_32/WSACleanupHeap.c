@@ -738,6 +738,34 @@ RunCase(ULONG Case)
             break;
         }
 
+        case 23: /* a connect still connecting, cancelled where it waits rather than closed */
+        {
+            HANDLE Parked;
+
+            Peer = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+            if (Peer == INVALID_SOCKET)
+                break;
+
+            Parked = ParkACall(ConnectForever, Peer);
+            if (!Parked)
+                break;
+
+            /* Cancel the request without closing anything, so the answer belongs to the
+             * cancellation and not to the handle going away. The two are different answers on
+             * a connect: cancelled is an interrupted call, closed is a socket that is gone. */
+            if (!CancelIoEx((HANDLE)Peer, NULL))
+                printf("the cancel itself failed with %lu\n", GetLastError());
+
+            WaitForTheParkedCall(Parked, "blocking connect, cancelled where it waits");
+            SayWhatItWasTold("blocking connect, cancelled where it waits");
+
+            if (ParkedError != WSAEINTR)
+                ExitProcess(11);
+
+            closesocket(Peer);
+            break;
+        }
+
         case 6: /* four of them at once, which is what the close tests do */
             for (Index = 0; Index < 4; Index++)
             {
@@ -827,6 +855,7 @@ static PCSTR CaseNames[] =
     "what a connect parked under a close is answered with",
     "what a blocking receive cancelled where it waits is answered with",
     "what an overlapped receive cancelled the same way is answered with",
+    "what a blocking connect cancelled where it waits is answered with",
 };
 
 START_TEST(WSACleanupHeap)
