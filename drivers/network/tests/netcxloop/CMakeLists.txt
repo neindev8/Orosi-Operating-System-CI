@@ -17,6 +17,11 @@ add_netcxloop(wifiloop 5)
 target_include_directories(wifiloop PRIVATE ${REACTOS_SOURCE_DIR}/sdk/include/ddk/wificx/1.2)
 target_compile_definitions(wifiloop PRIVATE NETCXLOOP_WIFI WIFI_VERSION_MAJOR=1 WIFI_VERSION_MINOR=2)
 target_link_libraries(wifiloop wificxstub)
+# RED RUN ONLY, NEVER TO BE LANDED. Renames the output file so wifiloop.sys is not
+# produced, while the ninja target wifiloop still builds. That is what makes the
+# collect step reach its assertion and fail naming wifiloop.sys, proving the widened
+# check fires for one of the three names it newly covers.
+set_target_properties(wifiloop PROPERTIES OUTPUT_NAME wifiloop_red)
 
 # netcxtest installs these INFs by path, and nothing copied them out of the source tree, so
 # a build output alone could not install the adapter. Same convention as the kmtests INFs.
