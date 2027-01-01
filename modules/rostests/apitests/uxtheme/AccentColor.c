@@ -4,11 +4,9 @@
  * PURPOSE:     Registry values the accent writer leaves for a theme colour
  * COPYRIGHT:   Copyright 2026 Leeway Open Software
  *
- * Expected values come from Windows 11 26100 runs filed in
- * shared/libernt/theme-colorization: win11-26100-ramp2-C4FF0000.txt (accent
- * FF0000 at alpha C4, palette as Windows derived it) and win11-26100-run1.txt
- * (E81123 and 0078D4) and win11-26100-ramp2-<colour>.txt. The user's own accent values are saved before the test
- * and put back afterwards.
+ * Expected values are palettes and registry values that Windows 11 26100
+ * wrote for the accent colours FF0000 (alpha C4), E81123 and 0078D4. The
+ * accent values of the user are saved before the test and put back afterwards.
  */
 
 #include <apitest.h>

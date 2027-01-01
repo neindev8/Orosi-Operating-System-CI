@@ -211,11 +211,11 @@ static void Test_OverflowGuards(void)
            Layout.Source.left, Layout.Source.top,
            Layout.Source.right, Layout.Source.bottom);
 
-    /* Dwight M1: the exact-scaled crop is degenerate here (top == bottom), so reject. */
+    /* review M1: the exact-scaled crop is degenerate here (top == bottom), so reject. */
     ok(!WallpaperSpanLayout(10, 10, &ExactMax, &Layout),
        "degenerate LONG_MAX canvas crop accepted\n");
 
-    /* Dwight M1: high-aspect 4294x1 scales to a zero-width crop, so reject. */
+    /* review M1: high-aspect 4294x1 scales to a zero-width crop, so reject. */
     ok(!WallpaperSpanLayout(4294, 1, &WideCanvas, &Layout),
        "zero-width high-aspect crop accepted\n");
 
