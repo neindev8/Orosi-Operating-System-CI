@@ -19,6 +19,14 @@
 #define IOCTL_HTTP_REPLY CTL_CODE(FILE_DEVICE_NETWORK, 0x945, METHOD_BUFFERED, FILE_WRITE_ACCESS)
 #define HTTP_MAX_REPLY 16384
 
+typedef struct _HTTP_QUEUE_ROUTE
+{
+    ULONGLONG Group;
+    ULONGLONG Context;
+    ULONG Process;
+    ULONG Port;
+} HTTP_QUEUE_ROUTE;
+
 typedef struct _HTTP_REPLY
 {
     ULONGLONG RequestId;

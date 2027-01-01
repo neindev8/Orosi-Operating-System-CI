@@ -29,7 +29,7 @@ typedef struct _HTTP_QUEUE
     HANDLE Thread;
     KEVENT Stop, Started, Ready, Replied, Sent, Completed;
     NTSTATUS Result;
-    ULONG Port;
+    HTTP_QUEUE_ROUTE Route;
     PIRP Operation;
     ULONGLONG Id;
     ULONG ReplySize;
@@ -307,6 +307,7 @@ HttpDeliver(HTTP_QUEUE *Queue, HTTP_FRAME *Frame, SOCKADDR_IN *Addresses)
     Base->ConnectionId = Base->RawConnectionId = Base->RequestId = InterlockedIncrement64(&NextId);
     Base->Version.MajorVersion = Base->Version.MinorVersion = 1;
     Base->Verb = HttpVerbGET;
+    Base->UrlContext = Queue->Route.Context;
     Base->BytesReceived = Frame->HeaderBytes;
     Base->RawUrlLength = (USHORT)Frame->TargetLength;
     Base->pRawUrl = User + Frame->TargetOffset;
@@ -373,7 +374,7 @@ HttpWorker(PVOID Context)
     SIZE_T HostLength = 0;
 
     Addresses[0].sin_family = AF_INET;
-    Addresses[0].sin_port = RtlUshortByteSwap((USHORT)Queue->Port);
+    Addresses[0].sin_port = RtlUshortByteSwap((USHORT)Queue->Route.Port);
     Addresses[0].sin_addr.s_addr = RtlUlongByteSwap(0x7f000001);
     Queue->Operation = IoAllocateIrp(1, FALSE);
     if (Queue->Operation)
@@ -391,7 +392,7 @@ HttpWorker(PVOID Context)
         }
     }
     if (NT_SUCCESS(Status))
-        Status = RtlStringCbPrintfA(Host, sizeof(Host), "127.0.0.1:%lu", Queue->Port);
+        Status = RtlStringCbPrintfA(Host, sizeof(Host), "127.0.0.1:%lu", Queue->Route.Port);
     if (NT_SUCCESS(Status))
         Status = RtlStringCbLengthA(Host, sizeof(Host), &HostLength);
     Queue->Result = Status;
@@ -423,7 +424,7 @@ HttpControl(HTTP_QUEUE *Queue, ULONG Code, PVOID Buffer, ULONG Size)
     OBJECT_ATTRIBUTES Attributes;
     NTSTATUS Status = STATUS_INVALID_PARAMETER;
     HTTP_REPLY *Reply = Buffer;
-    ULONG Port;
+    HTTP_QUEUE_ROUTE *Route = Buffer;
     KIRQL Level;
 
     KeWaitForSingleObject(&Queue->Control, Executive, KernelMode, FALSE, NULL);
@@ -450,13 +451,14 @@ HttpControl(HTTP_QUEUE *Queue, ULONG Code, PVOID Buffer, ULONG Size)
             }
         }
     }
-    else if (Size == sizeof(Port))
+    else if (Size == sizeof(*Route))
     {
-        Port = *(PULONG)Buffer;
+        Route->Process = Route->Group ? HandleToUlong(PsGetCurrentProcessId()) : 0;
         if (Code == IOCTL_HTTP_UNLISTEN)
         {
             Status = STATUS_OBJECT_NAME_NOT_FOUND;
-            if (Queue->Thread && Port == Queue->Port)
+            if (Queue->Thread && Route->Port == Queue->Route.Port &&
+                Route->Group == Queue->Route.Group && Route->Process == Queue->Route.Process)
             {
                 HttpStop(Queue);
                 Status = STATUS_SUCCESS;
@@ -464,9 +466,9 @@ HttpControl(HTTP_QUEUE *Queue, ULONG Code, PVOID Buffer, ULONG Size)
         }
         else if (Queue->Thread)
             Status = STATUS_OBJECT_NAME_COLLISION;
-        else if (Port >= 1024 && Port <= 65535)
+        else if (Route->Port >= 1024 && Route->Port <= 65535)
         {
-            Queue->Port = Port;
+            Queue->Route = *Route;
             KeClearEvent(&Queue->Stop);
             InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
             Status = PsCreateSystemThread(&Queue->Thread, SYNCHRONIZE, &Attributes,

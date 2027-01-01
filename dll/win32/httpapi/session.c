@@ -18,12 +18,29 @@ typedef struct _HTTP_OBJECT
 {
     HTTP_OPAQUE_ID Id;
     HTTP_SERVER_SESSION_ID Parent;
+    HANDLE Queue;
+    HTTP_QUEUE_ROUTE Route;
 } HTTP_OBJECT;
 
 static SRWLOCK HttpLock = SRWLOCK_INIT;
 static ULONG ServerReferences, ConfigReferences;
 static HTTP_OBJECT Objects[HTTP_MAX_OBJECTS];
 static HTTP_OPAQUE_ID NextId = 1;
+
+static ULONG
+HttpControlInput(HANDLE Queue, DWORD Code, PVOID Input, ULONG Size);
+
+static void
+HttpReleaseObject(HTTP_OBJECT *Object)
+{
+    if (Object->Queue)
+    {
+        if (Object->Route.Port)
+            HttpControlInput(Object->Queue, IOCTL_HTTP_UNLISTEN, &Object->Route, sizeof(Object->Route));
+        CloseHandle(Object->Queue);
+    }
+    ZeroMemory(Object, sizeof(*Object));
+}
 
 static BOOL
 HttpValidVersion(HTTPAPI_VERSION Version)
@@ -60,6 +77,7 @@ HttpInitialize(HTTPAPI_VERSION Version, ULONG Flags, void *Reserved)
 ULONG WINAPI
 HttpTerminate(ULONG Flags, void *Reserved)
 {
+    ULONG Index;
     if (Reserved || (Flags & ~(HTTP_INITIALIZE_SERVER | HTTP_INITIALIZE_CONFIG)))
         return ERROR_INVALID_PARAMETER;
 
@@ -67,7 +85,8 @@ HttpTerminate(ULONG Flags, void *Reserved)
     if ((Flags & HTTP_INITIALIZE_CONFIG) && ConfigReferences)
         ConfigReferences--;
     if ((Flags & HTTP_INITIALIZE_SERVER) && ServerReferences && !--ServerReferences)
-        ZeroMemory(Objects, sizeof(Objects));
+        for (Index = 0; Index < HTTP_MAX_OBJECTS; Index++)
+            HttpReleaseObject(&Objects[Index]);
     ReleaseSRWLockExclusive(&HttpLock);
     return ERROR_SUCCESS;
 }
@@ -157,10 +176,10 @@ HttpCloseObject(HTTP_OPAQUE_ID Id, BOOL Group)
             for (Index = 0; Index < HTTP_MAX_OBJECTS; Index++)
             {
                 if (Objects[Index].Parent == Id)
-                    ZeroMemory(&Objects[Index], sizeof(Objects[Index]));
+                    HttpReleaseObject(&Objects[Index]);
             }
         }
-        ZeroMemory(Object, sizeof(*Object));
+        HttpReleaseObject(Object);
         Error = ERROR_SUCCESS;
     }
     ReleaseSRWLockExclusive(&HttpLock);
@@ -291,10 +310,10 @@ HttpQueueControl(HANDLE Queue, DWORD Code)
 }
 
 static ULONG
-HttpLoopbackUrl(HANDLE Queue, PCWSTR Url, DWORD Code)
+HttpLoopbackPort(PCWSTR Url, ULONG *Result)
 {
     static const WCHAR Prefix[] = L"http://127.0.0.1:";
-    ULONG Port = 0, Error;
+    ULONG Port = 0;
 
     if (!Url)
         return ERROR_INVALID_PARAMETER;
@@ -313,8 +332,119 @@ HttpLoopbackUrl(HANDLE Queue, PCWSTR Url, DWORD Code)
         return ERROR_INVALID_PARAMETER;
     if (Url[1] || Port < 1024)
         return ERROR_NOT_SUPPORTED;
+    *Result = Port;
+    return ERROR_SUCCESS;
+}
+
+static ULONG
+HttpLoopbackUrl(HANDLE Queue, PCWSTR Url, DWORD Code)
+{
+    HTTP_QUEUE_ROUTE Route = {0};
+    ULONG Error = HttpLoopbackPort(Url, &Route.Port);
+    if (Error)
+        return Error;
     Error = HttpQueueControl(Queue, IOCTL_HTTP_QUEUE_CHECK);
-    return Error ? Error : HttpControlInput(Queue, Code, &Port, sizeof(Port));
+    return Error ? Error : HttpControlInput(Queue, Code, &Route, sizeof(Route));
+}
+
+ULONG WINAPI
+HttpSetUrlGroupProperty(HTTP_URL_GROUP_ID Id, HTTP_SERVER_PROPERTY Property, void *Value, ULONG Length)
+{
+    HTTP_BINDING_INFO *Binding = Value;
+    HTTP_OBJECT *Group;
+    HANDLE Copy = NULL;
+    ULONG Error = ERROR_SUCCESS;
+
+    if (Property != HttpServerBindingProperty)
+        return ERROR_NOT_SUPPORTED;
+    if (!Binding || Length != sizeof(*Binding))
+        return ERROR_INVALID_PARAMETER;
+    if (Binding->Flags.Present)
+    {
+        if (!DuplicateHandle(GetCurrentProcess(), Binding->RequestQueueHandle,
+                             GetCurrentProcess(), &Copy, 0, FALSE, DUPLICATE_SAME_ACCESS))
+            return GetLastError();
+        Error = HttpQueueControl(Copy, IOCTL_HTTP_QUEUE_CHECK);
+        if (Error)
+        {
+            CloseHandle(Copy);
+            return Error;
+        }
+    }
+    AcquireSRWLockExclusive(&HttpLock);
+    Group = HttpLookupLocked(Id, TRUE);
+    if (!Group)
+        Error = ERROR_INVALID_PARAMETER;
+    else if (Group->Route.Port)
+        Error = ERROR_BUSY;
+    else
+    {
+        HANDLE Old = Group->Queue;
+        Group->Queue = Copy;
+        Copy = Old;
+    }
+    ReleaseSRWLockExclusive(&HttpLock);
+    if (Copy)
+        CloseHandle(Copy);
+    return Error;
+}
+
+ULONG WINAPI
+HttpAddUrlToUrlGroup(HTTP_URL_GROUP_ID Id, PCWSTR Url, HTTP_URL_CONTEXT Context, ULONG Reserved)
+{
+    HTTP_QUEUE_ROUTE Route = {0};
+    HTTP_OBJECT *Group;
+    ULONG Error;
+
+    if (Reserved)
+        return ERROR_INVALID_PARAMETER;
+    Error = HttpLoopbackPort(Url, &Route.Port);
+    if (Error)
+        return Error;
+    Route.Group = Id;
+    Route.Context = Context;
+    AcquireSRWLockExclusive(&HttpLock);
+    Group = HttpLookupLocked(Id, TRUE);
+    if (!Group)
+        Error = ERROR_INVALID_PARAMETER;
+    else if (!Group->Queue)
+        Error = ERROR_NOT_SUPPORTED;
+    else if (Group->Route.Port)
+        Error = ERROR_ALREADY_EXISTS;
+    else
+    {
+        Error = HttpControlInput(Group->Queue, IOCTL_HTTP_LISTEN, &Route, sizeof(Route));
+        if (!Error)
+            Group->Route = Route;
+    }
+    ReleaseSRWLockExclusive(&HttpLock);
+    return Error;
+}
+
+ULONG WINAPI
+HttpRemoveUrlFromUrlGroup(HTTP_URL_GROUP_ID Id, PCWSTR Url, ULONG Flags)
+{
+    HTTP_OBJECT *Group;
+    ULONG Error = ERROR_SUCCESS, Port = 0;
+
+    if (Flags & ~HTTP_URL_FLAG_REMOVE_ALL)
+        return ERROR_INVALID_PARAMETER;
+    if (!Flags && (Error = HttpLoopbackPort(Url, &Port)))
+        return Error;
+    AcquireSRWLockExclusive(&HttpLock);
+    Group = HttpLookupLocked(Id, TRUE);
+    if (!Group)
+        Error = ERROR_INVALID_PARAMETER;
+    else if (!Flags && Group->Route.Port != Port)
+        Error = ERROR_FILE_NOT_FOUND;
+    else if (Group->Route.Port)
+    {
+        Error = HttpControlInput(Group->Queue, IOCTL_HTTP_UNLISTEN, &Group->Route, sizeof(Group->Route));
+        if (!Error)
+            ZeroMemory(&Group->Route, sizeof(Group->Route));
+    }
+    ReleaseSRWLockExclusive(&HttpLock);
+    return Error;
 }
 
 ULONG WINAPI
