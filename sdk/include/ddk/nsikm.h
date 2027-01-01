@@ -109,6 +109,14 @@ NTSTATUS
  * empties an interface's neighbour table (4). Actions 2 and 3 pass no
  * read-write section; action 4 passes the interface LUID as its key and no
  * section. */
+/* The largest read-write, dynamic or static section a provider may register.
+ *
+ * A section crosses from user mode through nsiproxy in one bounded buffer, so a provider that
+ * registered a larger one could be read and never written to. Registration refuses it instead,
+ * where the cause is visible. The largest today is the NDIS interface-information row at 1092
+ * bytes. */
+#define NSI_MAX_SECTION_SIZE 4096
+
 typedef enum _NSI_SET_ACTION
 {
     NsiSetDefault = 0,

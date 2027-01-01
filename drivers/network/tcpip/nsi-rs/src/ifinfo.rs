@@ -77,6 +77,12 @@ fn same_string(a: &CountedString, b: &CountedString) -> bool {
     if a.length != b.length {
         return false;
     }
+    /* A length is a count of bytes over an array of characters, so an odd one covers half a
+     * character that no comparison below can reach. Nothing produces one today; saying so here
+     * rather than relying on that keeps the function total. */
+    if a.length % 2 != 0 {
+        return false;
+    }
     let chars = (a.length as usize) / 2;
     if chars > COUNTED_STRING_CHARS {
         return false;
@@ -112,11 +118,13 @@ fn same_phys(a: &PhysicalAddress, b: &PhysicalAddress) -> bool {
 
 /// Whether the write changes anything other than the administrative status.
 ///
-/// The alias is not among the fields compared, and cannot be: the alias a caller reads is not
-/// the alias this provider holds. nsi.dll replaces it from the registry on the way out of every
-/// read of this table (its nsi_overlay.c), so a row read, changed in one field and written back
-/// always differs here. Nothing stores an alias on this path either, so leaving it out of the
-/// comparison says what happens to it - it is dropped, as the rest of a SetIfEntry row is.
+/// The alias is not compared, because an alias difference is not a change to anything: nothing
+/// on this path stores an alias. It could not be compared in any case - nsi.dll replaces that
+/// field from the registry on the way out of every read of this table (its nsi_overlay.c), so
+/// no caller can produce a row that matches the one the provider holds.
+///
+/// `pad` is not compared either, for a plainer reason: it is structure padding, and a caller
+/// who left it as their buffer found it means nothing by it.
 fn only_admin_differs(current: &IfInfoRw, new: &IfInfoRw) -> bool {
     current.network_guid == new.network_guid
         && same_phys(&current.phys_addr, &new.phys_addr)
@@ -301,6 +309,21 @@ mod tests {
         new.string_tail_rubbish();
         new.admin_status = 2;
         assert_eq!(set(&current, &new), (STATUS_SUCCESS, 2));
+    }
+
+    #[test]
+    fn an_odd_length_is_refused_rather_than_half_compared() {
+        let current = row();
+        let mut new = current;
+        new.alias.length = 7;
+        new.name2.length = 7;
+        let mut other = new;
+        /* The byte the odd length half-covers, and nothing else. */
+        other.name2.string[3] = 0x0041;
+        other.admin_status = 2;
+        let mut admin = 0;
+        assert_eq!(ifinfo_set(NSI_SET_DEFAULT, NET_LUID_SIZE, size_of::<IfInfoRw>(),
+                              &new, &other, &mut admin), STATUS_NOT_SUPPORTED);
     }
 
     #[test]

@@ -350,6 +350,13 @@ NsiRegisterProvider(
         /* A table without a key has one row: it can be read, not enumerated */
         return STATUS_INVALID_PARAMETER;
     }
+    if (Dispatch->RowSizes.Key > NSI_MAX_SECTION_SIZE || Dispatch->RowSizes.Rw > NSI_MAX_SECTION_SIZE ||
+        Dispatch->RowSizes.Dynamic > NSI_MAX_SECTION_SIZE || Dispatch->RowSizes.Static > NSI_MAX_SECTION_SIZE)
+    {
+        /* A section larger than user mode can carry would give a table nothing could write to,
+         * and the refusal would surface in an unrelated write rather than here */
+        return STATUS_INVALID_PARAMETER;
+    }
     New = ExAllocatePoolWithTag(NonPagedPool, sizeof(*New), TAG_NSI);
     if (New == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;

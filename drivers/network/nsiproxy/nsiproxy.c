@@ -199,7 +199,7 @@ NsiProxySetAllParameters(
         return STATUS_INVALID_PARAMETER;
     KeySize = Header->key_size;
     RwSize = Header->rw_size;
-    if (KeySize > NSIPROXY_MAX_KEY_SIZE || RwSize > NSIPROXY_MAX_SECTION_SIZE)
+    if (KeySize > NSIPROXY_MAX_KEY_SIZE || RwSize > NSI_MAX_SECTION_SIZE)
         return STATUS_INVALID_PARAMETER;
     /* Key and rw follow the header back to back */
     Status = NsiProxyCopyKeyedInput(Irp, InputLength, HeaderSize, HeaderSize, KeySize + RwSize,
