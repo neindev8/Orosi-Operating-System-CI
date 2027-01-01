@@ -6,10 +6,13 @@
 //! means a contract can be unit-tested on the host before any of it runs in a kernel.
 #![cfg_attr(not(feature = "std"), no_std)]
 
+pub mod compartment;
 pub mod ifupdate;
 
 /// NDIS_STATUS_SUCCESS.
 pub const NDIS_STATUS_SUCCESS: i32 = 0;
+/// NDIS_STATUS_NOT_SUPPORTED (STATUS_NOT_SUPPORTED).
+pub const NDIS_STATUS_NOT_SUPPORTED: i32 = 0xC000_00BBu32 as i32;
 /// STATUS_INVALID_PARAMETER, which is what an interface owned by another provider answers.
 pub const NDIS_STATUS_INVALID_PARAMETER: i32 = 0xC000_000Du32 as i32;
 /// NDIS_STATUS_INTERFACE_NOT_FOUND, which is what an index nobody registered answers.

@@ -70,6 +70,7 @@ set(NDIS6_SOURCE
     ndis/60filter.c
     ndis/60util.c
     ndis/60ifprov.c
+    ndis/60compartment.c
     ndis/60processor.c
     include/ndis6_internal.h
     include/ndis6_wdi.h)
@@ -110,7 +111,8 @@ if(_ndis_if_rust)
         FORBID_PANIC)
     target_link_libraries(ndis ndis_if_rs)
 else()
-    set_property(SOURCE ndis/60ifprov.c APPEND PROPERTY COMPILE_DEFINITIONS NDIS_IF_NO_RUST)
+    set_property(SOURCE ndis/60ifprov.c ndis/60compartment.c
+                 APPEND PROPERTY COMPILE_DEFINITIONS NDIS_IF_NO_RUST)
 endif()
 
 set_module_type(ndis kernelmodedriver)
