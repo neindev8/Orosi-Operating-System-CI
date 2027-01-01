@@ -559,6 +559,80 @@ RunCase(ULONG Case)
             break;
         }
 
+        /* The three other shapes, ended by a close and not by a stop. The platform's stop
+         * turns out to close the process's sockets and let each call be answered by its own
+         * socket going away, so what a close tells each shape is what a faithful stop would
+         * have to tell it, and these three are the ones nothing has asked yet. */
+        case 18: /* a datagram receive, ended by a close */
+        {
+            SOCKADDR_IN Address;
+            HANDLE Parked;
+
+            Peer = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            if (Peer == INVALID_SOCKET)
+                break;
+            ZeroMemory(&Address, sizeof(Address));
+            Address.sin_family = AF_INET;
+            Address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            if (bind(Peer, (SOCKADDR *)&Address, sizeof(Address)) != 0)
+                break;
+
+            Parked = ParkACall(ReceiveFromForever, Peer);
+            if (!Parked)
+                break;
+
+            closesocket(Peer);
+
+            WaitForTheParkedCall(Parked, "receive-from under a close");
+            SayWhatItWasTold("receive-from under a close");
+            break;
+        }
+
+        case 19: /* an accept, ended by a close of the socket it is listening on */
+        {
+            SOCKADDR_IN Address;
+            HANDLE Parked;
+
+            Peer = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+            if (Peer == INVALID_SOCKET)
+                break;
+            ZeroMemory(&Address, sizeof(Address));
+            Address.sin_family = AF_INET;
+            Address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            if (bind(Peer, (SOCKADDR *)&Address, sizeof(Address)) != 0 ||
+                listen(Peer, 1) != 0)
+                break;
+
+            Parked = ParkACall(AcceptForever, Peer);
+            if (!Parked)
+                break;
+
+            closesocket(Peer);
+
+            WaitForTheParkedCall(Parked, "accept under a close");
+            SayWhatItWasTold("accept under a close");
+            break;
+        }
+
+        case 20: /* a connection on its way out, ended by a close */
+        {
+            HANDLE Parked;
+
+            Peer = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+            if (Peer == INVALID_SOCKET)
+                break;
+
+            Parked = ParkACall(ConnectForever, Peer);
+            if (!Parked)
+                break;
+
+            closesocket(Peer);
+
+            WaitForTheParkedCall(Parked, "connect under a close");
+            SayWhatItWasTold("connect under a close");
+            break;
+        }
+
         case 6: /* four of them at once, which is what the close tests do */
             for (Index = 0; Index < 4; Index++)
             {
@@ -640,6 +714,9 @@ static PCSTR CaseNames[] =
     "what a connect parked over the shutdown is answered with",
     "what a receive parked under a close is answered with",
     "what a receive parked under an abortive close is answered with",
+    "what a receive-from parked under a close is answered with",
+    "what an accept parked under a close is answered with",
+    "what a connect parked under a close is answered with",
 };
 
 START_TEST(WSACleanupHeap)
