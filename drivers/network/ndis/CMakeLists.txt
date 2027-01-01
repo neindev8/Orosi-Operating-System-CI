@@ -81,6 +81,38 @@ add_library(ndis MODULE
     ndis.rc
     ${CMAKE_CURRENT_BINARY_DIR}/ndis.def)
 
+# What an undocumented NDIS call answers (ndis-rs): no_std Rust, no heap, no imports but the fatal
+# stop, panic-free (FORBID_PANIC). Built wherever netio builds its Rust, with the same options and
+# defaults as tcpip's nsi-rs: amd64 by default, i386 with -DLIBERNT_ENABLE_LRM_RS=ON, and
+# -DLIBERNT_NETIO_RUST decides alone. Without it NdisIfUpdateInterface refuses rather than guessing.
+if(DEFINED LIBERNT_NETIO_RUST)
+    set(_ndis_if_rust ${LIBERNT_NETIO_RUST})
+elseif(DEFINED LIBERNT_ENABLE_LRM_RS)
+    set(_ndis_if_rust ${LIBERNT_ENABLE_LRM_RS})
+elseif(ARCH STREQUAL "amd64")
+    set(_ndis_if_rust ON)
+else()
+    set(_ndis_if_rust OFF)
+endif()
+if(NOT (ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386"))
+    set(_ndis_if_rust OFF)
+endif()
+if(_ndis_if_rust)
+    if(ARCH STREQUAL "i386")
+        set(_ndis_if_externs _NdisRsFatalStop)
+    else()
+        set(_ndis_if_externs NdisRsFatalStop)
+    endif()
+    add_rust_staticlib(ndis_if_rs
+        MANIFEST_DIR ${CMAKE_CURRENT_SOURCE_DIR}/ndis-rs
+        CRATE ndis_rs
+        ALLOWED_EXTERNS ${_ndis_if_externs}
+        FORBID_PANIC)
+    target_link_libraries(ndis ndis_if_rs)
+else()
+    set_property(SOURCE ndis/60ifprov.c APPEND PROPERTY COMPILE_DEFINITIONS NDIS_IF_NO_RUST)
+endif()
+
 set_module_type(ndis kernelmodedriver)
 add_importlibs(ndis ntoskrnl hal)
 add_pch(ndis include/ndissys.h SOURCE)

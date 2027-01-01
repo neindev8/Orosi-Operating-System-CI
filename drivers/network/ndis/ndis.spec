@@ -350,6 +350,7 @@
 @ stdcall NdisIfQueryBindingIfIndex(ptr ptr ptr ptr ptr)
 @ stdcall NdisIfRegisterInterface(ptr double ptr ptr ptr)
 @ stdcall NdisIfRegisterProvider(ptr ptr ptr)
+@ stdcall NdisIfUpdateInterface(ptr long)
  @ stdcall NdisIfAddIfStackEntry(long long)
  @ stdcall NdisIfDeleteIfStackEntry(long long)
  @ stdcall NdisFGetOptionalSwitchHandlers(ptr ptr ptr)
