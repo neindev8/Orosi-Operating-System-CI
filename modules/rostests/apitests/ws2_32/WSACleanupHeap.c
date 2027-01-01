@@ -660,6 +660,23 @@ RunCase(ULONG Case)
             WaitForTheParkedCall(Parked, "blocking receive, cancelled where it waits");
             SayWhatItWasTold("blocking receive, cancelled where it waits");
 
+            /* A blocking call is told its wait was interrupted. */
+            if (ParkedError != WSAEINTR)
+                ExitProcess(8);
+
+            /* And the socket survives the cancellation: cancelling a call must end the call, not
+             * the connection. A send here has to be accepted or refused for space, never
+             * answered with a teardown error. */
+            {
+                CHAR One = 'x';
+                int Sent = send(Client, &One, 1, 0);
+                int Told = (Sent == SOCKET_ERROR) ? WSAGetLastError() : 0;
+
+                printf("after the cancel a send returned %d, error %d\n", Sent, Told);
+                if (Sent == SOCKET_ERROR && Told != WSAEWOULDBLOCK)
+                    ExitProcess(10);
+            }
+
             closesocket(Client);
             closesocket(Peer);
             break;
@@ -697,11 +714,22 @@ RunCase(ULONG Case)
                     printf("the cancel itself failed with %lu\n", GetLastError());
 
                 if (WSAGetOverlappedResult(Client, &Overlapped, &Got, TRUE, &Flags))
+                {
                     printf("the overlapped receive, cancelled, reported success, %lu byte(s)\n",
                            Got);
+                    ExitProcess(9);
+                }
                 else
-                    printf("the overlapped receive, cancelled, returned -1, error %d\n",
-                           WSAGetLastError());
+                {
+                    int Told = WSAGetLastError();
+
+                    printf("the overlapped receive, cancelled, returned -1, error %d\n", Told);
+
+                    /* An overlapped request is told its operation was aborted, which is a
+                     * different answer from the blocking one above and must stay different. */
+                    if (Told != WSA_OPERATION_ABORTED)
+                        ExitProcess(9);
+                }
             }
 
             CloseHandle(Overlapped.hEvent);
