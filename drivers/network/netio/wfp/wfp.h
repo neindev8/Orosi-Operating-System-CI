@@ -201,6 +201,12 @@ extern const WFP_LAYER WfpLayers[];
 extern const ULONG WfpLayerCount;
 
 extern KSPIN_LOCK WfpLock;
+
+/* wfp/security.c: the engine's own security descriptor. */
+VOID WfpSecurityInitialize(VOID);
+
+/* engine.c: whether an engine handle names a live session. Caller holds WfpLock. */
+BOOLEAN WfpSessionExistsLocked(_In_ HANDLE Handle);
 extern LIST_ENTRY WfpCallouts;
 extern LONG WfpLayerFilters[WFP_MAX_LAYERS];
 extern NDIS_HANDLE WfpNblPool;
