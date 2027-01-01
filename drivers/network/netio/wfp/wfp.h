@@ -65,6 +65,19 @@ typedef struct _WFP_PROVIDER
     PWSTR ServiceName;      /* in the same allocation */
 } WFP_PROVIDER, *PWFP_PROVIDER;
 
+typedef struct _WFP_PROVIDER_CONTEXT
+{
+    LIST_ENTRY Link;
+    GUID Key;
+    UINT64 Id;             /* never reused, so a stale id names nothing rather than something new */
+    UINT64 OwnerSession;   /* id of the dynamic session that owns it, 0 for none */
+    UCHAR State;
+    UINT32 Type;           /* FWPM_PROVIDER_CONTEXT_TYPE */
+    PWFP_MGMT Mgmt;        /* in the same allocation: the name, the flags, the provider */
+    ULONG DataBytes;       /* the general context blob, 0 without one */
+    PUCHAR Data;           /* in the same allocation */
+} WFP_PROVIDER_CONTEXT, *PWFP_PROVIDER_CONTEXT;
+
 typedef struct _WFP_SUBLAYER
 {
     LIST_ENTRY Link;
