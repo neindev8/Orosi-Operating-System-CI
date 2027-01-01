@@ -23,6 +23,20 @@
 
 #define IOCTL_WFPTCP_ARM_IDLE  13
 #define IOCTL_WFPTCP_IDLE_DONE 14
+#define IOCTL_WFPTCP_BIG_ARM   15
+#define IOCTL_WFPTCP_BIG_64K   16
+#define IOCTL_WFPTCP_BIG_1M    17
+
+/* A send far larger than the 1460-byte MSS of this stack, so the stream must cross several
+ * segments on the wire. What the callout is asked about then is the point of the case. It stays
+ * inside the 512 KB send buffer: a larger send would block until the peer drained it, and this
+ * suite sends and receives from one thread. */
+/* Larger than the 512 KB send buffer, so one send() cannot sit in the buffer whole. On Windows it
+ * is still classified once, carrying all 1048576 bytes, and shrinking the send buffer to 8 KB does
+ * not change that. We answer 16 here, one per 64 KB the socket layer holds, which is why this size
+ * is worth the drain thread it costs: nothing smaller shows it. */
+#define WFPTCP_BIG_1M  (1024 * 1024)
+#define WFPTCP_BIG_64K (64 * 1024)
 
 #define WFPTCP_SERVER_PORT 47341
 
