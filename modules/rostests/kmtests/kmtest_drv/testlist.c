@@ -444,6 +444,7 @@ KMT_TESTFUNC Test_MmUserLayout;
 KMT_TESTFUNC Test_MmLoaderBlock;
 KMT_TESTFUNC Test_LanMediaDecisions;
 KMT_TESTFUNC Test_NdisIfProvider;
+KMT_TESTFUNC Test_NdisIfUpdateInterface;
 KMT_TESTFUNC Test_NdisRwLock;
 KMT_TESTFUNC Test_NdisTimerObject;
 KMT_TESTFUNC Test_NdisWdiStationCaps;
@@ -999,6 +1000,7 @@ const KMT_TEST TestList[] =
     { "MonitorBrightnessKey",               Test_MonitorBrightnessKey },
     { "LanMediaDecisions",                  Test_LanMediaDecisions },
     { "NdisIfProvider",                     Test_NdisIfProvider },
+    { "NdisIfUpdateInterface",              Test_NdisIfUpdateInterface },
     { "NdisRwLock",                         Test_NdisRwLock },
     { "NdisTimerObject",                    Test_NdisTimerObject },
     { "NdisWdiStationCaps",                 Test_NdisWdiStationCaps },

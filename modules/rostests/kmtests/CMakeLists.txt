@@ -139,6 +139,7 @@ list(APPEND KMTEST_DRV_SOURCE
     tcpip/LanMediaDecisions.c
     ${REACTOS_SOURCE_DIR}/drivers/network/tcpip/datalink/lanmedia.c
     ndis/NdisIfProvider.c
+    ndis/NdisIfUpdateInterface.c
     ndis/NdisRwLock.c
     ndis/NdisTimerObject.c
     ndis/NdisWdiStationCaps.c
