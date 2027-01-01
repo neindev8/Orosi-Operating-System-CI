@@ -3,6 +3,7 @@
 #include <apitest.h>
 
 extern void func_CloseUnread(void);
+extern void func_OverlappedResult(void);
 extern void func_BufferedRecv(void);
 extern void func_AsyncSelectOrder(void);
 extern void func_BusyLoopback(void);
@@ -55,6 +56,7 @@ extern void func_WSCProviderInfo(void);
 const struct test winetest_testlist[] =
 {
     { "CloseUnread", func_CloseUnread },
+    { "OverlappedResult", func_OverlappedResult },
     { "BufferedRecv", func_BufferedRecv },
     { "AsyncSelectOrder", func_AsyncSelectOrder },
     { "BusyLoopback", func_BusyLoopback },
