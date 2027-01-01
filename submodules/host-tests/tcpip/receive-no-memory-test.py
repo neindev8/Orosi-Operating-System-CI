@@ -40,7 +40,7 @@ typedef void *PVOID;
 typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
 struct pbuf { u16_t tot_len; };
 typedef struct { unsigned char urg_in_data; unsigned short urg_offset; } TCP_PCB, *PTCP_PCB;
-typedef struct { struct pbuf *p; unsigned Offset; unsigned char Urgent; unsigned short UrgentOffset; LIST_ENTRY ListEntry; } QUEUE_ENTRY, *PQUEUE_ENTRY;
+typedef struct { struct pbuf *p; unsigned Offset; unsigned char Urgent; unsigned short UrgentOffset; BOOLEAN Injected; LIST_ENTRY ListEntry; } QUEUE_ENTRY, *PQUEUE_ENTRY;
 typedef struct
 {
     LIST_ENTRY PacketQueue;
@@ -71,6 +71,7 @@ static void TCPRecvEventHandler(PVOID arg) { (void)arg; Indicated++; }
 static void TCPFinEventHandler(PVOID arg, err_t err) { (void)arg; (void)err; }
 static void WfpShimClassifyStream(unsigned Id, int What, PVOID a, int b) { (void)Id; (void)What; (void)a; (void)b; }
 static void tcp_arg(PTCP_PCB pcb, PVOID arg) { (void)pcb; (void)arg; }
+static void LibTCPStreamInjectFlush(PCONNECTION_ENDPOINT Connection) { (void)Connection; }
 
 ''' + enqueue.group(0) + receive.group(0) + r'''
 static sigjmp_buf Crashed;
