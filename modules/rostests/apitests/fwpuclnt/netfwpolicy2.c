@@ -35,6 +35,12 @@ static void test_profiles(INetFwPolicy2 *policy)
     hr = INetFwPolicy2_get_DefaultInboundAction(policy, NET_FW_PROFILE2_PUBLIC, &saved_action);
     ok(hr == S_OK, "get_DefaultInboundAction returned 0x%08lx\n", hr);
 
+    hr = INetFwPolicy2_put_FirewallEnabled(policy, (NET_FW_PROFILE_TYPE2)(NET_FW_PROFILE2_PUBLIC | 8),
+                                          saved_enabled ? VARIANT_FALSE : VARIANT_TRUE);
+    ok(hr == E_INVALIDARG, "Invalid profile mask accepted: 0x%08lx\n", hr);
+    hr = INetFwPolicy2_get_FirewallEnabled(policy, NET_FW_PROFILE2_PUBLIC, &enabled);
+    ok(hr == S_OK && enabled == saved_enabled, "Invalid profile mask changed public policy\n");
+
     hr = INetFwPolicy2_put_FirewallEnabled(policy, NET_FW_PROFILE2_PUBLIC, VARIANT_TRUE);
     ok(hr == S_OK, "put_FirewallEnabled returned 0x%08lx\n", hr);
     hr = INetFwPolicy2_get_FirewallEnabled(policy, NET_FW_PROFILE2_PUBLIC, &enabled);

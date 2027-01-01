@@ -53,12 +53,18 @@ HRESULT fwstore_get_profile_dword( NET_FW_PROFILE_TYPE2 profile, const WCHAR *na
     WCHAR path[MAX_PATH];
     const WCHAR *sub = profile_subkey( profile );
     DWORD size = sizeof(*value);
+    LSTATUS err;
 
     if (!value) return E_POINTER;
     if (!sub) return E_INVALIDARG;
     StringCchPrintfW( path, ARRAY_SIZE(path), L"%s\\%s", FW_POLICY_KEY, sub );
-    if (RegGetValueW( HKEY_LOCAL_MACHINE, path, name, RRF_RT_REG_DWORD, NULL, value, &size ))
+    err = RegGetValueW( HKEY_LOCAL_MACHINE, path, name, RRF_RT_REG_DWORD, NULL, value, &size );
+    if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND)
         *value = def;
+    else if (err)
+        return HRESULT_FROM_WIN32( err );
+    else if (size != sizeof(*value) || *value > 1)
+        return HRESULT_FROM_WIN32( ERROR_INVALID_DATA );
     return S_OK;
 }
 
@@ -66,26 +72,30 @@ HRESULT fwstore_get_profile_dword( NET_FW_PROFILE_TYPE2 profile, const WCHAR *na
 HRESULT fwstore_set_profile_dword( LONG profiles, const WCHAR *name, DWORD value )
 {
     static const LONG bits[] = { NET_FW_PROFILE2_DOMAIN, NET_FW_PROFILE2_PRIVATE, NET_FW_PROFILE2_PUBLIC };
-    unsigned int i, done = 0;
+    HKEY keys[ARRAY_SIZE(bits)] = {0};
+    LSTATUS err = ERROR_SUCCESS;
+    unsigned int i;
+
+    if (!profiles || (profiles != NET_FW_PROFILE2_ALL &&
+        (profiles & ~(NET_FW_PROFILE2_DOMAIN | NET_FW_PROFILE2_PRIVATE | NET_FW_PROFILE2_PUBLIC))))
+        return E_INVALIDARG;
 
     for (i = 0; i < ARRAY_SIZE(bits); i++)
     {
         WCHAR path[MAX_PATH];
-        HKEY key;
-        LSTATUS err;
-
         if (!(profiles & bits[i])) continue;
         StringCchPrintfW( path, ARRAY_SIZE(path), L"%s\\%s", FW_POLICY_KEY, profile_subkey( bits[i] ) );
-        err = RegCreateKeyExW( HKEY_LOCAL_MACHINE, path, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL );
-        if (!err)
-        {
-            err = RegSetValueExW( key, name, 0, REG_DWORD, (const BYTE *)&value, sizeof(value) );
-            RegCloseKey( key );
-        }
-        if (err) return HRESULT_FROM_WIN32( err );
-        done++;
+        err = RegCreateKeyExW( HKEY_LOCAL_MACHINE, path, 0, NULL, 0, KEY_SET_VALUE, NULL, &keys[i], NULL );
+        if (err) break;
     }
-    return done ? S_OK : E_INVALIDARG;
+    for (i = 0; i < ARRAY_SIZE(keys); i++)
+    {
+        if (!keys[i]) continue;
+        if (!err)
+            err = RegSetValueExW( keys[i], name, 0, REG_DWORD, (const BYTE *)&value, sizeof(value) );
+        RegCloseKey( keys[i] );
+    }
+    return HRESULT_FROM_WIN32( err );
 }
 
 /* the profiles of the connected networks, from the Network List Manager */

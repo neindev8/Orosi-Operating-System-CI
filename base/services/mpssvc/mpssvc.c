@@ -162,7 +162,7 @@ MpsReadPolicyDword(
         Value = Default;
     else if (Error != ERROR_SUCCESS)
         return Error;
-    else if (Size != sizeof(Value))
+    else if (Size != sizeof(Value) || Value > 1)
         return ERROR_INVALID_DATA;
     *Setting = Value != 0;
     return ERROR_SUCCESS;
