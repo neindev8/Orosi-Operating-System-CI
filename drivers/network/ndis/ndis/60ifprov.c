@@ -25,6 +25,7 @@ typedef struct _NDIS6_IF_ENTRY
     NET_LUID NetLuid;
     PNDIS6_IF_PROVIDER Provider;
     NDIS_HANDLE ProviderIfContext;
+    BOOLEAN UpdatePending;
 } NDIS6_IF_ENTRY, *PNDIS6_IF_ENTRY;
 
 typedef struct _NDIS6_LUID_INDEX
@@ -453,6 +454,7 @@ NdisIfRegisterInterface(
             NewEntry = NULL;
             Entry->IfIndex = Ndis6AllocateInterfaceIndex();
             Entry->NetLuid = NetLuid;
+            Entry->UpdatePending = FALSE;
             InsertTailList(&Ndis6IfEntries, &Entry->Link);
         }
         Entry->Provider = Provider;
@@ -545,3 +547,97 @@ NdisIfQueryBindingIfIndex(
     Ndis6DereferenceProtocolBinding(Binding);
     return Status;
 }
+
+#ifdef NDIS_IF_NO_RUST
+
+/* The answers below are decided in ndis-rs, and a build without it cannot give them. Refusing is
+ * the honest result: a caller that hears NDIS_STATUS_SUCCESS from a build that cannot tell its own
+ * interfaces from another provider's has been told something untrue. */
+NDIS_STATUS
+NTAPI
+NdisIfUpdateInterface(
+    _In_ NDIS_HANDLE NdisIfProviderHandle,
+    _In_ NET_IFINDEX IfIndex)
+{
+    UNREFERENCED_PARAMETER(NdisIfProviderHandle);
+    UNREFERENCED_PARAMETER(IfIndex);
+
+    return NDIS_STATUS_NOT_SUPPORTED;
+}
+
+#else
+
+/* Called by ndis-rs only if it panicked, which its build forbids: one controlled stop */
+VOID
+__cdecl
+NdisRsFatalStop(
+    _In_reads_bytes_opt_(FileLength) const UCHAR *File,
+    _In_ SIZE_T FileLength,
+    _In_ ULONG Line)
+{
+    KeBugCheckEx(0x4C524D00, 0x21, (ULONG_PTR)File, (ULONG_PTR)FileLength, Line);
+}
+
+/* ndis-rs turns the two facts this walk establishes into the status the caller hears. */
+INT32
+__cdecl
+NdisRsIfUpdateVerdict(
+    _In_ UINT8 Found,
+    _In_ UINT8 OwnedByCaller);
+
+/*
+ * An interface provider reporting that one of its own interfaces has changed.
+ *
+ * Windows exports this and wanarp.sys imports it, but documents it nowhere: the two arguments and
+ * the three answers were read off ndis.sys 10.0.26100.10251. There is no NET_IF_INFORMATION
+ * argument, so a caller reports a change rather than handing over new values.
+ *
+ * ONE DELIBERATE DIVERGENCE: Windows takes a bugcheck-style path for a handle that is neither NULL
+ * nor one of its provider sentinels. We refuse with NDIS_STATUS_INVALID_PARAMETER instead. A driver
+ * that passes a stale handle learns the same thing from a status as from a stop, and only one of
+ * the two lets the machine keep running long enough to say so.
+ *
+ * WHAT SUCCESS MEANS TODAY: the request is recorded on the interface. Nothing consumes it yet,
+ * because this provider does not store the NET_IF_INFORMATION that registration hands it - see the
+ * commit that adds this. The refusals are the behaviour that matters now: a provider cannot reach
+ * an interface it does not own, and an unregistered index says so rather than looking free.
+ */
+NDIS_STATUS
+NTAPI
+NdisIfUpdateInterface(
+    _In_ NDIS_HANDLE NdisIfProviderHandle,
+    _In_ NET_IFINDEX IfIndex)
+{
+    PNDIS6_IF_PROVIDER Provider = (PNDIS6_IF_PROVIDER)NdisIfProviderHandle;
+    PLIST_ENTRY Link;
+    BOOLEAN Found = FALSE;
+    BOOLEAN OwnedByCaller = FALSE;
+    KIRQL OldIrql;
+
+    if (Provider == NULL || Provider->Signature != NDIS6_IF_PROVIDER_SIGNATURE)
+        return NDIS_STATUS_INVALID_PARAMETER;
+
+    KeAcquireSpinLock(&Ndis6IfLock, &OldIrql);
+    for (Link = Ndis6IfEntries.Flink; Link != &Ndis6IfEntries; Link = Link->Flink)
+    {
+        PNDIS6_IF_ENTRY Candidate = CONTAINING_RECORD(Link, NDIS6_IF_ENTRY, Link);
+
+        if (Candidate->IfIndex != IfIndex)
+            continue;
+
+        Found = TRUE;
+        OwnedByCaller = (BOOLEAN)(Candidate->Provider == Provider);
+        if (OwnedByCaller)
+        {
+            /* A second report with one already pending is still accepted, which is why this is a
+             * flag and not a count: the caller is told the change was taken, not how often. */
+            Candidate->UpdatePending = TRUE;
+        }
+        break;
+    }
+    KeReleaseSpinLock(&Ndis6IfLock, OldIrql);
+
+    return (NDIS_STATUS)NdisRsIfUpdateVerdict((UINT8)Found, (UINT8)OwnedByCaller);
+}
+
+#endif /* NDIS_IF_NO_RUST */

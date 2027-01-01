@@ -1,0 +1,22 @@
+[package]
+name = "ndis-rs"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "ndis_rs"
+crate-type = ["staticlib", "rlib"]
+
+[features]
+# Host build for `cargo test`: drops #![no_std] and the crate's panic handler.
+std = []
+
+[profile.dev]
+panic = "abort"
+[profile.release]
+panic = "abort"
+opt-level = "z"
+lto = true
+codegen-units = 1
