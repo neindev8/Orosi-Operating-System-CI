@@ -241,6 +241,7 @@ typedef struct _AFD_CONNECTION_COOKIE {
 extern LIST_ENTRY AfdConnectionCookieList;
 extern KSPIN_LOCK AfdConnectionCookieLock;
 extern ULONG_PTR AfdConnectionCookieNextId;
+extern BOOLEAN AfdConnectionCookieIdWrapped;
 
 /* The disconnect registration made on an address file, and how long it has
    to stay made.

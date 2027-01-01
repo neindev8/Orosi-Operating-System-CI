@@ -357,6 +357,7 @@ NTSTATUS
 WarmSocketForConnection(PAFD_FCB FCB, BOOLEAN FcbOwnsConnection) {
     NTSTATUS Status;
     PAFD_CONNECTION_COOKIE Cookie;
+    PLIST_ENTRY Entry;
     KIRQL OldIrql;
 
     if( !FCB->TdiDeviceName.Length || !FCB->TdiDeviceName.Buffer ) {
@@ -398,8 +399,33 @@ WarmSocketForConnection(PAFD_FCB FCB, BOOLEAN FcbOwnsConnection) {
        would have every reset about it ignored. On 32-bit that is the one
        id a wrap would otherwise produce. */
     KeAcquireSpinLock(&AfdConnectionCookieLock, &OldIrql);
-    if (++AfdConnectionCookieNextId == 0)
-        ++AfdConnectionCookieNextId;
+    for (;;)
+    {
+        if (++AfdConnectionCookieNextId == 0)
+        {
+            ++AfdConnectionCookieNextId;
+            AfdConnectionCookieIdWrapped = TRUE;
+        }
+
+        /* Until the counter has come round once, nothing it produces can
+           belong to anyone, so the common case does no searching at all.
+           This stays FALSE for the life of a 64-bit system. */
+        if (!AfdConnectionCookieIdWrapped)
+            break;
+
+        for (Entry = AfdConnectionCookieList.Flink;
+             Entry != &AfdConnectionCookieList;
+             Entry = Entry->Flink)
+        {
+            if (CONTAINING_RECORD(Entry, AFD_CONNECTION_COOKIE,
+                                  ListEntry)->Id ==
+                AfdConnectionCookieNextId)
+                break;
+        }
+
+        if (Entry == &AfdConnectionCookieList)
+            break;
+    }
     Cookie->Id = AfdConnectionCookieNextId;
     InsertTailList(&AfdConnectionCookieList, &Cookie->ListEntry);
     KeReleaseSpinLock(&AfdConnectionCookieLock, OldIrql);

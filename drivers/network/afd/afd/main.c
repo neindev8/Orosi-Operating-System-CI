@@ -1983,6 +1983,7 @@ AfdUnload(PDRIVER_OBJECT DriverObject)
 LIST_ENTRY AfdConnectionCookieList;
 KSPIN_LOCK AfdConnectionCookieLock;
 ULONG_PTR AfdConnectionCookieNextId;
+BOOLEAN AfdConnectionCookieIdWrapped;
 
 NTSTATUS NTAPI
 DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
@@ -1999,6 +2000,7 @@ DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
     /* The first id handed out is 1, so that 0 keeps meaning "this
        indication names no connection of ours". */
     AfdConnectionCookieNextId = 0;
+    AfdConnectionCookieIdWrapped = FALSE;
     KeInitializeSpinLock(&AfdConnectionCookieLock);
 
     /* register driver routines */
