@@ -583,7 +583,11 @@ jobs:
         fi
         # Outside the guard on purpose: this job is amd64-only, so an absent build directory is
         # the failure, not an architecture difference, and a check inside it could never fire.
-        for f in netcxloop.sys netcxloop.inf netcxtest.exe; do
+        # Every file the copy above ships, not a subset: netcxtest installs
+        # wifiloop as well as netcxloop, and netcxloop23 is the 2.3-version
+        # client whose loss would remove version coverage in silence.
+        for f in netcxloop.sys netcxloop23.sys wifiloop.sys \
+                 netcxloop.inf wifiloop.inf netcxtest.exe; do
           [ -s "kmtests-out/$f" ] || { echo "netcxloop collection produced no $f"; exit 1; }
         done
         # Bugcheck Phase I test pair (crash driver + controller) for the VM milestone.
