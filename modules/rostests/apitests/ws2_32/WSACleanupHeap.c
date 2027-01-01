@@ -640,6 +640,76 @@ RunCase(ULONG Case)
             break;
         }
 
+        case 21: /* a BLOCKING receive, cancelled where it waits rather than closed */
+        {
+            HANDLE Parked;
+
+            Client = MakePair(&Peer);
+            if (Client == INVALID_SOCKET)
+                break;
+
+            Parked = ParkACall(ReceiveForever, Client);
+            if (!Parked)
+                break;
+
+            /* Cancel the request without closing anything, so what comes back is the answer to a
+             * cancellation and nothing else: no cleanup, no teardown, no peer going away. */
+            if (!CancelIoEx((HANDLE)Client, NULL))
+                printf("the cancel itself failed with %lu\n", GetLastError());
+
+            WaitForTheParkedCall(Parked, "blocking receive, cancelled where it waits");
+            SayWhatItWasTold("blocking receive, cancelled where it waits");
+
+            closesocket(Client);
+            closesocket(Peer);
+            break;
+        }
+
+        case 22: /* the same cancellation, but of an OVERLAPPED receive */
+        {
+            WSAOVERLAPPED Overlapped;
+            WSABUF Buffer;
+            CHAR Bytes[16];
+            DWORD Got = 0, Flags = 0;
+            INT Result;
+
+            Client = MakePair(&Peer);
+            if (Client == INVALID_SOCKET)
+                break;
+
+            memset(&Overlapped, 0, sizeof(Overlapped));
+            Overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+            Buffer.buf = Bytes;
+            Buffer.len = sizeof(Bytes);
+
+            Result = WSARecv(Client, &Buffer, 1, &Got, &Flags, &Overlapped, NULL);
+            if (Result == 0)
+            {
+                printf("the overlapped receive completed at once, nothing to cancel\n");
+            }
+            else if (WSAGetLastError() != WSA_IO_PENDING)
+            {
+                printf("the overlapped receive failed to start, error %d\n", WSAGetLastError());
+            }
+            else
+            {
+                if (!CancelIoEx((HANDLE)Client, (LPOVERLAPPED)&Overlapped))
+                    printf("the cancel itself failed with %lu\n", GetLastError());
+
+                if (WSAGetOverlappedResult(Client, &Overlapped, &Got, TRUE, &Flags))
+                    printf("the overlapped receive, cancelled, reported success, %lu byte(s)\n",
+                           Got);
+                else
+                    printf("the overlapped receive, cancelled, returned -1, error %d\n",
+                           WSAGetLastError());
+            }
+
+            CloseHandle(Overlapped.hEvent);
+            closesocket(Client);
+            closesocket(Peer);
+            break;
+        }
+
         case 6: /* four of them at once, which is what the close tests do */
             for (Index = 0; Index < 4; Index++)
             {
@@ -727,6 +797,8 @@ static PCSTR CaseNames[] =
     "what a receive-from parked under a close is answered with",
     "what an accept parked under a close is answered with",
     "what a connect parked under a close is answered with",
+    "what a blocking receive cancelled where it waits is answered with",
+    "what an overlapped receive cancelled the same way is answered with",
 };
 
 START_TEST(WSACleanupHeap)
