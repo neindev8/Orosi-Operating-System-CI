@@ -25,6 +25,7 @@ list(APPEND SOURCE
     wfp/packet.c
     wfp/pend.c
     wfp/layers.c
+    wfp/security.c
     fwp_ipsec.c
     iphlp.c
     iphlpnsi.c

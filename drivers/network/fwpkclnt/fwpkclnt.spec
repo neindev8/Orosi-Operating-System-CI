@@ -84,9 +84,9 @@
 @ stdcall FwpmConnectionSetSecurityInfo0(ptr long ptr ptr ptr ptr)
 @ stub FwpmDiagnoseNetFailure0
 @ stub FwpmEngineGetOption0
-@ stub FwpmEngineGetSecurityInfo0
+@ stdcall FwpmEngineGetSecurityInfo0(ptr long ptr ptr ptr ptr ptr) netio.FwpmEngineGetSecurityInfo0
 @ stub FwpmEngineSetOption0
-@ stub FwpmEngineSetSecurityInfo0
+@ stdcall FwpmEngineSetSecurityInfo0(ptr long ptr ptr ptr ptr) netio.FwpmEngineSetSecurityInfo0
 @ stdcall FwpmFilterCreateEnumHandle0(ptr ptr ptr) netio.FwpmFilterCreateEnumHandle0
 @ stdcall FwpmFilterDestroyEnumHandle0(ptr ptr) netio.FwpmFilterDestroyEnumHandle0
 @ stdcall FwpmFilterEnum0(ptr ptr long ptr ptr) netio.FwpmFilterEnum0

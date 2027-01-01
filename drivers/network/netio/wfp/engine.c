@@ -106,6 +106,8 @@ WfpInitialize(VOID)
     {
         DbgPrint("WFP: pended classifications are not available; callouts cannot pend\n");
     }
+    /* The engine's own security descriptor, built once here rather than at the first query. */
+    WfpSecurityInitialize();
 
     WfpUniversalSubLayer.Key = WfpUniversalSubLayerKey;
     KeAcquireSpinLock(&WfpLock, &OldIrql);
@@ -188,6 +190,20 @@ WfpFindSessionLocked(
         }
     }
     return NULL;
+}
+
+/*
+ * Whether an engine handle names a live session. The caller holds WfpLock.
+ *
+ * security.c needs to validate a handle the same way every other entry point does, and the
+ * session table stays private to this file: a predicate is all it needs, and it cannot keep a
+ * session pointer past the lock by mistake.
+ */
+BOOLEAN
+WfpSessionExistsLocked(
+    _In_ HANDLE Handle)
+{
+    return WfpFindSessionLocked(Handle) != NULL;
 }
 
 static

@@ -269,6 +269,49 @@ pub fn default_owner() -> &'static [u8] {
     &SID_ADMINS
 }
 
+/// `SE_DACL_PROTECTED`: set on the ENGINE's descriptor and on nothing else. The engine is where
+/// the inheritable aces come from, so it must not itself inherit from anywhere.
+const SE_DACL_PROTECTED: u16 = 0x1000;
+
+const OBJECT_INHERIT_ACE: u8 = 0x01;
+const CONTAINER_INHERIT_ACE: u8 = 0x02;
+
+/// `S-1-5-19`, Local Service: the engine's own owner and group in the measured descriptor.
+const SID_LOCAL_SERVICE: [u8; 12] = [1, 1, 0, 0, 0, 0, 0, 5, 19, 0, 0, 0];
+
+/// Bytes the engine descriptor needs.
+pub const fn engine_descriptor_bytes() -> usize {
+    SD_BYTES + SID_LOCAL_SERVICE.len() * 2 + ACL_BYTES + inherited_aces_bytes()
+}
+
+/// Builds the engine's own descriptor into `out` and returns its length.
+///
+/// Measured: the engine carries `O:LS G:LS` and a dacl that is protected and auto-inherited. Its
+/// aces are the SOURCE of what a stored object inherits, so here they carry the two inherit flags
+/// and NOT the inherited flag - the object side is where `ID` appears. Protected, because an
+/// engine that inherited from somewhere else would be taking its policy from outside WFP.
+pub fn build_engine_sd(out: &mut [u8]) -> Option<usize> {
+    let mut w = Writer::new(out);
+    let owner = &SID_LOCAL_SERVICE[..];
+    let control = SE_SELF_RELATIVE | SE_DACL_PRESENT | SE_DACL_AUTO_INHERITED | SE_DACL_PROTECTED;
+    let dacl_at = put_header(&mut w, control, owner, owner)?;
+
+    w.seek(dacl_at.checked_add(ACL_BYTES)?);
+    let mut count = 0u16;
+    let mut i = 0;
+    while i < INHERITED_ACES.len() {
+        let ace = INHERITED_ACES.get(i)?;
+        put_ace(&mut w, ace.mask, ace.sid, OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE)?;
+        count = count.checked_add(1)?;
+        i += 1;
+    }
+
+    let end = w.at;
+    let acl_len = end.checked_sub(dacl_at)?;
+    put_acl_header(&mut w, dacl_at, acl_len, count)?;
+    Some(end)
+}
+
 /// `STATUS_SUCCESS`.
 const STATUS_SUCCESS: i32 = 0;
 /// `STATUS_INVALID_PARAMETER`.
@@ -345,6 +388,39 @@ pub extern "C" fn WfpSdObjectDescriptorBytes(group_len: u32, explicit_len: u32) 
         + ACL_BYTES as u32
         + explicit_len
         + inherited_aces_bytes() as u32
+}
+
+/// Builds the engine's descriptor, for the C side to do once at WFP initialisation.
+///
+/// # Safety
+///
+/// `Out` must be writable for `OutCap` bytes and `OutLen` writable, for the duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn WfpSdBuildEngineDescriptor(
+    out: *mut u8,
+    out_cap: u32,
+    out_len: *mut u32,
+) -> i32 {
+    if out.is_null() || out_len.is_null() {
+        return STATUS_INVALID_PARAMETER;
+    }
+    let buffer = core::slice::from_raw_parts_mut(out, out_cap as usize);
+    match build_engine_sd(buffer) {
+        Some(len) => {
+            *out_len = len as u32;
+            STATUS_SUCCESS
+        }
+        None => {
+            *out_len = 0;
+            STATUS_BUFFER_TOO_SMALL
+        }
+    }
+}
+
+/// How many bytes [`WfpSdBuildEngineDescriptor`] needs.
+#[no_mangle]
+pub extern "C" fn WfpSdEngineDescriptorBytes() -> u32 {
+    engine_descriptor_bytes() as u32
 }
 
 #[cfg(test)]
@@ -551,9 +627,48 @@ mod tests {
 
     /// The engine's own descriptor: owned by Local Service, protected, and carrying the aces that
     /// stored objects inherit.
+    #[test]
+    fn the_engine_descriptor_is_protected_and_owned_by_local_service() {
+        let mut out = [0u8; 512];
+        let len = build_engine_sd(&mut out).expect("the buffer is large enough");
+
+        assert!(relative_sd_is_valid(&out[..len]));
+        assert_eq!(len, engine_descriptor_bytes());
+        assert_eq!(len, WfpSdEngineDescriptorBytes() as usize);
+
+        let control = u16::from_le_bytes([out[2], out[3]]);
+        assert_ne!(control & SE_DACL_PROTECTED, 0, "the engine must not inherit from anywhere");
+        assert_ne!(control & SE_DACL_AUTO_INHERITED, 0);
+
+        let owner_at = u32::from_le_bytes([out[4], out[5], out[6], out[7]]) as usize;
+        let group_at = u32::from_le_bytes([out[8], out[9], out[10], out[11]]) as usize;
+        assert_eq!(&out[owner_at..owner_at + SID_LOCAL_SERVICE.len()], &SID_LOCAL_SERVICE[..]);
+        assert_eq!(&out[group_at..group_at + SID_LOCAL_SERVICE.len()], &SID_LOCAL_SERVICE[..]);
+    }
+
     /// The engine's aces are the SOURCE of inheritance, so they must propagate and must NOT be
     /// marked inherited. Getting this backwards is the difference between objects inheriting the
     /// engine's policy and inheriting nothing at all.
+    #[test]
+    fn the_engine_aces_propagate_and_are_not_themselves_inherited() {
+        let mut out = [0u8; 512];
+        let len = build_engine_sd(&mut out).unwrap();
+        let dacl_at = u32::from_le_bytes([out[16], out[17], out[18], out[19]]) as usize;
+        let mut at = dacl_at + ACL_BYTES;
+        let mut seen = 0;
+
+        while at < len {
+            let flags = out[at + 1];
+            assert_eq!(flags & INHERITED_ACE, 0, "an engine ace must not be marked inherited");
+            assert_ne!(flags & OBJECT_INHERIT_ACE, 0, "an engine ace must propagate to objects");
+            assert_ne!(flags & CONTAINER_INHERIT_ACE, 0);
+            at += u16::from_le_bytes([out[at + 2], out[at + 3]]) as usize;
+            seen += 1;
+        }
+        assert_eq!(seen, 3);
+        assert_eq!(at, len, "the aces must fill the acl exactly");
+    }
+
     /// A buffer one byte short must fail rather than write a truncated descriptor.
     #[test]
     fn a_short_buffer_is_refused_whole() {
