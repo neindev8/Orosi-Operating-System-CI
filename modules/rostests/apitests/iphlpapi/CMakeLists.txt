@@ -4,6 +4,7 @@ list(APPEND SOURCE
     GetExtendedTcpTable.c
     GetExtendedUdpTable.c
     GetIfEntry.c
+    SetIpTTL.c
     GetInterfaceName.c
     GetIpNetEntry2.c
     GetNetworkParams.c
