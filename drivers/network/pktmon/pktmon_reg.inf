@@ -1,0 +1,10 @@
+; PacketMon provider driver. Start is 3 (demand start), as measured on
+; Windows 11 26100: PktMon is not loaded on a fresh boot and is started by the
+; first pktmon command that needs it. A boot-start provider here would attach
+; to NetAdapterCx on every boot, which is not what Windows does.
+[AddReg]
+HKLM,"SYSTEM\CurrentControlSet\Services\PktMon","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\PktMon","Group",0x00000000,"NDIS Wrapper"
+HKLM,"SYSTEM\CurrentControlSet\Services\PktMon","ImagePath",0x00020000,"system32\drivers\pktmon.sys"
+HKLM,"SYSTEM\CurrentControlSet\Services\PktMon","Start",0x00010001,0x00000003
+HKLM,"SYSTEM\CurrentControlSet\Services\PktMon","Type",0x00010001,0x00000001
