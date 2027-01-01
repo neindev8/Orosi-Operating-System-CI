@@ -179,15 +179,61 @@ TestBadArguments(VOID)
 {
     static char Output[OUTPUT_SIZE];
     DWORD ExitCode;
+    SIZE_T i;
 
-    /* a setting this context does not know: no Ok., a failing exit code */
-    ok(RunNetsh(L"advfirewall show allprofiles nosuchsetting", Output, sizeof(Output), &ExitCode), "netsh did not start\n");
-    ok(ExitCode != 0, "exit %lu\n", ExitCode);
-    ok(strstr(Output, "Ok.") == NULL, "printed [%s]\n", Output);
+    /* Every command here is refused by the advfirewall context's OWN handler, and on
+     * Windows 11 26100.1742 every one of them prints its complaint and exits 1. That is
+     * not the same as a refusal netsh's core makes while it matches tags, which prints
+     * the usage and exits 0 - the interface tests cover that side. Which side answered
+     * is the whole difference, so both sides are pinned, each against its measurement:
+     *   show allprofiles nosuchsetting              exit 1
+     *   set allprofiles state maybe                 exit 1
+     *   set allprofiles nosuchsetting on            exit 1
+     *   set allprofiles firewallpolicy bogus,...    exit 1
+     *   set allprofiles state        (no value)     exit 1, usage only
+     *   show nosuchprofile                          exit 1
+     *   show allprofiles state       (the control)  exit 0
+     * A netsh that makes all of these exit 0 is not being lenient, it is reporting that
+     * it did something it refused to do. */
+    static const struct
+    {
+        PCWSTR Command;
+        PCSTR What;
+    }
+    Refused[] =
+    {
+        { L"advfirewall show allprofiles nosuchsetting",
+          "a setting this context does not have" },
+        { L"advfirewall set allprofiles state maybe",
+          "a value the state setting cannot take" },
+        { L"advfirewall set allprofiles nosuchsetting on",
+          "a setting name the set command lacks" },
+        { L"advfirewall set allprofiles firewallpolicy bogus,allowoutbound",
+          "one bad half of a two-part value" },
+        { L"advfirewall set allprofiles state",
+          "a setting given with no value at all" },
+        { L"advfirewall show nosuchprofile",
+          "a profile name that does not exist" },
+    };
 
-    ok(RunNetsh(L"advfirewall set allprofiles state maybe", Output, sizeof(Output), &ExitCode), "netsh did not start\n");
-    ok(ExitCode != 0, "exit %lu\n", ExitCode);
-    ok(strstr(Output, "Ok.") == NULL, "printed [%s]\n", Output);
+    for (i = 0; i < ARRAYSIZE(Refused); i++)
+    {
+        ok(RunNetsh(Refused[i].Command, Output, sizeof(Output), &ExitCode),
+           "netsh did not start\n");
+        ok(ExitCode == 1, "%s: exit %lu, where Windows gives 1\n",
+           Refused[i].What, ExitCode);
+        ok(strstr(Output, "Ok.") == NULL, "%s: printed [%s]\n",
+           Refused[i].What, Output);
+    }
+
+    /* The control, measured 0 in the same job: the same context and the same setting,
+     * asked properly. A refusal that exits 1 says nothing unless an acceptance exits 0.
+     * The successful SET is left to TestSetState, which already saves the profile state
+     * and puts it back, rather than changing the firewall from here. */
+    ok(RunNetsh(L"advfirewall show allprofiles state", Output, sizeof(Output), &ExitCode),
+       "netsh did not start\n");
+    ok(ExitCode == 0, "show allprofiles state: exit %lu, where Windows gives 0\n",
+       ExitCode);
 }
 
 START_TEST(advfirewall)
