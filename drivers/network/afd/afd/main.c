@@ -1264,12 +1264,14 @@ AfdDisconnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
            the mark stored late, a receive arriving afterwards is answered
            correctly and the ones already waiting still hang.
 
-           Not for a shutdown of the receive direction alone, which returns below
-           without telling the transport anything and must keep the behaviour it
-           has. */
-        if ((DisReq->DisconnectType & AFD_DISCONNECT_ABORT) &&
+           Not for a shutdown of the receive direction alone over an empty
+           receive buffer: that one returns below without telling the transport
+           anything, and keeps the behaviour it has. Over unread data it does
+           abort, so it is marked like any other abort. */
+        if (((DisReq->DisconnectType & AFD_DISCONNECT_ABORT) || UnreadData) &&
             !((DisReq->DisconnectType & AFD_DISCONNECT_RECV) &&
-              !(DisReq->DisconnectType & AFD_DISCONNECT_SEND)))
+              !(DisReq->DisconnectType & AFD_DISCONNECT_SEND) &&
+              !UnreadData))
         {
             FCB->DisconnectFlags |= TDI_DISCONNECT_ABORT;
         }
@@ -1288,13 +1290,20 @@ AfdDisconnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         /* Clear the receive event */
         FCB->PollState &= ~AFD_EVENT_RECEIVE;
 
-        /* Receive direction only */
+        /* Receive direction only, over an empty receive buffer. There is
+           nothing the transport needs to hear: the application has said it
+           will not read, and nothing was lost by it saying so. */
         if ((DisReq->DisconnectType & AFD_DISCONNECT_RECV) &&
-            !(DisReq->DisconnectType & AFD_DISCONNECT_SEND))
+            !(DisReq->DisconnectType & AFD_DISCONNECT_SEND) &&
+            !UnreadData)
         {
-            /* No need to tell the transport driver for receive direction only */
             return UnlockAndMaybeComplete( FCB, STATUS_SUCCESS, Irp, 0 );
         }
+        /* Receive direction only, over data the application never read. That
+           data is about to be dropped, and the peer believes it arrived, so
+           the connection cannot be left to end in an orderly way that says
+           otherwise. The transport is told to abort, which is what reaches
+           the peer as a reset. */
         else if (!(DisReq->DisconnectType & AFD_DISCONNECT_ABORT) && !UnreadData)
         {
             Flags = TDI_DISCONNECT_RELEASE;
