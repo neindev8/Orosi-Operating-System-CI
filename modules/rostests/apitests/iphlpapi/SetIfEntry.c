@@ -67,10 +67,44 @@ ReadAdminStatus(_In_ DWORD Index, _Out_ PMIB_IFROW Row)
     return GetIfEntry(Row);
 }
 
+
+/* A token with Administrators deny-only, which is what a non-elevated caller has.
+ *
+ * Nothing in the set path asks whether the caller is an administrator. The NSI device's ACL
+ * does it instead - D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;AU), so Authenticated Users may open it
+ * for reading only - and the write control code demands write access. That ACL is load-bearing
+ * and a test that only ever runs elevated would not notice it being widened. */
+static BOOLEAN
+FilteredToken(_Out_ PHANDLE Filtered)
+{
+    SID_IDENTIFIER_AUTHORITY NtAuthority = { SECURITY_NT_AUTHORITY };
+    SID_AND_ATTRIBUTES Deny;
+    HANDLE Self;
+    BOOL Ok;
+
+    *Filtered = NULL;
+    Deny.Attributes = 0;
+    if (!AllocateAndInitializeSid(&NtAuthority, 2, SECURITY_BUILTIN_DOMAIN_RID,
+                                  DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0, &Deny.Sid))
+        return FALSE;
+    if (!OpenProcessToken(GetCurrentProcess(),
+                          TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY | TOKEN_IMPERSONATE,
+                          &Self))
+    {
+        FreeSid(Deny.Sid);
+        return FALSE;
+    }
+    Ok = CreateRestrictedToken(Self, DISABLE_MAX_PRIVILEGE, 1, &Deny, 0, NULL, 0, NULL, Filtered);
+    CloseHandle(Self);
+    FreeSid(Deny.Sid);
+    return Ok != FALSE;
+}
+
 START_TEST(SetIfEntry)
 {
     MIB_IFROW Ethernet, Read;
     MIB_IF_ROW2 Read2;
+    HANDLE Filtered;
     DWORD Error, BaselineAdmin, BaselineMtu, BaselineOper;
 
     Error = SetIfEntry(NULL);
@@ -136,6 +170,34 @@ START_TEST(SetIfEntry)
     ok(Read.dwOperStatus == BaselineOper,
        "the interface did not survive the test: operational %lu, was %lu\n",
        (ULONG)Read.dwOperStatus, BaselineOper);
+
+    /* Without administrative rights the write is refused and the read is not. Measured: DOWN and
+     * UP both give ERROR_ACCESS_DENIED from a filtered token and nothing changes, while GET
+     * works. The refusal comes from the device's ACL, so this is the only check that would
+     * notice that ACL being widened. */
+    if (!FilteredToken(&Filtered))
+    {
+        skip("Cannot build a filtered token: %lu\n", GetLastError());
+    }
+    else
+    {
+        if (!ImpersonateLoggedOnUser(Filtered))
+        {
+            skip("Cannot impersonate a filtered token: %lu\n", GetLastError());
+        }
+        else
+        {
+            Error = SetAdminStatus(Ethernet.dwIndex, MIB_IF_ADMIN_STATUS_DOWN, 0);
+            ok(Error == ERROR_ACCESS_DENIED,
+               "a caller without administrative rights set it down, and got %lu\n", Error);
+            Error = ReadAdminStatus(Ethernet.dwIndex, &Read);
+            ok(Error == NO_ERROR, "a read needs no rights, yet gave %lu\n", Error);
+            ok(Read.dwAdminStatus == MIB_IF_ADMIN_STATUS_UP,
+               "a refused write changed the stored status to %lu\n", Read.dwAdminStatus);
+            RevertToSelf();
+        }
+        CloseHandle(Filtered);
+    }
 
     /* Whatever happened above, leave it as it was found. */
     if (BaselineAdmin != MIB_IF_ADMIN_STATUS_UP)
