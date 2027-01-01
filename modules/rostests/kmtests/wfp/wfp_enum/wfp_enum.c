@@ -799,7 +799,12 @@ TestProviderHugeBlob(
      * The refusal is asserted, not which refusal: a 32-bit kernel rejects the arithmetic, while a
      * 64-bit one computes the sum correctly and simply cannot satisfy a four-gigabyte nonpaged
      * request. Both are refusals. Only a success - or a machine that does not come back - is
-     * wrong, and a machine that does not come back is the thing this case exists to notice. */
+     * wrong, and a machine that does not come back is the thing this case exists to notice.
+     * On a 64-bit lane the refusal comes from the allocation, so it depends on the pool not
+     * having four gigabytes to spare. A lane with more nonpaged pool than that would allocate
+     * the block, and the copy would then read four gigabytes out of a four-byte buffer and
+     * fault. Windows faults there too, so that is the answer and not a regression of ours -
+     * worth knowing before anyone reads such a fault as one. */
     RtlZeroMemory(&Provider, sizeof(Provider));
     Provider.providerKey = WFPENUM_HUGE;
     Provider.displayData.name = L"WfpEnum oversized provider";
