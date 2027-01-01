@@ -277,6 +277,7 @@ NTSTATUS
 WfpPackObject(
     _In_opt_ FWPM_PROVIDER0 *Provider,
     _In_opt_ FWPM_SUBLAYER0 *SubLayer,
+    _In_opt_ FWPM_CALLOUT0 *Callout,
     _Out_ PWFP_IOCTL_QUERY_RESULT Result,
     _In_ ULONG OutputLength,
     _Out_ PULONG_PTR Information)
@@ -285,14 +286,30 @@ WfpPackObject(
     FWP_BYTE_BLOB *Data;
     PWSTR Strings[3];
     NTSTATUS Status;
-    ULONG Index, Used = sizeof(*Result);
+    ULONG Index, Used = Callout ? sizeof(WFP_IOCTL_CALLOUT_RESULT) : sizeof(*Result);
     SIZE_T Length;
 
     if (OutputLength < Used)
         return STATUS_BUFFER_TOO_SMALL;
 
-    RtlZeroMemory(Result, sizeof(*Result));
-    if (Provider)
+    RtlZeroMemory(Result, Used);
+    if (Callout)
+    {
+        WFP_IOCTL_CALLOUT_RESULT *Wire = (WFP_IOCTL_CALLOUT_RESULT *)Result;
+        Wire->Id = Callout->calloutId;
+        Wire->Layer = Callout->applicableLayer;
+        Result->Key = Callout->calloutKey;
+        Result->Flags = Callout->flags;
+        if (Callout->providerKey)
+        {
+            Result->HasProvider = TRUE;
+            Result->ProviderKey = *Callout->providerKey;
+        }
+        Display = &Callout->displayData;
+        Strings[2] = NULL;
+        Data = &Callout->providerData;
+    }
+    else if (Provider)
     {
         Result->Key = Provider->providerKey;
         Result->Flags = Provider->flags;
@@ -357,11 +374,55 @@ WfpQueryObject(HANDLE Session, ULONG Code, PWFP_IOCTL_QUERY_RESULT Result,
         Status = FwpmSubLayerGetByKey0(Session, &Result->Key, &SubLayer);
     if (!NT_SUCCESS(Status))
         return Status;
-    Status = WfpPackObject(Provider, SubLayer, Result, OutputLength, Information);
+    Status = WfpPackObject(Provider, SubLayer, NULL, Result, OutputLength, Information);
     if (Provider)
         FwpmFreeMemory0((void **)&Provider);
     if (SubLayer)
         FwpmFreeMemory0((void **)&SubLayer);
+    return Status;
+}
+
+static NTSTATUS
+WfpQueryCallout(HANDLE Session, ULONG Code, PVOID Buffer, ULONG InputLength,
+                ULONG OutputLength, PULONG_PTR Information)
+{
+    FWPM_CALLOUT0 **Entries;
+    HANDLE Cursor;
+    UINT32 Count, Index;
+    BOOLEAN ById = Code == IOCTL_WFP_CALLOUT_GET_ID;
+    NTSTATUS Status;
+
+    if (InputLength != (ById ? sizeof(UINT32) : sizeof(GUID)))
+        return STATUS_INVALID_PARAMETER;
+    Status = FwpmCalloutCreateEnumHandle0(Session, NULL, &Cursor);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    for (;;)
+    {
+        Status = FwpmCalloutEnum0(Session, Cursor, WFP_ENUM_PAGE_LIMIT, &Entries, &Count);
+        if (!NT_SUCCESS(Status))
+            break;
+        if (!Count)
+        {
+            if (Entries)
+                FwpmFreeMemory0((void **)&Entries);
+            Status = STATUS_FWP_CALLOUT_NOT_FOUND;
+            break;
+        }
+        for (Index = 0; Index < Count; Index++)
+        {
+            if (ById ? Entries[Index]->calloutId == *(UINT32 *)Buffer :
+                       IsEqualGUID(&Entries[Index]->calloutKey, (GUID *)Buffer))
+            {
+                Status = WfpPackObject(NULL, NULL, Entries[Index], Buffer, OutputLength, Information);
+                break;
+            }
+        }
+        FwpmFreeMemory0((void **)&Entries);
+        if (Index != Count)
+            break;
+    }
+    FwpmCalloutDestroyEnumHandle0(Session, Cursor);
     return Status;
 }
 
@@ -373,18 +434,23 @@ WfpCursorControl(HANDLE Session, ULONG Code, PVOID Buffer, ULONG InputLength,
     WFP_IOCTL_PAGE *Page = Buffer;
     FWPM_SUBLAYER_ENUM_TEMPLATE0 Template = {0};
     HANDLE Id = NULL;
-    BOOLEAN Providers;
+    BOOLEAN Providers, Callouts;
+    FWPM_CALLOUT_ENUM_TEMPLATE0 CalloutTemplate = {0};
     PVOID *Entries = NULL;
     ULONG Index;
     UINT32 Count = 0;
     ULONG_PTR Used = sizeof(*Page), Length;
     NTSTATUS Status;
 
-    if (InputLength != sizeof(Cursor))
+    if (InputLength < sizeof(Cursor))
         return STATUS_INVALID_PARAMETER;
     RtlCopyMemory(&Cursor, Buffer, sizeof(Cursor));
     Providers = Cursor.Kind == IOCTL_WFP_PROVIDER_GET_KEY;
-    if (!Providers && Cursor.Kind != IOCTL_WFP_SUBLAYER_GET_KEY)
+    Callouts = Cursor.Kind == IOCTL_WFP_CALLOUT_GET_KEY;
+    if (InputLength != (Callouts && Code == IOCTL_WFP_ENUM_OPEN ?
+                        sizeof(WFP_IOCTL_CALLOUT_OPEN) : sizeof(Cursor)))
+        return STATUS_INVALID_PARAMETER;
+    if (!Providers && !Callouts && Cursor.Kind != IOCTL_WFP_SUBLAYER_GET_KEY)
         return STATUS_INVALID_PARAMETER;
     if (Code == IOCTL_WFP_ENUM_OPEN)
     {
@@ -394,7 +460,13 @@ WfpCursorControl(HANDLE Session, ULONG Code, PVOID Buffer, ULONG InputLength,
             return STATUS_INVALID_PARAMETER;
         if (Cursor.HasProvider)
             Template.providerKey = &Cursor.Provider;
-        if (Providers)
+        if (Callouts)
+        {
+            CalloutTemplate.layerKey = ((WFP_IOCTL_CALLOUT_OPEN *)Buffer)->Layer;
+            CalloutTemplate.providerKey = Template.providerKey;
+            Status = FwpmCalloutCreateEnumHandle0(Session, &CalloutTemplate, &Id);
+        }
+        else if (Providers)
             Status = FwpmProviderCreateEnumHandle0(Session, NULL, &Id);
         else
             Status = FwpmSubLayerCreateEnumHandle0(Session, &Template, &Id);
@@ -408,6 +480,8 @@ WfpCursorControl(HANDLE Session, ULONG Code, PVOID Buffer, ULONG InputLength,
     Id = (HANDLE)(ULONG_PTR)Cursor.Id;
     if (!Id || (UINT64)(ULONG_PTR)Id != Cursor.Id)
         return STATUS_INVALID_HANDLE;
+    if (Code == IOCTL_WFP_ENUM_CLOSE && Callouts)
+        return FwpmCalloutDestroyEnumHandle0(Session, Id);
     if (Code == IOCTL_WFP_ENUM_CLOSE)
         return Providers ? FwpmProviderDestroyEnumHandle0(Session, Id) :
                            FwpmSubLayerDestroyEnumHandle0(Session, Id);
@@ -415,7 +489,9 @@ WfpCursorControl(HANDLE Session, ULONG Code, PVOID Buffer, ULONG InputLength,
         return STATUS_INVALID_PARAMETER;
     if (OutputLength < sizeof(*Page) + Cursor.Requested * WFP_QUERY_MAX_BYTES)
         return STATUS_BUFFER_TOO_SMALL;
-    if (Providers)
+    if (Callouts)
+        Status = FwpmCalloutEnum0(Session, Id, Cursor.Requested, (FWPM_CALLOUT0 ***)&Entries, &Count);
+    else if (Providers)
         Status = FwpmProviderEnum0(Session, Id, Cursor.Requested, (FWPM_PROVIDER0 ***)&Entries, &Count);
     else
         Status = FwpmSubLayerEnum0(Session, Id, Cursor.Requested, (FWPM_SUBLAYER0 ***)&Entries, &Count);
@@ -426,7 +502,9 @@ WfpCursorControl(HANDLE Session, ULONG Code, PVOID Buffer, ULONG InputLength,
     for (Index = 0; Index < Count; Index++)
     {
         ULONG_PTR Aligned;
-        Status = WfpPackObject(Providers ? Entries[Index] : NULL, Providers ? NULL : Entries[Index],
+        Status = WfpPackObject(Providers ? Entries[Index] : NULL,
+                               Providers || Callouts ? NULL : Entries[Index],
+                               Callouts ? Entries[Index] : NULL,
                                (PWFP_IOCTL_QUERY_RESULT)((PUCHAR)Buffer + Used),
                                WFP_QUERY_MAX_BYTES, &Length);
         if (!NT_SUCCESS(Status))
@@ -645,6 +723,10 @@ WfpDeviceControl(
         case IOCTL_WFP_ENUM_NEXT:
         case IOCTL_WFP_ENUM_CLOSE:
             return WfpCursorControl(File->Session, ControlCode, Buffer, InputLength, OutputLength, Information);
+
+        case IOCTL_WFP_CALLOUT_GET_KEY:
+        case IOCTL_WFP_CALLOUT_GET_ID:
+            return WfpQueryCallout(File->Session, ControlCode, Buffer, InputLength, OutputLength, Information);
 
         case IOCTL_WFP_PROVIDER_GET_KEY:
         case IOCTL_WFP_SUBLAYER_GET_KEY:

@@ -280,6 +280,7 @@ typedef union _WFP_QUERY_OBJECT
 {
     FWPM_PROVIDER0 Provider;
     FWPM_SUBLAYER0 SubLayer;
+    FWPM_CALLOUT0 Callout;
 } WFP_QUERY_OBJECT;
 
 static DWORD
@@ -288,7 +289,8 @@ WfpDecodeObject(DWORD Code, PWFP_IOCTL_QUERY_RESULT Result, ULONG_PTR Returned,
 {
     FWP_BYTE_BLOB *Data;
     PWSTR Strings[3] = {NULL};
-    DWORD Index, Used = sizeof(*Result);
+    BOOL Callout = Code == IOCTL_WFP_CALLOUT_GET_KEY || Code == IOCTL_WFP_CALLOUT_GET_ID;
+    DWORD Index, Used = Callout ? sizeof(WFP_IOCTL_CALLOUT_RESULT) : sizeof(*Result);
 
     if (Returned < Used || Returned > WFP_QUERY_MAX_BYTES || Result->HasProvider > 1)
         return ERROR_INVALID_DATA;
@@ -307,7 +309,20 @@ WfpDecodeObject(DWORD Code, PWFP_IOCTL_QUERY_RESULT Result, ULONG_PTR Returned,
     if (Result->DataBytes != Returned - Used)
         return ERROR_INVALID_DATA;
 
-    if (Code == IOCTL_WFP_PROVIDER_GET_KEY)
+    if (Callout)
+    {
+        WFP_IOCTL_CALLOUT_RESULT *Wire = (WFP_IOCTL_CALLOUT_RESULT *)Result;
+        Object->Callout.calloutKey = Result->Key;
+        Object->Callout.flags = Result->Flags;
+        Object->Callout.displayData.name = Strings[0];
+        Object->Callout.displayData.description = Strings[1];
+        Object->Callout.applicableLayer = Wire->Layer;
+        Object->Callout.calloutId = Wire->Id;
+        if (Result->HasProvider)
+            Object->Callout.providerKey = &Result->ProviderKey;
+        Data = &Object->Callout.providerData;
+    }
+    else if (Code == IOCTL_WFP_PROVIDER_GET_KEY)
     {
         Object->Provider.providerKey = Result->Key;
         Object->Provider.flags = Result->Flags;
@@ -334,7 +349,7 @@ WfpDecodeObject(DWORD Code, PWFP_IOCTL_QUERY_RESULT Result, ULONG_PTR Returned,
 }
 
 static DWORD
-WfpQueryObject(HANDLE Engine, DWORD Code, const GUID *Key, void **Output)
+WfpQueryObject(HANDLE Engine, DWORD Code, const void *Key, void **Output)
 {
     WFP_QUERY_OBJECT *Object;
     PWFP_IOCTL_QUERY_RESULT Result;
@@ -350,10 +365,14 @@ WfpQueryObject(HANDLE Engine, DWORD Code, const GUID *Key, void **Output)
     if (!Object)
         return ERROR_NOT_ENOUGH_MEMORY;
     Result = (PWFP_IOCTL_QUERY_RESULT)(Object + 1);
-    Error = WfpControlWithSize(Engine, Code, (void *)Key, sizeof(*Key), Result, WFP_QUERY_MAX_BYTES, &Returned);
+    Error = WfpControlWithSize(Engine, Code, (void *)Key,
+                               Code == IOCTL_WFP_CALLOUT_GET_ID ? sizeof(UINT32) : sizeof(GUID),
+                               Result, WFP_QUERY_MAX_BYTES, &Returned);
     if (!Error)
         Error = WfpDecodeObject(Code, Result, Returned, Object);
-    if (!Error && !InlineIsEqualGUID(Key, &Result->Key))
+    if (!Error && (Code == IOCTL_WFP_CALLOUT_GET_ID ?
+                   Object->Callout.calloutId != *(const UINT32 *)Key :
+                   !InlineIsEqualGUID((const GUID *)Key, &Result->Key)))
         Error = ERROR_INVALID_DATA;
     if (!Error)
         *Output = Object;
@@ -363,9 +382,9 @@ WfpQueryObject(HANDLE Engine, DWORD Code, const GUID *Key, void **Output)
 }
 
 static DWORD
-WfpOpenCursor(HANDLE Engine, DWORD Kind, const GUID *Provider, HANDLE *Handle)
+WfpOpenCursor(HANDLE Engine, DWORD Kind, const GUID *Provider, const GUID *Layer, HANDLE *Handle)
 {
-    WFP_IOCTL_CURSOR Cursor = {0};
+    WFP_IOCTL_CALLOUT_OPEN Open = {0};
     UINT64 Id = 0;
     ULONG_PTR Returned;
     DWORD Error;
@@ -373,13 +392,16 @@ WfpOpenCursor(HANDLE Engine, DWORD Kind, const GUID *Provider, HANDLE *Handle)
     if (!Handle)
         return ERROR_INVALID_PARAMETER;
     *Handle = NULL;
-    Cursor.Kind = Kind;
+    Open.Cursor.Kind = Kind;
     if (Provider)
     {
-        Cursor.HasProvider = TRUE;
-        Cursor.Provider = *Provider;
+        Open.Cursor.HasProvider = TRUE;
+        Open.Cursor.Provider = *Provider;
     }
-    Error = WfpControlWithSize(Engine, IOCTL_WFP_ENUM_OPEN, &Cursor, sizeof(Cursor),
+    if (Layer)
+        Open.Layer = *Layer;
+    Error = WfpControlWithSize(Engine, IOCTL_WFP_ENUM_OPEN, &Open,
+                               Kind == IOCTL_WFP_CALLOUT_GET_KEY ? sizeof(Open) : sizeof(Open.Cursor),
                                &Id, sizeof(Id), &Returned);
     if (Error)
         return Error;
@@ -532,7 +554,7 @@ DWORD WINAPI
 FwpmProviderCreateEnumHandle0(HANDLE Engine, const FWPM_PROVIDER_ENUM_TEMPLATE0 *Template, HANDLE *Handle)
 {
     UNREFERENCED_PARAMETER(Template);
-    return WfpOpenCursor(Engine, IOCTL_WFP_PROVIDER_GET_KEY, NULL, Handle);
+    return WfpOpenCursor(Engine, IOCTL_WFP_PROVIDER_GET_KEY, NULL, NULL, Handle);
 }
 
 DWORD WINAPI
@@ -551,7 +573,7 @@ FwpmProviderEnum0(HANDLE Engine, HANDLE Handle, UINT32 Requested,
 DWORD WINAPI
 FwpmSubLayerCreateEnumHandle0(HANDLE Engine, const FWPM_SUBLAYER_ENUM_TEMPLATE0 *Template, HANDLE *Handle)
 {
-    return WfpOpenCursor(Engine, IOCTL_WFP_SUBLAYER_GET_KEY, Template ? Template->providerKey : NULL, Handle);
+    return WfpOpenCursor(Engine, IOCTL_WFP_SUBLAYER_GET_KEY, Template ? Template->providerKey : NULL, NULL, Handle);
 }
 
 DWORD WINAPI
@@ -585,6 +607,37 @@ FwpmSubLayerGetByKey0(
     _Outptr_ FWPM_SUBLAYER0 **subLayer)
 {
     return WfpQueryObject(engineHandle, IOCTL_WFP_SUBLAYER_GET_KEY, key, (void **)subLayer);
+}
+
+DWORD WINAPI
+FwpmCalloutGetByKey0(HANDLE Engine, const GUID *Key, FWPM_CALLOUT0 **Callout)
+{
+    return WfpQueryObject(Engine, IOCTL_WFP_CALLOUT_GET_KEY, Key, (void **)Callout);
+}
+
+DWORD WINAPI
+FwpmCalloutGetById0(HANDLE Engine, UINT32 Id, FWPM_CALLOUT0 **Callout)
+{
+    return WfpQueryObject(Engine, IOCTL_WFP_CALLOUT_GET_ID, &Id, (void **)Callout);
+}
+
+DWORD WINAPI
+FwpmCalloutCreateEnumHandle0(HANDLE Engine, const FWPM_CALLOUT_ENUM_TEMPLATE0 *Template, HANDLE *Handle)
+{
+    return WfpOpenCursor(Engine, IOCTL_WFP_CALLOUT_GET_KEY, Template ? Template->providerKey : NULL,
+                         Template ? &Template->layerKey : NULL, Handle);
+}
+
+DWORD WINAPI
+FwpmCalloutDestroyEnumHandle0(HANDLE Engine, HANDLE Handle)
+{
+    return WfpCloseCursor(Engine, IOCTL_WFP_CALLOUT_GET_KEY, Handle);
+}
+
+DWORD WINAPI
+FwpmCalloutEnum0(HANDLE Engine, HANDLE Handle, UINT32 Requested, FWPM_CALLOUT0 ***Entries, UINT32 *Count)
+{
+    return WfpNextObjects(Engine, IOCTL_WFP_CALLOUT_GET_KEY, Handle, Requested, (void ***)Entries, Count);
 }
 
 DWORD

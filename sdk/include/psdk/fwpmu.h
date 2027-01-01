@@ -138,6 +138,12 @@ FwpmSubLayerGetByKey0(
     _In_ const GUID *key,
     _Outptr_ FWPM_SUBLAYER0 **subLayer);
 
+DWORD WINAPI FwpmCalloutCreateEnumHandle0(HANDLE, const FWPM_CALLOUT_ENUM_TEMPLATE0 *, HANDLE *);
+DWORD WINAPI FwpmCalloutDestroyEnumHandle0(HANDLE, HANDLE);
+DWORD WINAPI FwpmCalloutEnum0(HANDLE, HANDLE, UINT32, FWPM_CALLOUT0 ***, UINT32 *);
+DWORD WINAPI FwpmCalloutGetByKey0(HANDLE, const GUID *, FWPM_CALLOUT0 **);
+DWORD WINAPI FwpmCalloutGetById0(HANDLE, UINT32, FWPM_CALLOUT0 **);
+
 DWORD
 WINAPI
 FwpmCalloutAdd0(

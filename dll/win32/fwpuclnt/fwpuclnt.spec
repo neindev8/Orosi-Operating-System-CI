@@ -1,11 +1,11 @@
 @ stdcall FwpmCalloutAdd0(ptr ptr ptr ptr)
-@ stub FwpmCalloutCreateEnumHandle0
+@ stdcall FwpmCalloutCreateEnumHandle0(ptr ptr ptr)
 @ stdcall FwpmCalloutDeleteById0(ptr long)
 @ stdcall FwpmCalloutDeleteByKey0(ptr ptr)
-@ stub FwpmCalloutDestroyEnumHandle0
-@ stub FwpmCalloutEnum0
-@ stub FwpmCalloutGetById0
-@ stub FwpmCalloutGetByKey0
+@ stdcall FwpmCalloutDestroyEnumHandle0(ptr ptr)
+@ stdcall FwpmCalloutEnum0(ptr ptr long ptr ptr)
+@ stdcall FwpmCalloutGetById0(ptr long ptr)
+@ stdcall FwpmCalloutGetByKey0(ptr ptr ptr)
 @ stub FwpmCalloutGetSecurityInfoByKey0
 @ stub FwpmCalloutSetSecurityInfoByKey0
 @ stub FwpmCalloutSubscribeChanges0
