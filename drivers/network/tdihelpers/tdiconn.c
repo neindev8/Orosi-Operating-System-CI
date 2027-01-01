@@ -238,11 +238,22 @@ TdiBuildConnectionInfoInPlace
 ( PTDI_CONNECTION_INFORMATION ConnectionInfo,
   PTRANSPORT_ADDRESS Address ) {
     NTSTATUS Status = STATUS_SUCCESS;
+    ULONG CopyLength;
 
     _SEH2_TRY {
+        /* Copy by the source address's own declared length rather than by the canonical size of
+         * its type. A variable-length address, such as a unix path shorter than the maximum, is
+         * smaller than that canonical size, and copying the canonical size would read past the
+         * end of Address. Clamped to the destination, because a source carrying two entries or a
+         * maximal path can be larger than it. TdiBuildNullConnectionInfoInPlace has already
+         * zeroed the destination, so whatever this leaves untouched stays zero. */
+        CopyLength = TaLengthOfTransportAddress( Address );
+        if (CopyLength > (ULONG)ConnectionInfo->RemoteAddressLength)
+            CopyLength = ConnectionInfo->RemoteAddressLength;
+
         RtlCopyMemory( ConnectionInfo->RemoteAddress,
                        Address,
-                       ConnectionInfo->RemoteAddressLength );
+                       CopyLength );
     } _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         Status = _SEH2_GetExceptionCode();
     } _SEH2_END;
