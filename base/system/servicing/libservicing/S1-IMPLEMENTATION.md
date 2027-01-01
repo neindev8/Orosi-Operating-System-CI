@@ -27,7 +27,7 @@ El arbol `TARGET\Orosi\Servicing` (store, ancla de confianza, journal, plan, bac
 - journal: linea no parseable solo si es la ultima y sin salto de linea; `journal\anchor.json` con `(seq, hash)` de la ultima entrada.
 
 ## 3. Verificacion ENFORCE (sin audit); la raiz de confianza es `manifest.sig`
-Decision de arquitectura (god, 2026-10-30): UN solo esquema de confianza. `manifest.sig` = RSA-2048 PKCS#1 v1.5 sobre SHA-256 de `manifest.json`, hecha en el host al construir el paquete con la clave DEV. Se verifica con `S1Rsa2048Sha256Verify` del `s1core` portable de Kevin (`base/system/servicing/pending/s1core.{c,h}`, importado tal cual desde su rama; sin dependencias), el MISMO codigo que usa el aplicador de arranque. libservicing solo extrae modulo y exponente del certificado DER fijado (lector DER propio). `plan.json` no se firma. El `.cat` es opcional y adicional (solo drivers).
+Decision de arquitectura (project decision, 2026-10-30): UN solo esquema de confianza. `manifest.sig` = RSA-2048 PKCS#1 v1.5 sobre SHA-256 de `manifest.json`, hecha en el host al construir el paquete con la clave DEV. Se verifica con `S1Rsa2048Sha256Verify` del `s1core` portable de Kevin (`base/system/servicing/pending/s1core.{c,h}`, importado tal cual desde su rama; sin dependencias), el MISMO codigo que usa el aplicador de arranque. libservicing solo extrae modulo y exponente del certificado DER fijado (lector DER propio). `plan.json` no se firma. El `.cat` es opcional y adicional (solo drivers).
 
 En este orden; el primer fallo corta y no escribe nada en el target:
 1. `manifest.json`: esquema v1, ids `[A-Za-z0-9._-]` sin nombres de dispositivo ni `~`, hashes SHA-256, sin destinos duplicados, <= 4096 items -> `LN_E_MANIFEST_INVALID`.

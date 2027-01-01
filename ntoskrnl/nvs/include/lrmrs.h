@@ -115,7 +115,7 @@ DECLSPEC_NORETURN VOID LrmRsFatalStop(ULONG Reason, const UCHAR *File, SIZE_T Fi
 /* Set TRUE (InterlockedExchange8) by LrmRsFatalStop before KeBugCheckEx. Once set, the ntspecial.c
  * special-pool wrappers FAIL the allocation (caller falls back to the normal pool) and IGNORE frees -
  * no allocator runs on the Rust region again, so the bug check's own machinery never re-takes a lock
- * the panicking thread may hold (Dwight review P3; god 2026-11-14). Volatile: acquire-ordered reads on
+ * the panicking thread may hold (review P3, 2026-11-14). Volatile: acquire-ordered reads on
  * x86/x64, so a CPU already inside a wrapper observes it. */
 extern BOOLEAN volatile LrmRsPanicked;
 

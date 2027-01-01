@@ -29,5 +29,5 @@ disabled until its backend call is checked on an image. No page claims more than
 
 ## Order and gating
 1. Screensaver page. 2. Pointer page. 3. Theme page, accent only if proven.
-Each step: backend call, capability flag, page enabled by the flag, lab check by pam-mu3j9l86, then bundle.
+Each step: backend call, capability flag, page enabled by the flag, lab check, then bundle.
 Needs `LDISP_CAP_*`-style flags per area (`LTHEME_CAP_*` etc.) so the UI never offers what is not there.

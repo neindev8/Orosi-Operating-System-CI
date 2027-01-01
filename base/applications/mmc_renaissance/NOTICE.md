@@ -1,6 +1,6 @@
 # Management Renaissance (native management console)
 
-- **Origin:** the Codex delivery "Management Renaissance", handed to MSPC on 2026-12-06 (release zip sha256 6bf7f401c27c66562a743b2af2652081af397b35303986c9f764b211abef55e).
+- **Origin:** the delivered sources "Management Renaissance", handed over on 2026-12-06 (release zip sha256 6bf7f401c27c66562a743b2af2652081af397b35303986c9f764b211abef55e).
 - **Imported:** `src/`, `resources/` and `tests/providers.cpp`, `tests/window.cpp`, `tests/compatibility.cpp`. These are new code under GPL-3.0-or-later (see COPYING); Orosi changes are listed under Status.
 - **Not imported:** `src/mfc42_context.cpp` and the delivery's MFC42/WDK build path, which needs Microsoft WDK headers and an import library (owner decision 2026-12-07: never in the Orosi tree, CI or packages). `OROSI_MFC42_ADAPTER` is OFF and configure refuses ON; `.gitignore` keeps the delivery's private `build/`, `mfc42/`, `WDK/` and `.iso` inputs out.
 - **No `services.exe` alias:** in Orosi `services.exe` is the Service Control Manager. The Services console is reached through `services.msc` and `servman.exe`; no module, launcher or image entry uses the name `services.exe`.

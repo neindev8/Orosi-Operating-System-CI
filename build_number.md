@@ -36,7 +36,7 @@ Every cut records four git boundaries:
 3. the commit boundary captured when the owner orders the next cut;
 4. the final validated commit that is published as the new integration.
 
-When the owner says "Cut integration N", god consolidates every relevant commit accumulated since boundary 1, resolves the integration issues, validates the result and publishes it only after the owner's approval.
+When the owner says "Cut integration N", the integration lead consolidates every relevant commit accumulated since boundary 1, resolves the integration issues, validates the result and publishes it only after the owner's approval.
 
 | Cut | 1. Previous published cut | 2. Accumulated since | 3. Boundary at the order (2026-11-08) | 4. Validated and published |
 |---|---|---|---|---|

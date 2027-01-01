@@ -70,4 +70,4 @@ TRADEMARK-OROSI.md next to it.
 502.ico
 
 Slots 25 (IDI_SETUPAPI_NEEDSNAME1) and 41 (IDI_SETUPAPI_BLANK) have no
-approved Orosi artwork in MSPC-RECURSOS-PROPIOS.tsv and are not compiled.
+approved Orosi artwork in the project resource list and are not compiled.

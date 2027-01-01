@@ -1,4 +1,4 @@
-# MSPC handover
+# Handover
 
 Implemented a standalone Windows collection with five playable engines, a GDI+ front end and replaceable original artwork. The independent engine target contains the rules, portable deal shuffle, legal-move enumeration, serializer and bounded finish planner. The presentation owns input, interpolation, resource loading and atomic profile updates. Classic Orosi Solitaire and Spider remain in the source inventory.
 
@@ -12,7 +12,7 @@ The two evidence screenshots show the actual home screen and Klondike window on 
 
 ## Deliverables
 
-bin/amd64 and bin/x86 contain portable applications and their resources. The qualification subdirectories contain matching native test tools. The package includes CMake targets, C++ sources, tests, all 120 asset files, the optional artwork generator and the release packaging script. See INTEGRATION.md for MSPC integration and ASSET-MAP.md for replacement contracts.
+bin/amd64 and bin/x86 contain portable applications and their resources. The qualification subdirectories contain matching native test tools. The package includes CMake targets, C++ sources, tests, all 120 asset files, the optional artwork generator and the release packaging script. See INTEGRATION.md for integration and ASSET-MAP.md for replacement contracts.
 
 
 ## Rendering performance
@@ -30,7 +30,7 @@ Inventoried 48,536 files, checked 272 source hashes and integrated 128 cleared c
 
 Added numbered deals, restart, durable redo, ranked hints, safe promotions, streaks, fewest-move records and optional victory effects. Existing daily seeds and game rules remain compatible. New rule tests exercise hint legality and sequential safe promotions across 180 deals. Profile tests cover migration, branch invalidation and redo after reloading. Desktop tests exercise the five game entries, undo, completion, drag and crash recovery on real Windows.
 
-Integrated original pickup, placement, flip, deal, invalid-move, foundation-move, undo and victory recordings supplied in Sounds/, with redistribution authorized for Orosi and MSPC. Three synthesized cues (hint, achievement and interface) complete the eleven-event set. The installed PCM samples match their source frame ranges. The audio worker owns decoding, XAudio2 and voice lifetime. Per-group enablement, master gain and mute persist between sessions.
+Integrated original pickup, placement, flip, deal, invalid-move, foundation-move, undo and victory recordings supplied in Sounds/, with redistribution authorized for Orosi. Three synthesized cues (hint, achievement and interface) complete the eleven-event set. The installed PCM samples match their source frame ranges. The audio worker owns decoding, XAudio2 and voice lifetime. Per-group enablement, master gain and mute persist between sessions.
 
 The benchmark verifies actual native selectors, cancellation, seed zero, four legal drops and five statistics rows. It waits for each published deck generation before measuring the next switch. See evidence/*-experience.txt, evidence/*-selection-current.txt and evidence/sound-assets.txt for raw measurements. The standalone daily benchmark matches the earlier selection procedure. The extended benchmark also measures fresh-process startup, deal activation, release to first board paint, animation and audio dispatch, durable save and process memory. Results use a warm Windows filesystem cache and include desktop scheduling.
 

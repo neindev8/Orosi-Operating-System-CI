@@ -1,5 +1,5 @@
 # OrosiUpdateSvc: the SYSTEM-only online servicing broker for TIL operations, and the one writer of
-# the in-box trusted image list rows at start (til-inbox.inf; god decision 2026-12-07, option A).
+# the in-box trusted image list rows at start (til-inbox.inf; project decision 2026-12-07, option A).
 
 include_directories(${REACTOS_SOURCE_DIR}/base/system/servicing/libservicing)
 

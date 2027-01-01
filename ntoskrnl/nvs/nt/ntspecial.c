@@ -221,7 +221,7 @@ MmAllocateSpecialPool(
      * so the caller falls back to the normal pool. The C oracle must NOT serve it - it has no record of
      * the Rust-issued slots on this region (double hand-out / corrupt free / nested 0xC1), and it would
      * re-take a lock the panicking thread may still hold. LrmRsPanicked is volatile (acquire-ordered on
-     * x86/x64), set with InterlockedExchange8 before the bug check (Dwight review P3; god 2026-11-14). */
+     * x86/x64), set with InterlockedExchange8 before the bug check (review P3, 2026-11-14). */
     if (LrmRsPanicked)
         return NULL;
 

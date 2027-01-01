@@ -74,7 +74,7 @@ static const GUID LNRSPOC_DEVCLASS_GUID =
  * which deliberately panics in Rust and must stop the machine with LEEWAY_RUST_PANIC (0x4C524D00,
  * P1=0x01). Input: one ULONG mode - 0 = PASSIVE/no lock; 1 = at DISPATCH_LEVEL; 2 = holding the REAL
  * special-pool region lock; 3 = region lock + a concurrent special-pool workload on another CPU (SMP2);
- * 4 = holding a driver spin lock at DISPATCH (extra). Modes 2/3 are the exact lock-held cases (god A);
+ * 4 = holding a driver spin lock at DISPATCH (extra). Modes 2/3 are the exact lock-held cases (decision A);
  * run every mode on SMP1 and SMP2. Returns STATUS_NOT_SUPPORTED on any other kernel. NEVER returns on
  * a force-panic kernel. Disposable VM only; FILE_WRITE_ACCESS. */
 #define IOCTL_LNRSPOC_LRM_FORCEPANIC \

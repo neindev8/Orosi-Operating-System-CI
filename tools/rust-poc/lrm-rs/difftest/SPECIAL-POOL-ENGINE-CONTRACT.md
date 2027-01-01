@@ -84,7 +84,7 @@ stages the crate out (`run-lrm-diff.sh`). `special.c` is compiled unmodified by 
 `include/{poolspecial.h,poolenv.h}` + `special/special.c` so its relative includes resolve to the
 host `poolenv.h` stand-in. `difftest/dw/` vendors Dwight's recovered `special.c`+`poolspecial.h`
 (provenance: feat/special-pool a42b006aab7) and `dw/nt/ntspecial.c` (provenance: feat/special-pool
-3feb1c4f6a2, god-dropped) for the local run; CI uses the real files. The full-stack stub headers
+3feb1c4f6a2, dropped) for the local run; CI uses the real files. The full-stack stub headers
 (`stub/nvs/nt/mint.h`, `stub/nvs/pool/ex/expool.h`) are our minimal faithful stand-ins that
 reproduce only what `ntspecial.c` uses (`ExpPoolHeapFromType` + the `EX_POOL_*` macros verbatim),
 since the real `mint.h`/`expool.h` pull in the whole MM tree and cannot build on the host.

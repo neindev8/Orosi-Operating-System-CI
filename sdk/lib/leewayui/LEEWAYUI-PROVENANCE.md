@@ -45,7 +45,7 @@ Audit trail for the clean-room LeewayUI ribbon (OWNER DECISION 2026-11-08, `RIBB
 - Licence: LGPL-3.0+ (documentation)
 - IP clearance: design/prototype only; distribution clearance NOT assumed (design §8).
 
-### 2026-11-08 — RIBBON-DECISIONS.md (god, recorded here for the trail)
+### 2026-11-08 — RIBBON-DECISIONS.md (project decision, recorded here for the trail)
 - Type: doc (decision record)
 - Change: OWNER DECISION 2026-11-08 — continue independent clean-room native ribbon; Aureline identity; Win32/ATL/comctl32/uxtheme; milestones F0/F1/F2; one authorized VM behind a proof-of-work gate.
 - Sources consulted: the research doc above.

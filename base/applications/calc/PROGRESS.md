@@ -1,4 +1,4 @@
-# MSPC handoff status
+# Handoff status
 
 ## Delivered on 2026-12-06
 
@@ -26,7 +26,7 @@ Reran the GUI suite against each installed executable with PATH restricted to Wi
 | x64-ieee | 14,992 KiB | 8893863523a54dcc43c55e6535bbcc53886c51e2b6b163c2141d1f80d078b2cb |
 | x86-ieee | 13,508 KiB | 1481556b3973f5912f7c300bf81c6991c7d83f8683292e2895dead63f7999035 |
 
-Memory observations are individual GUI test runs. Physical older hardware, manual assistive-technology listening and end-to-end installation into the MSPC product image remain outside this host's verification.
+Memory observations are individual GUI test runs. Physical older hardware, manual assistive-technology listening and end-to-end installation into the product image remain outside this host's verification.
 
 ## Windows 11 layout revision
 

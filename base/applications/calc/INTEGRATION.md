@@ -1,4 +1,4 @@
-# MSPC integration
+# Integration
 
 ## Release layout
 
@@ -60,4 +60,4 @@ The source package includes the matching MSYS2 GMP and MPFR source archives with
 
 ## Acceptance scope
 
-The test matrix and limits are recorded in FEATURE-PARITY.md and PROGRESS.md. MSPC can repeat the tests on the target image before replacing its staged calculator. The supplied artifacts target Windows desktop APIs. Source integration into a non-Windows SDK environment requires running that environment's own compiler and runtime acceptance.
+The test matrix and limits are recorded in FEATURE-PARITY.md and PROGRESS.md. The project can repeat the tests on the target image before replacing its staged calculator. The supplied artifacts target Windows desktop APIs. Source integration into a non-Windows SDK environment requires running that environment's own compiler and runtime acceptance.

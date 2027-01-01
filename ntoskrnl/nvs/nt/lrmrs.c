@@ -306,7 +306,7 @@ LrmRsSelfTest(PULONG Detail)
  * Set before the panic bug check; the ntspecial.c special-pool wrappers read it and, once set, fail
  * the allocation (caller falls back to the normal pool) and ignore frees - no allocator runs on the
  * Rust region again, so the bug check's own machinery never re-takes a lock the panicking thread may
- * hold (Dwight review P3; god 2026-11-14). Written with InterlockedExchange8 and declared volatile so
+ * hold (review P3, 2026-11-14). Written with InterlockedExchange8 and declared volatile so
  * a CPU already inside a wrapper observes it with acquire ordering (acquire on x86/x64).
  */
 BOOLEAN volatile LrmRsPanicked = FALSE;

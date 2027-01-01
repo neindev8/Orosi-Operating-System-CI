@@ -4,7 +4,7 @@ The source baseline is LeewayOpenSoftware/Orosi b778f36d01e1, base/applications/
 
 ## Artwork
 
-The wordmark belongs to Orosi / Leeway Open Software. Retain the owner's artwork and trademark attribution in distributions. The source is the MSPC winver/wv-cb9c0162ad7/bin-amd64/shell32.dll.mun reference artifact, SHA-256 b2769bc41ff7d484017841405c7b55010e723d71574d7a413d87a4a4bdb5998f. The handover uses only Orosi RT_BITMAP 135, a 522 × 96 premultiplied bitmap. Each bottom-up alpha sample is rounded to the nearest of 16 levels. Adjacent pixel pairs are run-length encoded using standard GDI BI_RLE4 scanlines. The resulting resources/orosi.rle SHA-256 is 47db5c2bf560da5afedc2519a5a246636a053eb4152bf2ebb1cc016f7c48f7f2. The unmodified asset hash can be verified against the packaged manifest. The light foreground is the source wordmark color, #008DE0. The palette changes with dark and high-contrast settings.
+The wordmark belongs to Orosi / Leeway Open Software. Retain the owner's artwork and trademark attribution in distributions. The source is the reference artifact shell32.dll.mun (winver build wv-cb9c0162ad7, amd64), SHA-256 b2769bc41ff7d484017841405c7b55010e723d71574d7a413d87a4a4bdb5998f. The handover uses only Orosi RT_BITMAP 135, a 522 × 96 premultiplied bitmap. Each bottom-up alpha sample is rounded to the nearest of 16 levels. Adjacent pixel pairs are run-length encoded using standard GDI BI_RLE4 scanlines. The resulting resources/orosi.rle SHA-256 is 47db5c2bf560da5afedc2519a5a246636a053eb4152bf2ebb1cc016f7c48f7f2. The unmodified asset hash can be verified against the packaged manifest. The light foreground is the source wordmark color, #008DE0. The palette changes with dark and high-contrast settings.
 
 ## Integration references
 

@@ -1,4 +1,4 @@
-# MSPC handover
+# Handover
 
 ## Build and deployment
 
