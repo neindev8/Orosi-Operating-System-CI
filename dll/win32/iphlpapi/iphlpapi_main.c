@@ -4830,8 +4830,20 @@ DWORD WINAPI SetIpNetEntry(PMIB_IPNETROW pArpEntry)
  */
 DWORD WINAPI SetIpStatistics(PMIB_IPSTATS pIpStats)
 {
+#ifdef __REACTOS__
+  /* Reporting success for a change that was never made is worse than saying it
+   * cannot be made: a caller that reads the value back sees the old one and has
+   * no way to know which of the two calls lied. The real path is the one
+   * GetIpStatisticsEx already reads - the NSI compartment row, whose rw section
+   * carries the forwarding flag and the default hop limit - and it needs a
+   * SetAll for that table in tcpip, which this does not have yet. */
+  FIXME("(pIpStats %p): not implemented\n", pIpStats);
+  if (!pIpStats) return ERROR_INVALID_PARAMETER;
+  return ERROR_NOT_SUPPORTED;
+#else
   FIXME("(pIpStats %p): stub\n", pIpStats);
   return 0;
+#endif
 }
 
 
@@ -4852,10 +4864,17 @@ DWORD WINAPI SetIpStatistics(PMIB_IPSTATS pIpStats)
  */
 DWORD WINAPI SetIpTTL(UINT nTTL)
 {
+#ifdef __REACTOS__
+  /* See SetIpStatistics above: the same row carries the default hop limit, and
+   * until tcpip can be written to, saying so is the honest answer. */
+  FIXME("(nTTL %d): not implemented\n", nTTL);
+  return ERROR_NOT_SUPPORTED;
+#else
   FIXME("(nTTL %d): stub\n", nTTL);
   /* could echo nTTL > /proc/net/sys/net/ipv4/ip_default_ttl, not sure I
      want to.  Could map EACCESS to ERROR_ACCESS_DENIED, I suppose */
   return 0;
+#endif
 }
 
 
