@@ -349,6 +349,35 @@ TestStream(
         goto done;
     }
     AcceptStatus = ListenDispatch->WskAccept(Listener, 0, NULL, NULL, NULL, NULL, AcceptIrp);
+    /* Before the real connect, ask this same socket to connect to an address of another family.
+     * It has to be refused - but the refusal happens after the connect has allocated its context
+     * and associated the address file, so a refusal that leaves by the wrong path strands the
+     * association on the socket. Nothing here would notice that; the connect below would, by
+     * failing for a reason that has nothing to do with its caller. So this pair of assertions is
+     * one question, not two: refuse it, and still be usable afterwards. */
+    {
+        SOCKADDR_IN6 WrongFamily;
+        KEVENT WrongEvent;
+        PIRP WrongIrp;
+        NTSTATUS WrongStatus;
+
+        RtlZeroMemory(&WrongFamily, sizeof(WrongFamily));
+        WrongFamily.sin6_family = AF_INET6;
+        WrongFamily.sin6_flowinfo = RtlUlongByteSwap(0x7f000001);
+
+        WrongIrp = NewIrp(&WrongEvent);
+        if (WrongIrp != NULL)
+        {
+            WrongStatus = ClientDispatch->WskConnect(Client, (PSOCKADDR)&WrongFamily, 0, WrongIrp);
+            WrongStatus = WaitIrp("WskConnect of an AF_INET6 address", WrongIrp, &WrongEvent,
+                                  WrongStatus, NULL);
+            IoFreeIrp(WrongIrp);
+            ok(WrongStatus == STATUS_INVALID_PARAMETER,
+               "connecting to an AF_INET6 address on an AF_INET socket was answered 0x%08lx\n",
+               WrongStatus);
+        }
+    }
+
     ConnectStatus = ClientDispatch->WskConnect(Client, (PSOCKADDR)&ListenAddress, 0, ConnectIrp);
     ConnectStatus = WaitIrp("WskConnect", ConnectIrp, &ConnectEvent, ConnectStatus, NULL);
     ok_eq_hex(ConnectStatus, STATUS_SUCCESS);
