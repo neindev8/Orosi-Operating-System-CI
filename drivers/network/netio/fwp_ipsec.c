@@ -79,17 +79,6 @@ FwpmBfeStateUnsubscribeChanges0(
 
 NTSTATUS
 NTAPI
-FwpmProviderContextDeleteById0(
-    _In_ HANDLE EngineHandle,
-    _In_ UINT64 Id)
-{
-    UNREFERENCED_PARAMETER(EngineHandle);
-    UNREFERENCED_PARAMETER(Id);
-    return STATUS_SUCCESS;
-}
-
-NTSTATUS
-NTAPI
 FwpsVirtualIfTunnelInfoSet0(
     _Inout_ PVOID NetBufferList,
     _In_ CONST VOID *VirtualIfTunnelInfo)

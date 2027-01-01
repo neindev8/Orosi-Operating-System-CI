@@ -76,6 +76,7 @@
 @ stdcall FwpmSubLayerAdd0(ptr ptr ptr)
 @ stdcall FwpmProviderContextAdd3(ptr ptr ptr ptr)
 @ stdcall FwpmProviderContextDeleteById0(ptr int64)
+@ stdcall FwpmProviderContextGetById0(ptr int64 ptr)
 @ stdcall FwpmSubLayerDeleteByKey0(ptr ptr)
 @ stdcall FwpmSubLayerGetByKey0(ptr ptr ptr)
 @ stdcall FwpmSubLayerCreateEnumHandle0(ptr ptr ptr)

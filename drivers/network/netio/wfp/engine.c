@@ -249,6 +249,29 @@ WfpFindProviderContextLocked(
 }
 
 static
+PWFP_PROVIDER_CONTEXT
+WfpFindProviderContextByIdLocked(
+    _In_ UINT64 Id)
+{
+    PWFP_PROVIDER_CONTEXT Context;
+    PLIST_ENTRY Entry;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+
+    /* A context waiting to be deleted is already gone as far as a reader is concerned, so a
+     * second delete of the same id fails instead of reporting success twice. */
+    for (Entry = WfpProviderContexts.Flink; Entry != &WfpProviderContexts; Entry = Entry->Flink)
+    {
+        Context = CONTAINING_RECORD(Entry, WFP_PROVIDER_CONTEXT, Link);
+        if ((Context->Id == Id) && !(Context->State & WFP_STATE_DELETE_PENDING))
+        {
+            return Context;
+        }
+    }
+    return NULL;
+}
+
+static
 PWFP_SUBLAYER
 WfpFindSubLayerLocked(
     _In_ const GUID *Key)
@@ -1184,6 +1207,131 @@ WfpMgmtOut(
         RtlCopyMemory(Next, Mgmt->ProviderData.data, Mgmt->ProviderData.size);
     }
     *Cursor = Start + WfpMgmtOutSize(Mgmt);
+}
+
+static
+SIZE_T
+WfpProviderContextOutSize(
+    _In_ const WFP_PROVIDER_CONTEXT *Context)
+{
+    /* the structure, the management fields behind it, then the blob descriptor and its bytes */
+    return ALIGN_UP_BY(sizeof(FWPM_PROVIDER_CONTEXT0), sizeof(UINT64)) +
+           WfpMgmtOutSize(Context->Mgmt) +
+           ALIGN_UP_BY(sizeof(FWP_BYTE_BLOB), sizeof(UINT64)) +
+           ALIGN_UP_BY(Context->DataBytes, sizeof(UINT64));
+}
+
+static
+VOID
+WfpProviderContextOut(
+    _In_ const WFP_PROVIDER_CONTEXT *Context,
+    _Out_ FWPM_PROVIDER_CONTEXT0 *Out)
+{
+    FWP_BYTE_BLOB *Blob;
+    PUCHAR Cursor;
+
+    RtlZeroMemory(Out, sizeof(*Out));
+    Out->providerContextKey = Context->Key;
+    Out->type = Context->Type;
+    Out->providerContextId = Context->Id;
+    Cursor = (PUCHAR)Out + ALIGN_UP_BY(sizeof(FWPM_PROVIDER_CONTEXT0), sizeof(UINT64));
+    WfpMgmtOut(Context->Mgmt, &Out->displayData, &Out->providerKey, &Out->providerData, &Cursor);
+
+    /* The blob the caller reads is a descriptor plus the bytes, both inside the one allocation
+     * the caller frees with FwpmFreeMemory0, so the data cannot outlive the structure. */
+    Blob = (FWP_BYTE_BLOB *)Cursor;
+    Cursor += ALIGN_UP_BY(sizeof(FWP_BYTE_BLOB), sizeof(UINT64));
+    Blob->size = Context->DataBytes;
+    Blob->data = (Context->DataBytes != 0) ? Cursor : NULL;
+    if (Context->DataBytes != 0)
+    {
+        RtlCopyMemory(Cursor, Context->Data, Context->DataBytes);
+    }
+    Out->dataBuffer = Blob;
+}
+
+NTSTATUS
+NTAPI
+FwpmProviderContextGetById0(
+    _In_ HANDLE engineHandle,
+    _In_ UINT64 id,
+    _Outptr_ FWPM_PROVIDER_CONTEXT0 **providerContext)
+{
+    PWFP_PROVIDER_CONTEXT Context;
+    FWPM_PROVIDER_CONTEXT0 *Copy = NULL;
+    NTSTATUS Status = STATUS_SUCCESS;
+    KIRQL OldIrql;
+
+    if (providerContext == NULL)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    /* The caller pointer is deliberately NOT cleared up front. Measured on Windows 11 26100: a
+     * read that fails leaves it exactly as the caller left it, so a caller that keeps its own
+     * sentinel there can still tell the call never wrote. */
+    WfpInitialize();
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    if (WfpFindSessionLocked(engineHandle) == NULL)
+    {
+        Status = STATUS_INVALID_HANDLE;
+    }
+    else if ((Context = WfpFindProviderContextByIdLocked(id)) == NULL)
+    {
+        Status = STATUS_FWP_PROVIDER_CONTEXT_NOT_FOUND;
+    }
+    else
+    {
+        Copy = ExAllocatePoolWithTag(NonPagedPoolNx, WfpProviderContextOutSize(Context), WFP_TAG);
+        if (Copy == NULL)
+        {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+        }
+        else
+        {
+            WfpProviderContextOut(Context, Copy);
+        }
+    }
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+
+    if (NT_SUCCESS(Status))
+    {
+        *providerContext = Copy;
+    }
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+FwpmProviderContextDeleteById0(
+    _In_ HANDLE engineHandle,
+    _In_ UINT64 id)
+{
+    PWFP_PROVIDER_CONTEXT Context;
+    PWFP_SESSION Session;
+    BOOLEAN Implicit;
+    NTSTATUS Status;
+    KIRQL OldIrql;
+
+    Status = WfpBeginOperation(engineHandle, &Session, &Implicit);
+    if (!NT_SUCCESS(Status))
+    {
+        return Status;
+    }
+
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    Context = WfpFindProviderContextByIdLocked(id);
+    if (Context == NULL)
+    {
+        Status = STATUS_FWP_PROVIDER_CONTEXT_NOT_FOUND;
+    }
+    else
+    {
+        Context->State |= WFP_STATE_DELETE_PENDING;
+    }
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+
+    return WfpEndOperation(Implicit, Status);
 }
 
 NTSTATUS
