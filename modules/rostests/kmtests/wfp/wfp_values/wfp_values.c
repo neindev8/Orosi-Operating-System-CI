@@ -104,6 +104,72 @@ RecordClassify(
     KeReleaseSpinLock(&LogLock, OldIrql);
 }
 
+/* The engine resolves a filter condition's field key to an index with the layer's own field
+   table, and a callout reads inFixedValues->incomingValue[] at the index the header gave the same
+   field. The two have to agree. A field missing from a layer's table is refused outright here, as
+   FwpmFilterAdd0 has no index to resolve the key to; a field missing from the middle is worse and
+   is not visible from this side, because every later field still resolves, just to the index of
+   its neighbour.
+
+   The conditions below are the ones a layer is least likely to be asked for and so the ones most
+   easily left out. They are checked at the layers that offer them on Windows 11 26100. The filter
+   is added inside a transaction that is then abandoned, so a condition that does resolve leaves
+   nothing behind in the engine. */
+static const struct
+{
+    const GUID *Layer;
+    const GUID *Condition;
+} FieldKeys[] =
+{
+    { &FWPM_LAYER_ALE_RESOURCE_ASSIGNMENT_V4, &FWPM_CONDITION_ALE_SIO_FIREWALL_SYSTEM_PORT },
+    { &FWPM_LAYER_ALE_AUTH_LISTEN_V4, &FWPM_CONDITION_ALE_SIO_FIREWALL_SYSTEM_PORT },
+    { &FWPM_LAYER_INBOUND_TRANSPORT_V4, &FWPM_CONDITION_CURRENT_PROFILE_ID },
+    { &FWPM_LAYER_OUTBOUND_TRANSPORT_V4, &FWPM_CONDITION_CURRENT_PROFILE_ID },
+};
+
+static
+VOID
+CheckFieldKeys(VOID)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(FieldKeys); Index++)
+    {
+        FWPM_FILTER_CONDITION0 Condition;
+        FWPM_FILTER0 Filter;
+        NTSTATUS Status;
+
+        Status = FwpmTransactionBegin0(EngineHandle, 0);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (!NT_SUCCESS(Status))
+        {
+            continue;
+        }
+
+        RtlZeroMemory(&Condition, sizeof(Condition));
+        Condition.fieldKey = *FieldKeys[Index].Condition;
+        Condition.matchType = FWP_MATCH_EQUAL;
+        Condition.conditionValue.type = FWP_UINT32;
+        Condition.conditionValue.uint32 = 1;
+
+        RtlZeroMemory(&Filter, sizeof(Filter));
+        Filter.layerKey = *FieldKeys[Index].Layer;
+        Filter.displayData.name = L"LiberNT WFP field key probe filter";
+        Filter.action.type = FWP_ACTION_BLOCK;
+        Filter.subLayerKey = VALUES_SUBLAYER;
+        Filter.weight.type = FWP_EMPTY;
+        Filter.numFilterConditions = 1;
+        Filter.filterCondition = &Condition;
+
+        Status = FwpmFilterAdd0(EngineHandle, &Filter, NULL, NULL);
+        ok(Status == STATUS_SUCCESS,
+           "condition %u is not a field of its layer: %lx, so a filter cannot ask for it\n",
+           Index, Status);
+
+        FwpmTransactionAbort0(EngineHandle);
+    }
+}
+
 static
 NTSTATUS
 NTAPI
@@ -210,6 +276,10 @@ TestTeardown(VOID)
     ArmedProcessId = 0;
     if (EngineHandle != NULL)
     {
+        /* Last, so that adding and abandoning a filter cannot disturb what the scenarios above
+           recorded. */
+        CheckFieldKeys();
+
         FwpmEngineClose0(EngineHandle);
         EngineHandle = NULL;
     }
