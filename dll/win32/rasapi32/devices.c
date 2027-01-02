@@ -95,7 +95,15 @@ EnumModems(void *Output, DWORD *Bytes, DWORD *Count, BOOL Ansi)
         }
         if (!(Status & DN_STARTED) || (Status & DN_HAS_PROBLEM))
             continue;
+        /* A modem whose name cannot be read is left out; the others are
+         * still listed */
         Error = ReadModemName(Set, &Device, Name);
+        if (Error == ERROR_DEVICENAME_TOO_LONG || Error == ERROR_INVALID_DATA ||
+            Error == ERROR_FILE_NOT_FOUND)
+        {
+            Error = ERROR_SUCCESS;
+            continue;
+        }
         if (Error)
             break;
         if (Found < Capacity && Ansi)
