@@ -972,6 +972,10 @@ IPsecSaContextCreate0(HANDLE Engine, const IPSEC_TRAFFIC0 *Traffic, UINT64 *Inbo
     if (!Id)
         return ERROR_INVALID_PARAMETER;
     *Id = 0;
+    /* The engine records only the outbound filter of a context and cannot
+     * name the inbound one; refuse rather than answer with no filter */
+    if (InboundFilterId)
+        return ERROR_NOT_SUPPORTED;
     if (!Traffic || !Traffic->ipsecFilterId)
         return ERROR_INVALID_PARAMETER;
     if (Traffic->trafficType != IPSEC_TRAFFIC_TYPE_TRANSPORT)
