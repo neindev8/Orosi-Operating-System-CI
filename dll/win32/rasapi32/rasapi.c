@@ -19,6 +19,8 @@
  */
 
 #include <stdarg.h>
+#include <string.h>
+#include <wchar.h>
 
 #include "windef.h"
 #include "winbase.h"
@@ -66,6 +68,36 @@ DWORD WINAPI RasDeleteSubEntryW(LPCWSTR lpszPhonebook, LPCWSTR lpszEntry, DWORD 
     return 0;
 }
 
+static DWORD CheckDialEntryA(LPCSTR Path, const RASDIALPARAMSA *Params)
+{
+    DWORD Error;
+    if (!Params)
+        return ERROR_INVALID_PARAMETER;
+    if (Params->dwSize != sizeof(*Params))
+        return ERROR_INVALID_SIZE;
+    if (!memchr(Params->szEntryName, 0, sizeof(Params->szEntryName)))
+        return ERROR_INVALID_NAME;
+    Error = RasValidateEntryNameA(Path, Params->szEntryName);
+    if (Error == ERROR_ALREADY_EXISTS)
+        return ERROR_SUCCESS;
+    return Error ? Error : ERROR_CANNOT_FIND_PHONEBOOK_ENTRY;
+}
+
+static DWORD CheckDialEntryW(LPCWSTR Path, const RASDIALPARAMSW *Params)
+{
+    DWORD Error;
+    if (!Params)
+        return ERROR_INVALID_PARAMETER;
+    if (Params->dwSize != sizeof(*Params))
+        return ERROR_INVALID_SIZE;
+    if (!wmemchr(Params->szEntryName, 0, RAS_MaxEntryName + 1))
+        return ERROR_INVALID_NAME;
+    Error = RasValidateEntryNameW(Path, Params->szEntryName);
+    if (Error == ERROR_ALREADY_EXISTS)
+        return ERROR_SUCCESS;
+    return Error ? Error : ERROR_CANNOT_FIND_PHONEBOOK_ENTRY;
+}
+
 DWORD WINAPI RasDialA(LPRASDIALEXTENSIONS lpRasDialExtensions, LPCSTR lpszPhonebook,
                       LPRASDIALPARAMSA lpRasDialParams, DWORD dwNotifierType,
                       LPVOID lpvNotifier, LPHRASCONN lphRasConn)
@@ -76,6 +108,12 @@ DWORD WINAPI RasDialA(LPRASDIALEXTENSIONS lpRasDialExtensions, LPCSTR lpszPhoneb
         return ERROR_INVALID_SIZE;
     if (*lphRasConn)
         return ERROR_INVALID_HANDLE;
+    if (lpRasDialParams->szEntryName[0])
+    {
+        DWORD Error = CheckDialEntryA(lpszPhonebook, lpRasDialParams);
+        if (Error)
+            return Error;
+    }
     return ERROR_DEVICE_DOES_NOT_EXIST;
 }
 
@@ -89,6 +127,12 @@ DWORD WINAPI RasDialW(LPRASDIALEXTENSIONS lpRasDialExtensions, LPCWSTR lpszPhone
         return ERROR_INVALID_SIZE;
     if (*lphRasConn)
         return ERROR_INVALID_HANDLE;
+    if (lpRasDialParams->szEntryName[0])
+    {
+        DWORD Error = CheckDialEntryW(lpszPhonebook, lpRasDialParams);
+        if (Error)
+            return Error;
+    }
     return ERROR_DEVICE_DOES_NOT_EXIST;
 }
 
@@ -155,9 +199,12 @@ DWORD WINAPI RasGetEntryDialParamsA(
 	LPCSTR lpszPhoneBook, LPRASDIALPARAMSA lpRasDialParams,
 	LPBOOL lpfPassword)
 {
-	FIXME("(%s,%p,%p),stub!\n",debugstr_a(lpszPhoneBook),
-            lpRasDialParams,lpfPassword);
-	return 0;
+    DWORD Error;
+    if (!lpfPassword)
+        return ERROR_INVALID_PARAMETER;
+    *lpfPassword = FALSE;
+    Error = CheckDialEntryA(lpszPhoneBook, lpRasDialParams);
+    return Error ? Error : ERROR_NOT_SUPPORTED;
 }
 
 /**************************************************************************
@@ -167,9 +214,12 @@ DWORD WINAPI RasGetEntryDialParamsW(
     LPCWSTR lpszPhoneBook, LPRASDIALPARAMSW lpRasDialParams,
     LPBOOL lpfPassword)
 {
-    FIXME("(%s,%p,%p),stub!\n",debugstr_w(lpszPhoneBook),
-            lpRasDialParams,lpfPassword);
-    return 0;
+    DWORD Error;
+    if (!lpfPassword)
+        return ERROR_INVALID_PARAMETER;
+    *lpfPassword = FALSE;
+    Error = CheckDialEntryW(lpszPhoneBook, lpRasDialParams);
+    return Error ? Error : ERROR_NOT_SUPPORTED;
 }
 
 /**************************************************************************
@@ -318,16 +368,54 @@ DWORD WINAPI RasSetAutodialParamW(DWORD a, LPVOID b, DWORD c)
 	return 0;
 }
 
+static LPCSTR RasErrorText(UINT Error)
+{
+    switch (Error)
+    {
+        case ERROR_INVALID_SIZE: return "The RAS structure size is invalid.";
+        case ERROR_BUFFER_TOO_SMALL: return "The RAS output buffer is too small.";
+        case ERROR_CANNOT_OPEN_PHONEBOOK: return "The phone book could not be opened.";
+        case ERROR_CANNOT_LOAD_PHONEBOOK: return "The phone book could not be loaded.";
+        case ERROR_CANNOT_WRITE_PHONEBOOK: return "The phone book could not be saved.";
+        case ERROR_CORRUPT_PHONEBOOK: return "The phone book contains invalid data.";
+        case ERROR_CANNOT_FIND_PHONEBOOK_ENTRY: return "The entry was not found in the phone book.";
+        case ERROR_DEVICE_DOES_NOT_EXIST: return "The remote access device is unavailable.";
+        case ERROR_DEVICENAME_TOO_LONG: return "The remote access device name is too long.";
+        case ERROR_AUTHENTICATION_FAILURE: return "Remote access authentication failed.";
+        case ERROR_USER_DISCONNECTION: return "The user disconnected the connection.";
+        case ERROR_REMOTE_DISCONNECTION: return "The remote peer disconnected.";
+        case ERROR_NO_CARRIER: return "The modem did not detect a carrier.";
+        case ERROR_LINE_BUSY: return "The line is busy.";
+        case ERROR_NO_ANSWER: return "The remote device did not answer.";
+        default: return NULL;
+    }
+}
+
 DWORD WINAPI RasGetErrorStringA(UINT uErrorValue, LPSTR lpszErrorString, DWORD cBufSize)
 {
-    FIXME("(0x%08x,%p,0x%08lx), stub!\n", uErrorValue, lpszErrorString, cBufSize);
-    return 1;
+    LPCSTR Text = RasErrorText(uErrorValue);
+    SIZE_T Size;
+    if (!Text || !lpszErrorString)
+        return ERROR_INVALID_PARAMETER;
+    Size = strlen(Text) + 1;
+    if (Size > cBufSize)
+        return ERROR_INSUFFICIENT_BUFFER;
+    memcpy(lpszErrorString, Text, Size);
+    return ERROR_SUCCESS;
 }
 
 DWORD WINAPI RasGetErrorStringW(UINT uErrorValue, LPWSTR lpszErrorString, DWORD cBufSize)
 {
-    FIXME("(0x%08x,%p,0x%08lx), stub!\n", uErrorValue, lpszErrorString, cBufSize);
-    return 1;
+    LPCSTR Text = RasErrorText(uErrorValue);
+    SIZE_T Index, Size;
+    if (!Text || !lpszErrorString)
+        return ERROR_INVALID_PARAMETER;
+    Size = strlen(Text) + 1;
+    if (Size > cBufSize)
+        return ERROR_INSUFFICIENT_BUFFER;
+    for (Index = 0; Index < Size; Index++)
+        lpszErrorString[Index] = Text[Index];
+    return ERROR_SUCCESS;
 }
 
 DWORD WINAPI RasGetProjectionInfoA(HRASCONN hrasconn, RASPROJECTION rasprojection,
@@ -385,15 +473,15 @@ DWORD WINAPI RasSetCustomAuthDataW(const WCHAR *phonebook, const WCHAR *entry, B
 DWORD WINAPI RasSetEntryDialParamsA(LPCSTR lpszPhonebook, LPRASDIALPARAMSA lprasdialparams,
                                     BOOL fRemovePassword)
 {
-    FIXME("(%s,%p,0x%x), stub!\n", debugstr_a(lpszPhonebook), lprasdialparams, fRemovePassword);
-    return 0;
+    DWORD Error = CheckDialEntryA(lpszPhonebook, lprasdialparams);
+    return Error ? Error : ERROR_NOT_SUPPORTED;
 }
 
 DWORD WINAPI RasSetEntryDialParamsW(LPCWSTR lpszPhonebook, LPRASDIALPARAMSW lprasdialparams,
                                     BOOL fRemovePassword)
 {
-    FIXME("(%s,%p,0x%x), stub!\n", debugstr_w(lpszPhonebook), lprasdialparams, fRemovePassword);
-    return 0;
+    DWORD Error = CheckDialEntryW(lpszPhonebook, lprasdialparams);
+    return Error ? Error : ERROR_NOT_SUPPORTED;
 }
 
 DWORD WINAPI RasSetSubEntryPropertiesA(LPCSTR lpszPhonebook, LPCSTR lpszEntry, DWORD dwSubEntry,
