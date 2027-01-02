@@ -499,11 +499,13 @@ AfdGetInformation(
 
 static DWORD WINAPI LocalAcceptThread(PVOID Parameter)
 {
-    LOCAL_PEER *Peer = Parameter;
+    /* The listener comes by value, not through the caller's LOCAL_PEER: the peer usually lives
+     * on the caller's stack, and if the wait in StopLocalPeer gives up, this thread outlives it. */
+    SOCKET Listener = (SOCKET)Parameter;
     SOCKET Accepted;
     char Buffer[64];
 
-    Accepted = accept(Peer->Socket, NULL, NULL);
+    Accepted = accept(Listener, NULL, NULL);
     if (Accepted == INVALID_SOCKET)
         return 0;
 
@@ -539,7 +541,7 @@ BOOL StartLocalPeer(LOCAL_PEER *Peer, int Type)
     }
 
     if (Type == SOCK_STREAM)
-        Peer->Thread = CreateThread(NULL, 0, LocalAcceptThread, Peer, 0, NULL);
+        Peer->Thread = CreateThread(NULL, 0, LocalAcceptThread, (PVOID)Peer->Socket, 0, NULL);
     return TRUE;
 }
 
