@@ -431,6 +431,28 @@ UINT msi_set_context(MSIPACKAGE *package)
     return ERROR_SUCCESS;
 }
 
+#ifdef __REACTOS__
+/* ALLUSERS=2 leaves the choice between the machine and the user to the UI sequence */
+void msi_choose_context(MSIPACKAGE *package)
+{
+    int allusers = msi_get_property_int( package->db, L"ALLUSERS", 0 );
+
+    if (allusers == 2)
+    {
+        package->peruser_folders = msi_get_property_int( package->db, L"MSIINSTALLPERUSER", 0 ) == 1;
+        allusers = !package->peruser_folders;
+        msi_set_property( package->db, L"ALLUSERS", allusers ? L"1" : NULL, -1 );
+    }
+    if (allusers)
+    {
+        package->peruser_folders = 0;
+        msi_set_property( package->db, L"MSIINSTALLPERUSER", NULL, -1 );
+    }
+    msi_set_context( package );
+    msi_set_shell_folders( package );
+}
+#endif
+
 static UINT ITERATE_Actions(MSIRECORD *row, LPVOID param)
 {
     UINT rc;
@@ -5982,6 +6004,11 @@ static UINT ACTION_ExecuteAction(MSIPACKAGE *package)
     msiobj_release(&uirow->hdr);
 
     package->LastActionResult = MSI_NULL_INTEGER;
+
+#ifdef __REACTOS__
+    if ((package->InWhatSequence & SEQUENCE_UI) && !wcscmp(action, L"INSTALL"))
+        msi_choose_context(package);
+#endif
 
     /* Perform the action. Top-level actions trigger a sequence. */
     if (!wcscmp(action, L"INSTALL") || !wcscmp(action, L"ADMIN"))

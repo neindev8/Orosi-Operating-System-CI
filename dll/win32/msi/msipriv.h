@@ -507,6 +507,7 @@ typedef struct tagMSIPACKAGE
     unsigned char install_validated : 1;
     unsigned char empty_change : 1;
     unsigned char allusers_both : 1;
+    unsigned char peruser_folders : 1;
     unsigned char creating_dialog : 1;
     unsigned char short_file_names : 1;
     unsigned char executing : 1;
@@ -979,6 +980,9 @@ extern UINT msi_package_add_info(MSIPACKAGE *, DWORD, DWORD, LPCWSTR, LPWSTR);
 extern UINT msi_package_add_media_disk(MSIPACKAGE *, DWORD, DWORD, DWORD, LPWSTR, LPWSTR);
 extern UINT msi_clone_properties(MSIDATABASE *);
 extern UINT msi_set_context(MSIPACKAGE *);
+#ifdef __REACTOS__
+extern void msi_choose_context(MSIPACKAGE *);
+#endif
 extern void msi_adjust_privilege_properties(MSIPACKAGE *);
 extern UINT MSI_GetFeatureCost(MSIPACKAGE *, MSIFEATURE *, MSICOSTTREE, INSTALLSTATE, LPINT);
 

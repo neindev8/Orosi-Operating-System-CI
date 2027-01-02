@@ -768,6 +768,24 @@ done:
 }
 
 #ifdef __REACTOS__
+static void set_program_folders( MSIPACKAGE *package, HKEY hkey, BOOL win64 )
+{
+    static const WCHAR *const values[] = { L"ProgramFilesDir", L"CommonFilesDir", L"ProgramFilesDir (x86)", L"CommonFilesDir (x86)" };
+    static const WCHAR *const props64[] = { L"ProgramFiles64Folder", L"CommonFiles64Folder", L"ProgramFilesFolder", L"CommonFilesFolder" };
+    static const WCHAR *const props32[] = { L"ProgramFilesFolder", L"CommonFilesFolder" };
+    WCHAR pth[MAX_PATH];
+    DWORD len, type;
+    UINT i;
+
+    for (i = 0; i < (win64 ? ARRAY_SIZE(props64) : ARRAY_SIZE(props32)); i++)
+    {
+        len = sizeof(pth);
+        if (RegQueryValueExW( hkey, values[i], 0, &type, (BYTE *)pth, &len )) continue;
+        PathAddBackslashW( pth );
+        msi_set_property( package->db, win64 ? props64[i] : props32[i], pth, -1 );
+    }
+}
+
 void msi_set_shell_folders( MSIPACKAGE *package )
 {
     static const struct
@@ -797,11 +815,22 @@ void msi_set_shell_folders( MSIPACKAGE *package )
         msi_set_property( package->db, folders[i].property, path, -1 );
     }
 
-    if (machine || !package->allusers_both ||
-        SHGetFolderPathW( NULL, CSIDL_LOCAL_APPDATA, NULL, 0, path ) != S_OK || !PathAppendW( path, L"Programs\\" ))
+    if (machine || !package->peruser_folders)
     {
+        HKEY hkey;
+        SYSTEM_INFO info;
+
+        GetNativeSystemInfo( &info );
+        if (!RegOpenKeyExW( HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion", 0,
+                            KEY_QUERY_VALUE | KEY_WOW64_64KEY, &hkey ))
+        {
+            set_program_folders( package, hkey, info.wProcessorArchitecture != PROCESSOR_ARCHITECTURE_INTEL );
+            RegCloseKey( hkey );
+        }
         return;
     }
+    if (SHGetFolderPathW( NULL, CSIDL_LOCAL_APPDATA, NULL, 0, path ) != S_OK || !PathAppendW( path, L"Programs\\" ))
+        return;
     msi_set_property( package->db, L"ProgramFilesFolder", path, -1 );
     msi_set_property( package->db, L"ProgramFiles64Folder", path, -1 );
     if (!PathAppendW( path, L"Common\\" ))
@@ -1183,6 +1212,7 @@ void msi_adjust_privilege_properties( MSIPACKAGE *package )
 
         TRACE("resetting ALLUSERS property from 2 to %s\n", debugstr_w(allusers));
         package->allusers_both = 1;
+        package->peruser_folders = !allusers;
         msi_set_property( package->db, L"ALLUSERS", allusers, -1 );
 #else
         TRACE("resetting ALLUSERS property from 2 to 1\n");
