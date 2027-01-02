@@ -97,6 +97,9 @@ WfpCaptureFilter(
 }
 
 static NTSTATUS
+WfpPackFilter(FWPM_FILTER0 *Filter, PVOID Buffer, ULONG Length, PULONG_PTR Information);
+
+static NTSTATUS
 WfpAddFilterWithData(
     _In_ HANDLE Session,
     _In_ PWFP_IOCTL_FILTER Encoded,
@@ -107,6 +110,8 @@ WfpAddFilterWithData(
 {
     FWPM_FILTER0 Filter;
     NTSTATUS Status = WfpCaptureFilter(Encoded, Length, &Filter);
+    ULONG_PTR Bytes;
+    PVOID Packed;
 
     if (!NT_SUCCESS(Status))
         return Status;
@@ -114,7 +119,22 @@ WfpAddFilterWithData(
         Filter.displayData = *Display;
     if (Data)
         Filter.providerData = *Data;
-    Status = FwpmFilterAdd0(Session, &Filter, NULL, Id);
+
+    /* Every filter must be readable back: a query or an enum page slot holds
+     * at most WFP_QUERY_MAX_BYTES, and a filter that does not fit would fail
+     * every read of it and every enum page it lands on. */
+    Packed = ExAllocatePoolWithTag(PagedPool, WFP_QUERY_MAX_BYTES, WFP_TAG);
+    if (Packed == NULL)
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+    else
+    {
+        Status = WfpPackFilter(&Filter, Packed, WFP_QUERY_MAX_BYTES, &Bytes);
+        ExFreePoolWithTag(Packed, WFP_TAG);
+        if (!NT_SUCCESS(Status))
+            Status = STATUS_INVALID_PARAMETER;
+    }
+    if (NT_SUCCESS(Status))
+        Status = FwpmFilterAdd0(Session, &Filter, NULL, Id);
     if (Filter.filterCondition)
         ExFreePoolWithTag(Filter.filterCondition, WFP_TAG);
     return Status;
