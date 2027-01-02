@@ -956,6 +956,8 @@ Failure:
     ExReleaseRundownProtection(&Adapter->WorkRundown);
 }
 
+static VOID LanUpdateTxOffload(PLAN_ADAPTER Adapter, PNDIS_OFFLOAD Offload);
+
 VOID NTAPI ProtocolStatusEx(
     NDIS_HANDLE BindingContext,
     PNDIS_STATUS_INDICATION StatusIndication)
@@ -980,6 +982,12 @@ VOID NTAPI ProtocolStatusEx(
         case NDIS_STATUS_RESET_START:
         case NDIS_STATUS_RESET_END:
             ProtocolStatus(Adapter, StatusIndication->StatusCode, NULL, 0);
+            break;
+
+        /* The offload the adapter now does changed (its advanced properties, say) */
+        case NDIS_STATUS_TASK_OFFLOAD_CURRENT_CONFIG:
+            if (StatusIndication->StatusBufferSize >= NDIS_SIZEOF_NDIS_OFFLOAD_REVISION_1)
+                LanUpdateTxOffload(Adapter, StatusIndication->StatusBuffer);
             break;
 
         default:
@@ -1140,6 +1148,84 @@ VOID LANBatchEnd(VOID)
 {
     LanBatch.Owner = NULL;
     LANBatchFlush();
+}
+
+/* What the miniport's current offload configuration lets tcpip hand over: the
+ * TCP checksum of IPv4 frames, IP and TCP options included (both can be present),
+ * in the encapsulation of the medium (Ethernet II, or none on the IP medium). */
+static VOID
+LanUpdateTxOffload(
+    PLAN_ADAPTER Adapter,
+    PNDIS_OFFLOAD Offload)
+{
+    LONG Tcp4 = 0;
+    ULONG Encapsulation = Adapter->Media == NdisMedium802_3 ? NDIS_ENCAPSULATION_IEEE_802_3 :
+                          Adapter->Media == NdisMediumIP ? NDIS_ENCAPSULATION_NULL : 0;
+
+    if (Offload && Encapsulation &&
+        (Offload->Checksum.IPv4Transmit.Encapsulation & Encapsulation) &&
+        Offload->Checksum.IPv4Transmit.TcpChecksum &&
+        Offload->Checksum.IPv4Transmit.IpOptionsSupported &&
+        Offload->Checksum.IPv4Transmit.TcpOptionsSupported)
+    {
+        Tcp4 = 1;
+    }
+    InterlockedExchange(&Adapter->TxTcp4Checksum, Tcp4);
+    TI_DbgPrint(MIN_TRACE, ("Adapter %p: TCP/IPv4 transmit checksum offload %s\n",
+                            Adapter, Tcp4 ? "on" : "off"));
+}
+
+/* Hand the TCP checksum of one unfragmented IPv4 frame to the adapter. The field is
+ * rewritten with the pseudo-header sum (length included, not complemented), which the
+ * adapter adds the segment to: that is right whether or not lwIP already filled in a
+ * full checksum, so frames from any source can take this path. Anything that is not
+ * such a frame is left exactly as it came. */
+static VOID
+LanOffloadTcpChecksum(
+    PLAN_ADAPTER Adapter,
+    PNET_BUFFER_LIST Nbl,
+    PUCHAR Ip,
+    UINT Size)
+{
+    NDIS_TCP_IP_CHECKSUM_NET_BUFFER_LIST_INFO Info;
+    UINT HeaderLength, TotalLength, TcpLength;
+    ULONG Sum;
+    PUCHAR Tcp;
+
+    if (Size < 20 || (Ip[0] >> 4) != 4 || Ip[9] != IPPROTO_TCP)
+        return;
+    HeaderLength = (Ip[0] & 0x0F) * 4;
+    TotalLength = (Ip[2] << 8) | Ip[3];
+    if (HeaderLength < 20 || TotalLength > Size || TotalLength < HeaderLength + 20 ||
+        (((Ip[6] & 0x3F) << 8) | Ip[7]) != 0 ||
+        Adapter->HeaderSize + HeaderLength > 0x3FF)
+        return;
+
+    TcpLength = TotalLength - HeaderLength;
+    Tcp = Ip + HeaderLength;
+    Sum = ((Ip[12] << 8) | Ip[13]) + ((Ip[14] << 8) | Ip[15]) +
+          ((Ip[16] << 8) | Ip[17]) + ((Ip[18] << 8) | Ip[19]) +
+          IPPROTO_TCP + TcpLength;
+    Sum = (Sum & 0xFFFF) + (Sum >> 16);
+    Sum = (Sum & 0xFFFF) + (Sum >> 16);
+    Tcp[16] = (UCHAR)(Sum >> 8);
+    Tcp[17] = (UCHAR)Sum;
+
+    Info.Value = NULL;
+    Info.Transmit.IsIPv4 = 1;
+    Info.Transmit.TcpChecksum = 1;
+    Info.Transmit.TcpHeaderOffset = Adapter->HeaderSize + HeaderLength;
+    NET_BUFFER_LIST_INFO(Nbl, TcpIpChecksumNetBufferListInfo) = Info.Value;
+#if DBG
+    {
+        LONG Frames = InterlockedIncrement(&Adapter->TxTcp4ChecksumFrames);
+
+        if ((Frames & 0x3FFF) == 1)
+            DbgPrint("TCPIP: %ld TCP/IPv4 frames handed over with the checksum offloaded\n", Frames);
+    }
+#else
+    InterlockedIncrement(&Adapter->TxTcp4ChecksumFrames);
+#endif
 }
 
 VOID LANTransmit(
@@ -1304,6 +1390,13 @@ VOID LANTransmit(
 		   ((PCHAR)LinkAddress)[4] & 0xff,
 		   ((PCHAR)LinkAddress)[5] & 0xff));
 	}
+
+    if ((Adapter->Media == NdisMedium802_3 || Adapter->Media == NdisMediumIP) &&
+        Type == LAN_PROTO_IPv4 &&
+        InterlockedCompareExchange(&Adapter->TxTcp4Checksum, 0, 0))
+    {
+        LanOffloadTcpChecksum(Adapter, Nbl, (PUCHAR)Data + Adapter->HeaderSize, OldSize);
+    }
 
     /* Update interface stats */
     Interface->Stats.OutBytes += Size;
@@ -1611,6 +1704,7 @@ BOOLEAN BindAdapter(
         return FALSE;
     }
     Adapter->MaxPacketSize = Adapter->MTU + Adapter->HeaderSize;
+    LanUpdateTxOffload(Adapter, BindParameters->DefaultOffloadConfiguration);
 
     /* Bind the adapter to IP layer */
     BindInfo.Context       = Adapter;

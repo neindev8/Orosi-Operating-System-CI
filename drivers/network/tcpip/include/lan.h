@@ -53,6 +53,8 @@ typedef struct LAN_ADAPTER {
     volatile LONG Paused;
     volatile LONG PendingSends;
     KEVENT SendsDoneEvent;
+    volatile LONG TxTcp4Checksum;           /* The adapter computes the IPv4 TCP checksum */
+    volatile LONG TxTcp4ChecksumFrames;     /* Frames handed over with that request */
     UINT PacketFilter;                      /* Packet filter for this adapter */
     UCHAR MulticastList[LAN_MAX_MULTICAST][IEEE_802_ADDR_LENGTH];
     ULONG MulticastRefs[LAN_MAX_MULTICAST];
