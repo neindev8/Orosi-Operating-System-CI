@@ -6,9 +6,11 @@
  */
 
 #include "../frame.h"
+#include <stdio.h>
 #include <string.h>
 
-#define CHECK(Expression) do { if (!(Expression)) return __LINE__; } while (0)
+#define CHECK(Expression) \
+    do { if (!(Expression)) { printf("frame_test.c:%d failed\n", __LINE__); return 1; } } while (0)
 #define PARSE(Text) HttpParseFrame(Text, sizeof(Text) - 1, &Frame)
 #define HEAD "POST /a HTTP/1.1\r\nHost: example.test\r\n"
 
