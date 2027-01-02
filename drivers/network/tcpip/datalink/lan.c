@@ -353,6 +353,19 @@ static VOID LanCompleteNbl(
     {
         PMDL Next, Chained;
         PNET_BUFFER_LIST NextNbl;
+        static LONG DiagDone, DiagBad;
+
+        if (NET_BUFFER_LIST_STATUS(Nbl) != NDIS_STATUS_SUCCESS)
+        {
+            LONG DiagN = InterlockedIncrement(&DiagBad);
+            if (DiagN <= 8 || !(DiagN & 0x3FF))
+                DbgPrint("TCPIP DIAG: large send #%ld completed with %lx (len %lu)\n", DiagN,
+                         NET_BUFFER_LIST_STATUS(Nbl), NET_BUFFER_DATA_LENGTH(NET_BUFFER_LIST_FIRST_NB(Nbl)));
+        }
+        else if (InterlockedIncrement(&DiagDone) <= 4 || !(DiagDone & 0x3FF))
+        {
+            DbgPrint("TCPIP DIAG: large send completed OK (%ld so far)\n", DiagDone);
+        }
 
         for (Chained = Mdl->Next; Chained; Chained = Next)
         {

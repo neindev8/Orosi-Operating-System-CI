@@ -415,6 +415,12 @@ E1000SendNetBufferLists(
 
             if (Status != NDIS_STATUS_SUCCESS)
             {
+                static LONG DiagFail;
+                LONG DiagN = InterlockedIncrement(&DiagFail);
+                if (DiagN <= 8 || !(DiagN & 0x3FF))
+                    DPRINT1("E1000 DIAG send fail #%ld: status %lx len %lu lso %p avail %ld\n", DiagN, Status,
+                            NET_BUFFER_DATA_LENGTH(CurrentNb),
+                            NET_BUFFER_LIST_INFO(CurrentNbl, TcpLargeSendNetBufferListInfo), TxQueue->Available);
                 /* Failed to queue this packet */
                 NET_BUFFER_LIST_STATUS(CurrentNbl) = Status;
                 break;
@@ -770,6 +776,14 @@ E1000TransmitNetBuffer(
 
     InterlockedExchangeAdd(&TxQueue->Available, -(LONG)(DescriptorsNeeded + ContextSlots));
 
+    if (IsLso)
+    {
+        static LONG DiagLso;
+        if (InterlockedIncrement(&DiagLso) <= 4)
+            DPRINT1("E1000 DIAG LSO send: len %lu hdr %lu pay %lu mss %lu descs %lu avail %ld tail %lu\n",
+                    DataLength, Lso.HeaderLength, Lso.PayloadLength, Lso.Mss, DescriptorsNeeded,
+                    TxQueue->Available, TxQueue->Tail);
+    }
     if (IsLso)
     {
         /* What LSO v2 asks of the miniport at completion: the type, nothing else */
