@@ -586,6 +586,81 @@ HttpResponseHeaders(HTTP_REPLY *Reply, SIZE_T *Length, const HTTP_RESPONSE_HEADE
     return ERROR_SUCCESS;
 }
 
+static ULONG
+HttpMemoryChunks(HTTP_DATA_CHUNK *Chunks, const HTTP_DATA_CHUNK *Source, USHORT Count, ULONG *Body)
+{
+    ULONG Index;
+
+    *Body = 0;
+    if (Count && !Source)
+        return ERROR_INVALID_PARAMETER;
+    if (Count > 16)
+        return ERROR_NOT_SUPPORTED;
+    if (Count)
+        CopyMemory(Chunks, Source, Count * sizeof(*Chunks));
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (Chunks[Index].DataChunkType != HttpDataChunkFromMemory)
+            return ERROR_NOT_SUPPORTED;
+        if (Chunks[Index].FromMemory.BufferLength && !Chunks[Index].FromMemory.pBuffer)
+            return ERROR_INVALID_PARAMETER;
+        if (Chunks[Index].FromMemory.BufferLength > HTTP_MAX_REPLY - *Body)
+            return ERROR_INSUFFICIENT_BUFFER;
+        *Body += Chunks[Index].FromMemory.BufferLength;
+    }
+    return ERROR_SUCCESS;
+}
+
+static ULONG
+HttpSendChunks(HANDLE Queue, ULONG Code, HTTP_REPLY *Reply, SIZE_T Length,
+               const HTTP_DATA_CHUNK *Chunks, USHORT Count, ULONG *Returned)
+{
+    ULONG Index, Error;
+    for (Index = 0; Index < Count; Index++)
+    {
+        ULONG Size = Chunks[Index].FromMemory.BufferLength;
+        if (Size)
+            CopyMemory(Reply->Data + Length, Chunks[Index].FromMemory.pBuffer, Size);
+        Length += Size;
+    }
+    Error = HttpControlInput(Queue, Code, Reply, FIELD_OFFSET(HTTP_REPLY, Data) + (ULONG)Length);
+    if (!Error && Returned)
+        *Returned = (ULONG)Length;
+    return Error;
+}
+
+ULONG WINAPI
+HttpSendResponseEntityBody(HANDLE Queue, HTTP_REQUEST_ID Id, ULONG Flags, USHORT Count,
+                           HTTP_DATA_CHUNK *Source, ULONG *Returned, PVOID Reserved,
+                           ULONG ReservedSize, OVERLAPPED *Overlapped, HTTP_LOG_DATA *Log)
+{
+    HTTP_DATA_CHUNK Chunks[16];
+    HTTP_REPLY *Reply;
+    ULONG Error, Body;
+    BOOL More = Flags == HTTP_SEND_RESPONSE_FLAG_MORE_DATA;
+
+    if (!Id || Reserved || ReservedSize)
+        return ERROR_INVALID_PARAMETER;
+    if ((Flags && !More && Flags != HTTP_SEND_RESPONSE_FLAG_DISCONNECT) || Overlapped || Log)
+        return ERROR_NOT_SUPPORTED;
+    Error = HttpMemoryChunks(Chunks, Source, Count, &Body);
+    if (Error)
+        return Error;
+    if (!Body && More)
+        return ERROR_INVALID_PARAMETER;
+    Error = HttpQueueControl(Queue, IOCTL_HTTP_QUEUE_CHECK);
+    if (Error)
+        return Error;
+    Reply = HeapAlloc(GetProcessHeap(), 0, sizeof(*Reply));
+    if (!Reply)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    Reply->RequestId = Id;
+    Error = HttpSendChunks(Queue, More ? IOCTL_HTTP_ENTITY_MORE : IOCTL_HTTP_ENTITY_END,
+                           Reply, 0, Chunks, Count, Returned);
+    HeapFree(GetProcessHeap(), 0, Reply);
+    return Error;
+}
+
 ULONG WINAPI
 HttpSendHttpResponse(HANDLE Queue, HTTP_REQUEST_ID Id, ULONG Flags, HTTP_RESPONSE *Response,
                      HTTP_CACHE_POLICY *Cache, ULONG *Returned, PVOID Reserved, ULONG ReservedSize,
@@ -597,16 +672,16 @@ HttpSendHttpResponse(HANDLE Queue, HTTP_REQUEST_ID Id, ULONG Flags, HTTP_RESPONS
     SIZE_T Length;
     HTTP_DATA_CHUNK Chunks[16];
     USHORT Count;
-    BOOL NoBody;
+    BOOL NoBody, More = Flags == HTTP_SEND_RESPONSE_FLAG_MORE_DATA;
     HRESULT Result;
 
     if (!Id || !Response || Reserved || ReservedSize)
         return ERROR_INVALID_PARAMETER;
     Base = &Response->s;
     Count = Base->EntityChunkCount;
-    if (Flags || Cache || Overlapped || Log || Base->Flags ||
-        Base->Headers.UnknownHeaderCount || Base->Headers.TrailerCount ||
-        Count > ARRAYSIZE(Chunks))
+    if ((Flags && !More && Flags != HTTP_SEND_RESPONSE_FLAG_DISCONNECT) ||
+        Cache || Overlapped || Log || Base->Flags ||
+        Base->Headers.UnknownHeaderCount || Base->Headers.TrailerCount)
         return ERROR_NOT_SUPPORTED;
     if (Base->StatusCode < 200 || Base->StatusCode > 599 ||
         Base->ReasonLength > 128 || (Base->ReasonLength && !Base->pReason))
@@ -615,20 +690,13 @@ HttpSendHttpResponse(HANDLE Queue, HTTP_REQUEST_ID Id, ULONG Flags, HTTP_RESPONS
         if (Base->pReason[Index] < 32 || Base->pReason[Index] > 126)
             return ERROR_INVALID_PARAMETER;
     NoBody = Base->StatusCode == 204 || Base->StatusCode == 304;
-    if (Count && (!Base->pEntityChunks || NoBody))
+    if (NoBody && (Count || More))
         return ERROR_INVALID_PARAMETER;
-    if (Count)
-        CopyMemory(Chunks, Base->pEntityChunks, Count * sizeof(*Chunks));
-    for (Index = 0; Index < Count; Index++)
-    {
-        if (Chunks[Index].DataChunkType != HttpDataChunkFromMemory)
-            return ERROR_NOT_SUPPORTED;
-        if (Chunks[Index].FromMemory.BufferLength && !Chunks[Index].FromMemory.pBuffer)
-            return ERROR_INVALID_PARAMETER;
-        if (Chunks[Index].FromMemory.BufferLength > HTTP_MAX_REPLY - Body)
-            return ERROR_INSUFFICIENT_BUFFER;
-        Body += Chunks[Index].FromMemory.BufferLength;
-    }
+    if (More && Base->Headers.KnownHeaders[HttpHeaderContentLength].RawValueLength)
+        return ERROR_NOT_SUPPORTED;
+    Error = HttpMemoryChunks(Chunks, Base->pEntityChunks, Count, &Body);
+    if (Error)
+        return Error;
     Error = HttpQueueControl(Queue, IOCTL_HTTP_QUEUE_CHECK);
     if (Error)
         return Error;
@@ -648,25 +716,14 @@ HttpSendHttpResponse(HANDLE Queue, HTTP_REQUEST_ID Id, ULONG Flags, HTTP_RESPONS
     {
         if (Length >= sizeof(Reply->Data) ||
             FAILED(StringCbPrintfA(Reply->Data + Length, sizeof(Reply->Data) - Length,
-                                   NoBody ? "\r\n" : "Content-Length: %lu\r\n\r\n", Body)) ||
+                                   (NoBody || More) ? "\r\n" : "Content-Length: %lu\r\n\r\n", Body)) ||
             FAILED(StringCbLengthA(Reply->Data, sizeof(Reply->Data), &Length)) ||
             Body > sizeof(Reply->Data) - Length)
             Error = ERROR_INSUFFICIENT_BUFFER;
     }
     if (!Error)
-    {
-        for (Index = 0; Index < Count; Index++)
-        {
-            ULONG Size = Chunks[Index].FromMemory.BufferLength;
-            if (Size)
-                CopyMemory(Reply->Data + Length, Chunks[Index].FromMemory.pBuffer, Size);
-            Length += Size;
-        }
-        Error = HttpControlInput(Queue, IOCTL_HTTP_REPLY, Reply,
-                                 FIELD_OFFSET(HTTP_REPLY, Data) + (ULONG)Length);
-        if (!Error && Returned)
-            *Returned = (ULONG)Length;
-    }
+        Error = HttpSendChunks(Queue, More ? IOCTL_HTTP_REPLY_MORE : IOCTL_HTTP_REPLY,
+                               Reply, Length, Chunks, Count, Returned);
     HeapFree(GetProcessHeap(), 0, Reply);
     return Error;
 }

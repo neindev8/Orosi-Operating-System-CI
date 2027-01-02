@@ -39,7 +39,7 @@
 @ stdcall HttpRemoveUrl(ptr wstr)
 @ stdcall HttpRemoveUrlFromUrlGroup(int64 wstr long)
 @ stdcall HttpSendHttpResponse(ptr int64 long ptr ptr ptr ptr long ptr ptr)
-@ stub HttpSendResponseEntityBody
+@ stdcall HttpSendResponseEntityBody(ptr int64 long long ptr ptr ptr long ptr ptr)
 @ stub HttpSetAppPoolInformation
 @ stub HttpSetConfigGroupInformation
 @ stub HttpSetControlChannelInformation

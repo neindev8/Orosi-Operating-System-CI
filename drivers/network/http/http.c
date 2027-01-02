@@ -35,6 +35,7 @@ typedef struct _HTTP_QUEUE
     ULONG BodyOffset;
     ULONG BodyRemaining;
     ULONG ReplySize;
+    ULONG ReplyParts;
     HTTP_UNKNOWN_HEADER Unknown[HTTP_MAX_FIELDS];
     CHAR Data[HTTP_MAX_HEADER_BYTES];
 } HTTP_QUEUE;
@@ -394,6 +395,7 @@ HttpDeliver(HTTP_QUEUE *Queue, HTTP_FRAME *Frame, SOCKADDR_IN *Addresses, HTTP_V
     RtlCopyMemory(Output + Offset, Queue->Data, Frame->HeaderBytes);
     KeAcquireSpinLock(&Queue->Lock, &Level);
     KeClearEvent(&Queue->Replied);
+    Queue->ReplyParts = 0;
     Queue->BodyOffset = (ULONG)Frame->HeaderBytes + Copied;
     Queue->BodyRemaining = (ULONG)Frame->BodyBytes - Copied;
     Queue->Id = Base->RequestId;
@@ -412,7 +414,7 @@ HttpServe(HTTP_QUEUE *Queue, PWSK_SOCKET Socket, SOCKADDR_IN *Addresses, PCSTR H
     ULONGLONG Started = KeQueryInterruptTime();
     HTTP_PARSE_STATUS Parsed;
     HTTP_VERB Verb;
-    BOOLEAN Reply;
+    BOOLEAN More;
     do
     {
         if (++Reads > 32 || KeQueryInterruptTime() - Started >= 100000000ULL ||
@@ -433,17 +435,31 @@ HttpServe(HTTP_QUEUE *Queue, PWSK_SOCKET Socket, SOCKADDR_IN *Addresses, PCSTR H
                           Queue->Data + Frame.TargetOffset, Frame.TargetLength) ||
         !HttpDeliver(Queue, &Frame, Addresses, Verb))
         return;
-    HttpWait(Queue, &Queue->Replied, 10);
-    KeAcquireSpinLock(&Queue->Lock, &Level);
-    Queue->Id = 0;
-    Reply = KeReadStateEvent(&Queue->Replied) != 0 && Queue->ReplySize != 0;
-    KeReleaseSpinLock(&Queue->Lock, Level);
-    if (!Reply)
-        return;
-    Queue->Result = HttpTransfer(Queue, Socket, TRUE, 0, Queue->ReplySize);
-    if (NT_SUCCESS(Queue->Result) && Queue->Operation->IoStatus.Information != Queue->ReplySize)
-        Queue->Result = STATUS_DEVICE_DATA_ERROR;
-    KeSetEvent(&Queue->Sent, IO_NO_INCREMENT, FALSE);
+    do
+    {
+        HttpWait(Queue, &Queue->Replied, 10);
+        KeAcquireSpinLock(&Queue->Lock, &Level);
+        if (!KeReadStateEvent(&Queue->Replied) || !Queue->ReplySize)
+        {
+            Queue->Id = 0;
+            KeReleaseSpinLock(&Queue->Lock, Level);
+            return;
+        }
+        KeClearEvent(&Queue->Replied);
+        More = Queue->Id != 0;
+        KeReleaseSpinLock(&Queue->Lock, Level);
+        Queue->Result = HttpTransfer(Queue, Socket, TRUE, 0, Queue->ReplySize);
+        if (NT_SUCCESS(Queue->Result) && Queue->Operation->IoStatus.Information != Queue->ReplySize)
+            Queue->Result = STATUS_DEVICE_DATA_ERROR;
+        if (!NT_SUCCESS(Queue->Result))
+        {
+            KeAcquireSpinLock(&Queue->Lock, &Level);
+            Queue->Id = 0;
+            KeReleaseSpinLock(&Queue->Lock, Level);
+            More = FALSE;
+        }
+        KeSetEvent(&Queue->Sent, IO_NO_INCREMENT, FALSE);
+    } while (More);
 }
 
 static VOID NTAPI
@@ -530,21 +546,37 @@ HttpControl(HTTP_QUEUE *Queue, ULONG Code, PVOID Buffer, ULONG Size)
             KeReleaseSpinLock(&Queue->Lock, Level);
         }
     }
-    else if (Code == IOCTL_HTTP_REPLY)
+    else if (Code == IOCTL_HTTP_REPLY || Code == IOCTL_HTTP_REPLY_MORE ||
+             Code == IOCTL_HTTP_ENTITY_MORE || Code == IOCTL_HTTP_ENTITY_END)
     {
-        if (Size > FIELD_OFFSET(HTTP_REPLY, Data) && Size <= sizeof(*Reply) && Reply->RequestId)
+        BOOLEAN Entity = Code == IOCTL_HTTP_ENTITY_MORE || Code == IOCTL_HTTP_ENTITY_END;
+        BOOLEAN More = Code == IOCTL_HTTP_REPLY_MORE || Code == IOCTL_HTTP_ENTITY_MORE;
+        if ((Size > FIELD_OFFSET(HTTP_REPLY, Data) ||
+             (Code == IOCTL_HTTP_ENTITY_END && Size == FIELD_OFFSET(HTTP_REPLY, Data))) &&
+            Size <= sizeof(*Reply) && Reply->RequestId)
         {
+            BOOLEAN Wait = FALSE;
             KeAcquireSpinLock(&Queue->Lock, &Level);
-            if (Reply->RequestId == Queue->Id)
+            if (Reply->RequestId == Queue->Id && Entity == (Queue->ReplyParts != 0) &&
+                (!More || !Queue->BodyRemaining))
             {
-                Queue->Id = 0;
-                Queue->ReplySize = Size - FIELD_OFFSET(HTTP_REPLY, Data);
-                RtlCopyMemory(Queue->Data, Reply->Data, Queue->ReplySize);
-                KeSetEvent(&Queue->Replied, IO_NO_INCREMENT, FALSE);
-                Status = STATUS_SUCCESS;
+                if (More && Queue->ReplyParts >= 63)
+                    Status = STATUS_QUOTA_EXCEEDED;
+                else
+                {
+                    if (!More)
+                        Queue->Id = 0;
+                    Queue->ReplyParts++;
+                    Queue->ReplySize = Size - FIELD_OFFSET(HTTP_REPLY, Data);
+                    Wait = Queue->ReplySize != 0;
+                    if (Wait)
+                        RtlCopyMemory(Queue->Data, Reply->Data, Queue->ReplySize);
+                    KeSetEvent(&Queue->Replied, IO_NO_INCREMENT, FALSE);
+                    Status = STATUS_SUCCESS;
+                }
             }
             KeReleaseSpinLock(&Queue->Lock, Level);
-            if (NT_SUCCESS(Status))
+            if (Wait)
             {
                 KeWaitForSingleObject(&Queue->Sent, Executive, KernelMode, FALSE, NULL);
                 Status = Queue->Result;
@@ -716,6 +748,9 @@ HttpDispatch(PDEVICE_OBJECT Device, PIRP Irp)
             case IOCTL_HTTP_UNLISTEN:
             case IOCTL_HTTP_CANCEL_REQUEST:
             case IOCTL_HTTP_REPLY:
+            case IOCTL_HTTP_REPLY_MORE:
+            case IOCTL_HTTP_ENTITY_MORE:
+            case IOCTL_HTTP_ENTITY_END:
                 Status = HttpControl(Queue, Stack->Parameters.DeviceIoControl.IoControlCode,
                                      Irp->AssociatedIrp.SystemBuffer,
                                      Stack->Parameters.DeviceIoControl.InputBufferLength);
