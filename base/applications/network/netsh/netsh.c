@@ -83,6 +83,8 @@ MergeStrings(
 }
 
 
+BOOL g_bCoreRefusedArgument = FALSE;
+
 /*
  * wmain():
  * Main entry point of the application.
@@ -444,6 +446,7 @@ MatchTagsInCmdLine(
             ConResPrintf(StdErr, IDS_INVALID_ARGUMENT, ppwcArguments[i]);
             *pszEqual = L'=';
             ConResPrintf(StdErr, ERROR_INVALID_SYNTAX);
+            g_bCoreRefusedArgument = TRUE;
             return ERROR_SHOW_USAGE;
         }
     }
