@@ -18,6 +18,7 @@ extern void func_readaccess(void);
 extern void func_reboot(void);
 extern void func_removepatches(void);
 extern void func_rollback(void);
+extern void func_scope(void);
 extern void func_uiphase(void);
 extern void func_userservice(void);
 
@@ -40,6 +41,7 @@ const struct test winetest_testlist[] =
     { "reboot", func_reboot },
     { "removepatches", func_removepatches },
     { "rollback", func_rollback },
+    { "scope", func_scope },
     { "uiphase", func_uiphase },
     { "userservice", func_userservice },
     { 0, 0 }
