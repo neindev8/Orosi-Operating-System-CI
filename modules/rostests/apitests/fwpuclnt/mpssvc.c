@@ -346,6 +346,13 @@ START_TEST(mpssvc)
     ok(ParseRule(L"v2.10|Action=Block|Active=TRUE|Dir=Out|RA4=0.0.0.1-255.255.255.254|", &Rule) == ERROR_BUFFER_OVERFLOW,
        "Excessive prefix count was accepted\n");
 
+    ok(ParseRule(L"v2.10|Action=Block|Active=TRUE|Dir=In|LA4=10.0.0.1,10.0.1.0/24,10.0.2.2-10.0.2.3|", &Rule) == ERROR_SUCCESS &&
+       !Rule.Unsupported && Rule.LocalAddressCount == 3 && Rule.LocalAddresses[2].Mask == 0xFFFFFFFE,
+       "Mixed IPv4 list was not parsed\n");
+    ok(ParseRule(L"v2.10|Action=Block|Dir=In|RA4=10.0.0.1,,10.0.0.2|", &Rule) == ERROR_INVALID_DATA,
+       "Empty IPv4 list element was accepted\n");
+    ok(ParseRule(L"v2.10|Action=Block|Dir=In|LA4=10.0.0.1,|", &Rule) == ERROR_INVALID_DATA,
+       "Trailing IPv4 separator was accepted\n");
     ok(ParseRule(BadAddressRule, &Rule) == ERROR_INVALID_DATA, "Out of range address octet was accepted\n");
 
     ok(ParseRule(AddressKeywordRule, &Rule) == ERROR_SUCCESS, "Failed to parse address keyword rule\n");
@@ -565,7 +572,7 @@ START_TEST(mpssvc)
                     L"v2.10|Action=Block|Active=TRUE|Dir=Out|Protocol=6|Profile=Public|RPort=%u|", Port);
         SetPortRule(TestKey, L"Version", L"v1.10|Action=Block|Active=TRUE|Dir=Out|Protocol=6|RPort=%u|", Port);
         SetPortRule(TestKey, L"Range",
-                    L"v2.10|Action=Block|Active=TRUE|Dir=Out|Protocol=6|RA4=127.0.0.1-127.0.0.2|RPort=%u|", Port);
+                    L"v2.10|Action=Block|Active=TRUE|Dir=Out|Protocol=6|RA4=127.0.0.2-127.0.0.3|RPort=%u|", Port);
 
         /* the Public rule does not hold while the Private profile is active */
         Error = MpsLoadFirewallRulesFromKey(First, &TestSubLayer, TestKey, MPS_PROFILE_PRIVATE, TRUE);
@@ -583,7 +590,7 @@ START_TEST(mpssvc)
         }
         ok(ConnectLoopback(Listener, Port, &WsaError), "Connect after the Public session closed failed: %d\n", WsaError);
 
-        SetPortRule(TestKey, L"Block", L"v2.10|Action=Block|Active=TRUE|Dir=Out|Protocol=6|RPort=%u|", Port);
+        SetPortRule(TestKey, L"Block", L"v2.10|Action=Block|Active=TRUE|Dir=Out|Protocol=6|RA4=192.0.2.1,127.0.0.1-127.0.0.2|RPort=%u|", Port);
         Error = FwpmTransactionBegin0(Second, 0);
         ok(Error == ERROR_SUCCESS, "Transaction begin returned %lu\n", Error);
         if (Error == ERROR_SUCCESS)

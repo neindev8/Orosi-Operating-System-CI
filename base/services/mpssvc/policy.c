@@ -124,7 +124,6 @@ MpsParseIpv4AddressAndMask(
     _Out_ BOOL *Unsupported)
 {
     SIZE_T Slash = 0;
-    SIZE_T Index;
     DWORD Error;
 
     *Unsupported = FALSE;
@@ -138,15 +137,6 @@ MpsParseIpv4AddressAndMask(
     {
         *Unsupported = TRUE;
         return ERROR_SUCCESS;
-    }
-
-    for (Index = 0; Index < Length; Index++)
-    {
-        if (Text[Index] == L',')
-        {
-            *Unsupported = TRUE;
-            return ERROR_SUCCESS;
-        }
     }
 
     while (Slash < Length && Text[Slash] != L'/')
@@ -187,7 +177,7 @@ MpsParseIpv4AddressAndMask(
 }
 
 static DWORD
-MpsAddAddress(
+MpsAddSingleAddress(
     _In_reads_(Length) PCWSTR Text,
     _In_ SIZE_T Length,
     _In_ BOOL Local,
@@ -243,6 +233,30 @@ MpsAddAddress(
     Addresses[*Count].Address = Address;
     Addresses[*Count].Mask = Mask;
     (*Count)++;
+    return ERROR_SUCCESS;
+}
+
+static DWORD
+MpsAddAddress(
+    _In_reads_(Length) PCWSTR Text,
+    _In_ SIZE_T Length,
+    _In_ BOOL Local,
+    _Inout_ MPS_FIREWALL_RULE *Rule)
+{
+    SIZE_T Start = 0, End;
+    DWORD Error;
+
+    for (End = 0; End <= Length; End++)
+    {
+        if (End < Length && Text[End] != L',')
+            continue;
+        if (End == Start)
+            return ERROR_INVALID_DATA;
+        Error = MpsAddSingleAddress(Text + Start, End - Start, Local, Rule);
+        if (Error != ERROR_SUCCESS)
+            return Error;
+        Start = End + 1;
+    }
     return ERROR_SUCCESS;
 }
 
