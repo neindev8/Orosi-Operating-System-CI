@@ -32,6 +32,8 @@ typedef struct _HTTP_QUEUE
     HTTP_QUEUE_ROUTE Route;
     PIRP Operation;
     ULONGLONG Id;
+    ULONG BodyOffset;
+    ULONG BodyRemaining;
     ULONG ReplySize;
     HTTP_UNKNOWN_HEADER Unknown[HTTP_MAX_FIELDS];
     CHAR Data[HTTP_MAX_HEADER_BYTES];
@@ -306,9 +308,11 @@ HttpDeliver(HTTP_QUEUE *Queue, HTTP_FRAME *Frame, SOCKADDR_IN *Addresses)
     User += 2 * sizeof(SOCKADDR_IN);
     Base->ConnectionId = Base->RawConnectionId = Base->RequestId = InterlockedIncrement64(&NextId);
     Base->Version.MajorVersion = Base->Version.MinorVersion = 1;
-    Base->Verb = HttpVerbGET;
+    Base->Verb = Frame->MethodLength == 4 ? HttpVerbPOST : HttpVerbGET;
     Base->UrlContext = Queue->Route.Context;
-    Base->BytesReceived = Frame->HeaderBytes;
+    Base->BytesReceived = Frame->HeaderBytes + Frame->BodyBytes;
+    if (Frame->BodyBytes)
+        Base->Flags |= HTTP_REQUEST_FLAG_MORE_ENTITY_BODY_EXISTS;
     Base->RawUrlLength = (USHORT)Frame->TargetLength;
     Base->pRawUrl = User + Frame->TargetOffset;
     RtlCopyMemory(Output, &Request, sizeof(Request));
@@ -317,6 +321,8 @@ HttpDeliver(HTTP_QUEUE *Queue, HTTP_FRAME *Frame, SOCKADDR_IN *Addresses)
     RtlCopyMemory(Output + Offset, Queue->Data, Frame->HeaderBytes);
     KeAcquireSpinLock(&Queue->Lock, &Level);
     KeClearEvent(&Queue->Replied);
+    Queue->BodyOffset = (ULONG)Frame->HeaderBytes;
+    Queue->BodyRemaining = (ULONG)Frame->BodyBytes;
     Queue->Id = Base->RequestId;
     KeReleaseSpinLock(&Queue->Lock, Level);
     HttpComplete(Irp, STATUS_SUCCESS, Size);
@@ -342,8 +348,9 @@ HttpServe(HTTP_QUEUE *Queue, PWSK_SOCKET Socket, SOCKADDR_IN *Addresses, PCSTR H
         Used += (ULONG)Queue->Operation->IoStatus.Information;
         Parsed = HttpParseFrame(Queue->Data, Used, &Frame);
     } while (Parsed == HttpParseIncomplete);
-    if (Parsed != HttpParseComplete || Frame.HeaderBytes != Used || Frame.BodyBytes ||
-        Frame.MethodLength != 3 || RtlCompareMemory(Queue->Data, "GET", 3) != 3 ||
+    if (Parsed != HttpParseComplete || Frame.HeaderBytes + Frame.BodyBytes != Used ||
+        !((Frame.MethodLength == 3 && !Frame.BodyBytes && RtlCompareMemory(Queue->Data, "GET", 3) == 3) ||
+          (Frame.MethodLength == 4 && RtlCompareMemory(Queue->Data, "POST", 4) == 4)) ||
         Queue->Data[Frame.TargetOffset + Frame.TargetLength + 8] != '1' ||
         Frame.HostLength != HostLength ||
         RtlCompareMemory(Queue->Data + Frame.HostOffset, Host, HostLength) != HostLength ||
@@ -551,6 +558,37 @@ HttpOpen(PFILE_OBJECT File)
     return Status;
 }
 
+static NTSTATUS
+HttpReadEntity(HTTP_QUEUE *Queue, PVOID Buffer, ULONG InputLength, ULONG Length, ULONG_PTR *Bytes)
+{
+    KIRQL Level;
+    NTSTATUS Status;
+    ULONG Count;
+    ULONGLONG Id;
+
+    if (InputLength != sizeof(Id) || !Length || Length > HTTP_QUEUE_MAX_RECEIVE)
+        return STATUS_INVALID_PARAMETER;
+    Id = *(ULONGLONG *)Buffer;
+    KeAcquireSpinLock(&Queue->Lock, &Level);
+    if (Queue->Shutdown)
+        Status = STATUS_CANCELLED;
+    else if (!Id || Id != Queue->Id)
+        Status = STATUS_INVALID_PARAMETER;
+    else if (!Queue->BodyRemaining)
+        Status = STATUS_END_OF_FILE;
+    else
+    {
+        Count = min(Length, Queue->BodyRemaining);
+        RtlCopyMemory(Buffer, Queue->Data + Queue->BodyOffset, Count);
+        Queue->BodyOffset += Count;
+        Queue->BodyRemaining -= Count;
+        *Bytes = Count;
+        Status = STATUS_SUCCESS;
+    }
+    KeReleaseSpinLock(&Queue->Lock, Level);
+    return Status;
+}
+
 static NTSTATUS NTAPI
 HttpDispatch(PDEVICE_OBJECT Device, PIRP Irp)
 {
@@ -606,6 +644,11 @@ HttpDispatch(PDEVICE_OBJECT Device, PIRP Irp)
                 Status = HttpControl(Queue, Stack->Parameters.DeviceIoControl.IoControlCode,
                                      Irp->AssociatedIrp.SystemBuffer,
                                      Stack->Parameters.DeviceIoControl.InputBufferLength);
+                break;
+
+            case IOCTL_HTTP_READ_ENTITY:
+                Status = HttpReadEntity(Queue, Irp->AssociatedIrp.SystemBuffer,
+                                        Stack->Parameters.DeviceIoControl.InputBufferLength, Length, &Bytes);
                 break;
 
             case IOCTL_HTTP_QUEUE_RECEIVE:

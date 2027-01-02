@@ -34,7 +34,7 @@
 @ stub HttpReadFragmentFromCache
 @ stub HttpReceiveClientCertificate
 @ stdcall HttpReceiveHttpRequest(ptr int64 long ptr long ptr ptr)
-@ stdcall -stub HttpReceiveRequestEntityBody(ptr int64 long ptr long ptr ptr)
+@ stdcall HttpReceiveRequestEntityBody(ptr int64 long ptr long ptr ptr)
 @ stub HttpRemoveAllUrlsFromConfigGroup
 @ stdcall HttpRemoveUrl(ptr wstr)
 @ stdcall HttpRemoveUrlFromUrlGroup(int64 wstr long)

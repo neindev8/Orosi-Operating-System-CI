@@ -469,6 +469,31 @@ HttpRemoveUrlFromUrlGroup(HTTP_URL_GROUP_ID Id, PCWSTR Url, ULONG Flags)
 }
 
 ULONG WINAPI
+HttpReceiveRequestEntityBody(HANDLE Queue, HTTP_REQUEST_ID Id, ULONG Flags, void *Buffer,
+                             ULONG Size, ULONG *Returned, OVERLAPPED *Overlapped)
+{
+    ULONG Error;
+    DWORD Bytes = 0;
+
+    if (!Id || !Buffer || !Size || (!Overlapped && !Returned) ||
+        (Flags & ~HTTP_RECEIVE_REQUEST_ENTITY_BODY_FLAG_FILL_BUFFER))
+        return ERROR_INVALID_PARAMETER;
+    if (Returned)
+        *Returned = 0;
+    Error = HttpQueueControl(Queue, IOCTL_HTTP_QUEUE_CHECK);
+    if (Error)
+        return Error;
+    Size = min(Size, HTTP_QUEUE_MAX_RECEIVE);
+    if (!Overlapped)
+        return HttpControlSync(Queue, IOCTL_HTTP_READ_ENTITY, &Id, sizeof(Id), Buffer, Size, Returned);
+    if (!DeviceIoControl(Queue, IOCTL_HTTP_READ_ENTITY, &Id, sizeof(Id), Buffer, Size, &Bytes, Overlapped))
+        return GetLastError();
+    if (Returned)
+        *Returned = Bytes;
+    return ERROR_SUCCESS;
+}
+
+ULONG WINAPI
 HttpCancelHttpRequest(HANDLE Queue, HTTP_REQUEST_ID Id, OVERLAPPED *Overlapped)
 {
     DWORD Bytes;
@@ -501,6 +526,66 @@ HttpRemoveUrl(HANDLE Queue, PCWSTR Url)
     return HttpLoopbackUrl(Queue, Url, IOCTL_HTTP_UNLISTEN);
 }
 
+static ULONG
+HttpResponseHeaders(HTTP_REPLY *Reply, SIZE_T *Length, const HTTP_RESPONSE_HEADERS *Headers, ULONG Body, BOOL NoBody)
+{
+    static const char *const Names[] = {
+        "Cache-Control", NULL, "Date", NULL, "Pragma", NULL, NULL, NULL, "Via", "Warning",
+        "Allow", NULL, "Content-Type", "Content-Encoding", "Content-Language", "Content-Location",
+        "Content-MD5", "Content-Range", "Expires", "Last-Modified", "Accept-Ranges", "Age", "ETag",
+        "Location", "Proxy-Authenticate", "Retry-After", "Server", "Set-Cookie", "Vary", "WWW-Authenticate"
+    };
+    ULONG Index, Byte;
+    SIZE_T NameLength;
+
+    C_ASSERT(ARRAYSIZE(Names) == HttpHeaderResponseMaximum);
+    for (Index = 0; Index < ARRAYSIZE(Names); Index++)
+    {
+        const HTTP_KNOWN_HEADER *Header = &Headers->KnownHeaders[Index];
+        USHORT Size = Header->RawValueLength;
+        if (!Size)
+            continue;
+        if (!Header->pRawValue)
+            return ERROR_INVALID_PARAMETER;
+        if (Index == HttpHeaderContentLength)
+        {
+            ULONG Value = 0;
+            if (NoBody || Size > 10)
+                return ERROR_INVALID_PARAMETER;
+            for (Byte = 0; Byte < Size; Byte++)
+            {
+                ULONG Digit = (UCHAR)Header->pRawValue[Byte] - '0';
+                if (Digit > 9 || Value > (HTTP_MAX_REPLY - Digit) / 10)
+                    return ERROR_INVALID_PARAMETER;
+                Value = Value * 10 + Digit;
+            }
+            if (Value != Body)
+                return ERROR_INVALID_PARAMETER;
+            continue;
+        }
+        if (!Names[Index])
+            return ERROR_NOT_SUPPORTED;
+        NameLength = strlen(Names[Index]);
+        if (NameLength + Size + 4 > sizeof(Reply->Data) - *Length)
+            return ERROR_INSUFFICIENT_BUFFER;
+        CopyMemory(Reply->Data + *Length, Names[Index], NameLength);
+        *Length += NameLength;
+        CopyMemory(Reply->Data + *Length, ": ", 2);
+        *Length += 2;
+        CopyMemory(Reply->Data + *Length, Header->pRawValue, Size);
+        for (Byte = 0; Byte < Size; Byte++)
+        {
+            UCHAR Ch = Reply->Data[*Length + Byte];
+            if ((Ch < 32 && Ch != '\t') || Ch == 127)
+                return ERROR_INVALID_PARAMETER;
+        }
+        *Length += Size;
+        CopyMemory(Reply->Data + *Length, "\r\n", 2);
+        *Length += 2;
+    }
+    return ERROR_SUCCESS;
+}
+
 ULONG WINAPI
 HttpSendHttpResponse(HANDLE Queue, HTTP_REQUEST_ID Id, ULONG Flags, HTTP_RESPONSE *Response,
                      HTTP_CACHE_POLICY *Cache, ULONG *Returned, PVOID Reserved, ULONG ReservedSize,
@@ -510,37 +595,39 @@ HttpSendHttpResponse(HANDLE Queue, HTTP_REQUEST_ID Id, ULONG Flags, HTTP_RESPONS
     HTTP_RESPONSE_V1 *Base;
     ULONG Error, Body = 0, Index;
     SIZE_T Length;
-    HTTP_DATA_CHUNK *Chunk;
+    HTTP_DATA_CHUNK Chunks[16];
+    USHORT Count;
+    BOOL NoBody;
     HRESULT Result;
 
     if (!Id || !Response || Reserved || ReservedSize)
         return ERROR_INVALID_PARAMETER;
     Base = &Response->s;
+    Count = Base->EntityChunkCount;
     if (Flags || Cache || Overlapped || Log || Base->Flags ||
         Base->Headers.UnknownHeaderCount || Base->Headers.TrailerCount ||
-        Base->EntityChunkCount > 1)
+        Count > ARRAYSIZE(Chunks))
         return ERROR_NOT_SUPPORTED;
-    for (Index = 0; Index < HttpHeaderResponseMaximum; Index++)
-        if (Base->Headers.KnownHeaders[Index].RawValueLength)
-            return ERROR_NOT_SUPPORTED;
     if (Base->StatusCode < 200 || Base->StatusCode > 599 ||
         Base->ReasonLength > 128 || (Base->ReasonLength && !Base->pReason))
         return ERROR_INVALID_PARAMETER;
     for (Index = 0; Index < Base->ReasonLength; Index++)
         if (Base->pReason[Index] < 32 || Base->pReason[Index] > 126)
             return ERROR_INVALID_PARAMETER;
-    if (Base->StatusCode == 204 || Base->StatusCode == 304)
-        return ERROR_NOT_SUPPORTED;
-    Chunk = Base->pEntityChunks;
-    if (Base->EntityChunkCount)
+    NoBody = Base->StatusCode == 204 || Base->StatusCode == 304;
+    if (Count && (!Base->pEntityChunks || NoBody))
+        return ERROR_INVALID_PARAMETER;
+    if (Count)
+        CopyMemory(Chunks, Base->pEntityChunks, Count * sizeof(*Chunks));
+    for (Index = 0; Index < Count; Index++)
     {
-        if (!Chunk)
-            return ERROR_INVALID_PARAMETER;
-        if (Chunk->DataChunkType != HttpDataChunkFromMemory)
+        if (Chunks[Index].DataChunkType != HttpDataChunkFromMemory)
             return ERROR_NOT_SUPPORTED;
-        Body = Chunk->FromMemory.BufferLength;
-        if (Body && !Chunk->FromMemory.pBuffer)
+        if (Chunks[Index].FromMemory.BufferLength && !Chunks[Index].FromMemory.pBuffer)
             return ERROR_INVALID_PARAMETER;
+        if (Chunks[Index].FromMemory.BufferLength > HTTP_MAX_REPLY - Body)
+            return ERROR_INSUFFICIENT_BUFFER;
+        Body += Chunks[Index].FromMemory.BufferLength;
     }
     Error = HttpQueueControl(Queue, IOCTL_HTTP_QUEUE_CHECK);
     if (Error)
@@ -550,17 +637,31 @@ HttpSendHttpResponse(HANDLE Queue, HTTP_REQUEST_ID Id, ULONG Flags, HTTP_RESPONS
         return ERROR_NOT_ENOUGH_MEMORY;
     Reply->RequestId = Id;
     Result = StringCbPrintfA(Reply->Data, sizeof(Reply->Data),
-                             "HTTP/1.1 %u %.*s\r\nConnection: close\r\nContent-Length: %lu\r\n\r\n",
+                             "HTTP/1.1 %u %.*s\r\nConnection: close\r\n",
                              Base->StatusCode, Base->ReasonLength,
-                             Base->ReasonLength ? Base->pReason : "", Body);
-    if (FAILED(Result) || FAILED(StringCbLengthA(Reply->Data, sizeof(Reply->Data), &Length)) ||
-        Body > sizeof(Reply->Data) - Length)
-        Error = ERROR_NOT_SUPPORTED;
+                             Base->ReasonLength ? Base->pReason : "");
+    if (FAILED(Result) || FAILED(StringCbLengthA(Reply->Data, sizeof(Reply->Data), &Length)))
+        Error = ERROR_INSUFFICIENT_BUFFER;
     else
+        Error = HttpResponseHeaders(Reply, &Length, &Base->Headers, Body, NoBody);
+    if (!Error)
     {
-        if (Body)
-            CopyMemory(Reply->Data + Length, Chunk->FromMemory.pBuffer, Body);
-        Length += Body;
+        if (Length >= sizeof(Reply->Data) ||
+            FAILED(StringCbPrintfA(Reply->Data + Length, sizeof(Reply->Data) - Length,
+                                   NoBody ? "\r\n" : "Content-Length: %lu\r\n\r\n", Body)) ||
+            FAILED(StringCbLengthA(Reply->Data, sizeof(Reply->Data), &Length)) ||
+            Body > sizeof(Reply->Data) - Length)
+            Error = ERROR_INSUFFICIENT_BUFFER;
+    }
+    if (!Error)
+    {
+        for (Index = 0; Index < Count; Index++)
+        {
+            ULONG Size = Chunks[Index].FromMemory.BufferLength;
+            if (Size)
+                CopyMemory(Reply->Data + Length, Chunks[Index].FromMemory.pBuffer, Size);
+            Length += Size;
+        }
         Error = HttpControlInput(Queue, IOCTL_HTTP_REPLY, Reply,
                                  FIELD_OFFSET(HTTP_REPLY, Data) + (ULONG)Length);
         if (!Error && Returned)
