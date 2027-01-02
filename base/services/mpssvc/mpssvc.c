@@ -212,6 +212,7 @@ static DWORD
 MpsOpenAndLoadEngine(
     _In_opt_ HKEY PolicyKey,
     _In_ BOOL Initial,
+    _In_opt_ HANDLE ChangeEvent,
     _Out_ HANDLE *Engine,
     _Out_ BOOL *Retry)
 {
@@ -256,6 +257,12 @@ MpsOpenAndLoadEngine(
         }
     }
 
+    if (Error == ERROR_SUCCESS && ChangeEvent && !Initial)
+    {
+        DWORD Wait = WaitForSingleObject(ChangeEvent, 0);
+        if (Wait != WAIT_TIMEOUT)
+            Error = Wait == WAIT_FAILED ? GetLastError() : ERROR_RETRY;
+    }
     if (Error == ERROR_SUCCESS)
         Error = FwpmTransactionCommit0(NewEngine);
     if (Error != ERROR_SUCCESS)
@@ -331,6 +338,8 @@ MpsWatchPolicy(
     _Inout_ HKEY *PolicyKey,
     _In_ HANDLE ChangeEvent)
 {
+    if (!ResetEvent(ChangeEvent))
+        return FALSE;
     if (*PolicyKey != NULL && MpsNotifyPolicy(*PolicyKey, ChangeEvent))
         return TRUE;
 
@@ -407,7 +416,7 @@ MpsServiceMain(
         return;
     }
 
-    ChangeEvent = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ChangeEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     NetworkEvent = CreateEventW(NULL, FALSE, FALSE, NULL);
     if (ChangeEvent == NULL || NetworkEvent == NULL)
     {
@@ -438,7 +447,7 @@ MpsServiceMain(
 
     WatchPolicy = MpsWatchPolicy(&PolicyKey, ChangeEvent);
     if (Error == ERROR_SUCCESS)
-        Error = MpsOpenAndLoadEngine(PolicyKey, TRUE, &Engine, &Retry);
+        Error = MpsOpenAndLoadEngine(PolicyKey, TRUE, NULL, &Engine, &Retry);
 
     if (Error == ERROR_SUCCESS)
     {
@@ -476,7 +485,8 @@ MpsServiceMain(
                 if (!WatchPolicy || WaitResult == WAIT_OBJECT_0 + 2)
                     WatchPolicy = MpsWatchPolicy(&PolicyKey, ChangeEvent);
 
-                if (MpsOpenAndLoadEngine(PolicyKey, FALSE, &NewEngine, &Retry) == ERROR_SUCCESS)
+                if (MpsOpenAndLoadEngine(PolicyKey, FALSE, WatchPolicy ? ChangeEvent : NULL,
+                                         &NewEngine, &Retry) == ERROR_SUCCESS)
                 {
                     if (Engine != NULL)
                         FwpmEngineClose0(Engine);
