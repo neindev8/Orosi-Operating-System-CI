@@ -59,6 +59,7 @@ typedef struct _WFP_IOCTL_SA_TRAFFIC
     UCHAR Remote[16];
 } WFP_IOCTL_SA_TRAFFIC;
 #define WFP_ENUM_PAGE_LIMIT 32
+#define WFP_SA_SESSION_LIMIT 64
 
 typedef struct _WFP_IOCTL_CURSOR
 {

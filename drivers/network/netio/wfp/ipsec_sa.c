@@ -7,7 +7,7 @@
 
 #include "wfp.h"
 
-#define WFP_SA_SESSION_LIMIT 64
+#define WFP_SA_CURSOR_LIMIT 8
 #define WFP_SA_GLOBAL_LIMIT 4096
 
 typedef struct _WFP_SA_CONTEXT
@@ -19,6 +19,33 @@ typedef struct _WFP_SA_CONTEXT
 
 static LONG WfpSaCount;
 static DECLSPEC_ALIGN(8) LONG64 WfpSaLastId;
+
+typedef struct _WFP_SA_CURSOR
+{
+    LIST_ENTRY Link;
+    UINT64 Id;
+    ULONG Count;
+    ULONG Position;
+    UINT64 Ids[WFP_SA_SESSION_LIMIT];
+} WFP_SA_CURSOR;
+
+static DECLSPEC_ALIGN(8) LONG64 WfpSaLastCursor;
+static LONG WfpSaCursorCount;
+
+static VOID
+WfpSaFreeCursor(WFP_SA_CURSOR *Cursor)
+{
+    RemoveEntryList(&Cursor->Link);
+    ExFreePoolWithTag(Cursor, WFP_TAG);
+    InterlockedDecrement(&WfpSaCursorCount);
+}
+
+VOID
+WfpSaCloseCursors(PLIST_ENTRY Cursors)
+{
+    while (!IsListEmpty(Cursors))
+        WfpSaFreeCursor(CONTAINING_RECORD(Cursors->Flink, WFP_SA_CURSOR, Link));
+}
 
 static VOID
 WfpSaFree(WFP_SA_CONTEXT *Context)
@@ -65,6 +92,81 @@ WfpSaValidateFilter(HANDLE Session, const WFP_IOCTL_SA_TRAFFIC *Traffic)
         Status = STATUS_FWP_INCOMPATIBLE_LAYER;
     FwpmFreeMemory0((void **)&Filter);
     return Status;
+}
+
+NTSTATUS
+WfpSaEnumerate(HANDLE Session, PLIST_ENTRY Contexts, PLIST_ENTRY Cursors, ULONG Code,
+               const WFP_IOCTL_CURSOR *Request, PVOID Buffer, ULONG Length, PULONG_PTR Information)
+{
+    PLIST_ENTRY Link;
+    WFP_SA_CURSOR *Cursor;
+    ULONG Count = 0;
+    NTSTATUS Status;
+
+    *Information = 0;
+    if (Request->HasProvider || Request->Requested > WFP_SA_SESSION_LIMIT)
+        return STATUS_INVALID_PARAMETER;
+    if (Code == IOCTL_WFP_ENUM_OPEN)
+    {
+        if (Length < sizeof(UINT64))
+            return STATUS_BUFFER_TOO_SMALL;
+        for (Link = Cursors->Flink; Link != Cursors; Link = Link->Flink)
+            Count++;
+        if (Count >= WFP_SA_CURSOR_LIMIT)
+            return STATUS_QUOTA_EXCEEDED;
+        if (InterlockedIncrement(&WfpSaCursorCount) > WFP_SA_GLOBAL_LIMIT)
+        {
+            InterlockedDecrement(&WfpSaCursorCount);
+            return STATUS_QUOTA_EXCEEDED;
+        }
+        Cursor = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Cursor), WFP_TAG);
+        if (!Cursor)
+        {
+            InterlockedDecrement(&WfpSaCursorCount);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        Cursor->Count = Cursor->Position = 0;
+        Cursor->Id = (ULONG_PTR)(MAXULONG_PTR - InterlockedIncrement64(&WfpSaLastCursor));
+        InsertTailList(Cursors, &Cursor->Link);
+        for (Link = Contexts->Flink; Link != Contexts; Link = Link->Flink)
+        {
+            WFP_SA_CONTEXT *Context = CONTAINING_RECORD(Link, WFP_SA_CONTEXT, Link);
+            Status = WfpSaValidateFilter(Session, &Context->Traffic);
+            if (Status == STATUS_FWP_FILTER_NOT_FOUND)
+                continue;
+            if (!NT_SUCCESS(Status))
+            {
+                WfpSaFreeCursor(Cursor);
+                return Status;
+            }
+            Cursor->Ids[Cursor->Count++] = Context->Id;
+        }
+        *(UINT64 *)Buffer = Cursor->Id;
+        *Information = sizeof(UINT64);
+        return STATUS_SUCCESS;
+    }
+    for (Link = Cursors->Flink; Link != Cursors; Link = Link->Flink)
+    {
+        Cursor = CONTAINING_RECORD(Link, WFP_SA_CURSOR, Link);
+        if (Cursor->Id != Request->Id)
+            continue;
+        if (Code == IOCTL_WFP_ENUM_CLOSE)
+        {
+            WfpSaFreeCursor(Cursor);
+            return STATUS_SUCCESS;
+        }
+        if (Code != IOCTL_WFP_ENUM_NEXT)
+            return STATUS_INVALID_DEVICE_REQUEST;
+        Count = min(Cursor->Count - Cursor->Position, Request->Requested);
+        if (Length < Count * sizeof(UINT64))
+            return STATUS_BUFFER_TOO_SMALL;
+        if (Count)
+            RtlCopyMemory(Buffer, Cursor->Ids + Cursor->Position, Count * sizeof(UINT64));
+        Cursor->Position += Count;
+        *Information = Count * sizeof(UINT64);
+        return STATUS_SUCCESS;
+    }
+    return STATUS_INVALID_HANDLE;
 }
 
 NTSTATUS

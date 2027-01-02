@@ -16,6 +16,7 @@ typedef struct _WFP_FILE
     FAST_MUTEX Lock;
     HANDLE Session;
     LIST_ENTRY SaContexts;
+    LIST_ENTRY SaCursors;
     BOOLEAN Dynamic;
     BOOLEAN Transaction;
     PACCESS_TOKEN Token;   /* effective token of the opener, referenced */
@@ -427,9 +428,10 @@ WfpQueryCallout(HANDLE Session, ULONG Code, PVOID Buffer, ULONG InputLength,
 }
 
 static NTSTATUS
-WfpCursorControl(HANDLE Session, ULONG Code, PVOID Buffer, ULONG InputLength,
+WfpCursorControl(PWFP_FILE File, ULONG Code, PVOID Buffer, ULONG InputLength,
                  ULONG OutputLength, PULONG_PTR Information)
 {
+    HANDLE Session = File->Session;
     WFP_IOCTL_CURSOR Cursor;
     WFP_IOCTL_PAGE *Page = Buffer;
     FWPM_SUBLAYER_ENUM_TEMPLATE0 Template = {0};
@@ -450,6 +452,9 @@ WfpCursorControl(HANDLE Session, ULONG Code, PVOID Buffer, ULONG InputLength,
     if (InputLength != (Callouts && Code == IOCTL_WFP_ENUM_OPEN ?
                         sizeof(WFP_IOCTL_CALLOUT_OPEN) : sizeof(Cursor)))
         return STATUS_INVALID_PARAMETER;
+    if (Cursor.Kind == IOCTL_WFP_SA_QUERY)
+        return WfpSaEnumerate(Session, &File->SaContexts, &File->SaCursors, Code,
+                              &Cursor, Buffer, OutputLength, Information);
     if (!Providers && !Callouts && Cursor.Kind != IOCTL_WFP_SUBLAYER_GET_KEY)
         return STATUS_INVALID_PARAMETER;
     if (Code == IOCTL_WFP_ENUM_OPEN)
@@ -722,7 +727,7 @@ WfpDeviceControl(
         case IOCTL_WFP_ENUM_OPEN:
         case IOCTL_WFP_ENUM_NEXT:
         case IOCTL_WFP_ENUM_CLOSE:
-            return WfpCursorControl(File->Session, ControlCode, Buffer, InputLength, OutputLength, Information);
+            return WfpCursorControl(File, ControlCode, Buffer, InputLength, OutputLength, Information);
 
         case IOCTL_WFP_CALLOUT_GET_KEY:
         case IOCTL_WFP_CALLOUT_GET_ID:
@@ -882,6 +887,7 @@ WfpDispatch(
             }
             ExInitializeFastMutex(&File->Lock);
             InitializeListHead(&File->SaContexts);
+            InitializeListHead(&File->SaCursors);
             File->Dynamic = FALSE;
             File->Transaction = FALSE;
             File->Session = NULL;
@@ -896,6 +902,7 @@ WfpDispatch(
             WfpBfeDisconnect(File);
             if (File->Session != NULL)
             {
+                WfpSaCloseCursors(&File->SaCursors);
                 WfpSaCleanup(&File->SaContexts);
                 FwpmEngineClose0(File->Session);
                 File->Session = NULL;

@@ -1060,6 +1060,66 @@ IPsecSaContextDeleteById0(HANDLE Engine, UINT64 Id)
 }
 
 DWORD WINAPI
+IPsecSaContextCreateEnumHandle0(HANDLE Engine, const IPSEC_SA_CONTEXT_ENUM_TEMPLATE0 *Template, HANDLE *Handle)
+{
+    if (!Handle)
+        return ERROR_INVALID_PARAMETER;
+    *Handle = NULL;
+    if (Template && (Template->localSubNet.type != FWP_EMPTY || Template->remoteSubNet.type != FWP_EMPTY))
+        return ERROR_NOT_SUPPORTED;
+    return WfpOpenCursor(Engine, IOCTL_WFP_SA_QUERY, NULL, NULL, Handle);
+}
+
+DWORD WINAPI
+IPsecSaContextDestroyEnumHandle0(HANDLE Engine, HANDLE Handle)
+{
+    return WfpCloseCursor(Engine, IOCTL_WFP_SA_QUERY, Handle);
+}
+
+DWORD WINAPI
+IPsecSaContextEnum0(HANDLE Engine, HANDLE Handle, UINT32 Requested,
+                    IPSEC_SA_CONTEXT0 ***Entries, UINT32 *Count)
+{
+    WFP_IOCTL_CURSOR Cursor = {0};
+    UINT64 Ids[WFP_SA_SESSION_LIMIT];
+    IPSEC_SA_CONTEXT0 **Block, *Values;
+    ULONG_PTR Bytes;
+    DWORD Error, Index, Offset;
+
+    if (!Entries || !Count)
+        return ERROR_INVALID_PARAMETER;
+    *Entries = NULL;
+    *Count = 0;
+    if (!Requested)
+        return ERROR_INVALID_PARAMETER;
+    Cursor.Kind = IOCTL_WFP_SA_QUERY;
+    Cursor.Id = (ULONG_PTR)Handle;
+    Cursor.Requested = min(Requested, WFP_SA_SESSION_LIMIT);
+    Offset = (Cursor.Requested * sizeof(*Block) + 7) & ~7u;
+    Block = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Offset + Cursor.Requested * sizeof(*Values));
+    if (!Block)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    Error = WfpControlWithSize(Engine, IOCTL_WFP_ENUM_NEXT, &Cursor, sizeof(Cursor),
+                               Ids, Cursor.Requested * sizeof(UINT64), &Bytes);
+    if (!Error && (Bytes % sizeof(UINT64) || Bytes > Cursor.Requested * sizeof(UINT64)))
+        Error = ERROR_INVALID_DATA;
+    if (Error || !Bytes)
+    {
+        HeapFree(GetProcessHeap(), 0, Block);
+        return Error;
+    }
+    Values = (IPSEC_SA_CONTEXT0 *)((BYTE *)Block + Offset);
+    *Count = (UINT32)(Bytes / sizeof(UINT64));
+    for (Index = 0; Index < *Count; Index++)
+    {
+        Values[Index].saContextId = Ids[Index];
+        Block[Index] = &Values[Index];
+    }
+    *Entries = Block;
+    return ERROR_SUCCESS;
+}
+
+DWORD WINAPI
 IPsecSaContextGetById0(HANDLE Engine, UINT64 Id, IPSEC_SA_CONTEXT0 **Context)
 {
     ULONG_PTR Bytes;

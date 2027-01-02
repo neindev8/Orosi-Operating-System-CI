@@ -107,10 +107,10 @@
 @ stub IPsecSaContextAddInbound0
 @ stub IPsecSaContextAddOutbound0
 @ stdcall IPsecSaContextCreate0(ptr ptr ptr ptr)
-@ stub IPsecSaContextCreateEnumHandle0
+@ stdcall IPsecSaContextCreateEnumHandle0(ptr ptr ptr)
 @ stdcall IPsecSaContextDeleteById0(ptr int64)
-@ stub IPsecSaContextDestroyEnumHandle0
-@ stub IPsecSaContextEnum0
+@ stdcall IPsecSaContextDestroyEnumHandle0(ptr ptr)
+@ stdcall IPsecSaContextEnum0(ptr ptr long ptr ptr)
 @ stub IPsecSaContextExpire0
 @ stdcall IPsecSaContextGetById0(ptr int64 ptr)
 @ stub IPsecSaContextGetSpi0
