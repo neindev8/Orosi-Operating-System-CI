@@ -215,7 +215,7 @@ HttpTransfer(HTTP_QUEUE *Queue, PWSK_SOCKET Socket, BOOLEAN Send, ULONG Offset, 
     return Status;
 }
 
-static BOOLEAN
+static VOID
 HttpHeaders(HTTP_QUEUE *Queue, HTTP_FRAME *Frame, HTTP_REQUEST_HEADERS *Headers, PCHAR User)
 {
     static PCSTR const Names[HttpHeaderRequestMaximum] =
@@ -243,11 +243,12 @@ HttpHeaders(HTTP_QUEUE *Queue, HTTP_FRAME *Frame, HTTP_REQUEST_HEADERS *Headers,
             if (RtlEqualString(&Name, &Known, TRUE))
                 break;
         }
-        if (Id < HttpHeaderRequestMaximum)
+        /* A known header seen again (a second Accept or Cookie line) is kept
+         * as an unknown header under its own name, so no value is lost and the
+         * receive still succeeds. */
+        if (Id < HttpHeaderRequestMaximum && !Headers->KnownHeaders[Id].pRawValue)
         {
             HTTP_KNOWN_HEADER *Header = &Headers->KnownHeaders[Id];
-            if (Header->pRawValue)
-                return FALSE;
             Header->pRawValue = User + Field->ValueOffset;
             Header->RawValueLength = Field->ValueLength;
         }
@@ -260,7 +261,6 @@ HttpHeaders(HTTP_QUEUE *Queue, HTTP_FRAME *Frame, HTTP_REQUEST_HEADERS *Headers,
             Header->RawValueLength = Field->ValueLength;
         }
     }
-    return TRUE;
 }
 
 static HTTP_VERB
@@ -332,11 +332,7 @@ HttpDeliver(HTTP_QUEUE *Queue, HTTP_FRAME *Frame, SOCKADDR_IN *Addresses, HTTP_V
         return FALSE;
     RtlZeroMemory(&Request, sizeof(Request));
     User = MmGetMdlVirtualAddress(Irp->MdlAddress);
-    if (!HttpHeaders(Queue, Frame, &Base->Headers, User + Offset))
-    {
-        HttpComplete(Irp, STATUS_INVALID_PARAMETER, 0);
-        return FALSE;
-    }
+    HttpHeaders(Queue, Frame, &Base->Headers, User + Offset);
     UrlOffset = UnknownOffset + Base->Headers.UnknownHeaderCount * sizeof(HTTP_UNKNOWN_HEADER);
     Size = UrlOffset + (ULONG)(8 + Frame->HostLength + Frame->TargetLength) * sizeof(WCHAR);
     if (MmGetMdlByteCount(Irp->MdlAddress) < Size)
