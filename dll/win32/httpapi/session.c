@@ -527,7 +527,7 @@ HttpRemoveUrl(HANDLE Queue, PCWSTR Url)
 }
 
 static ULONG
-HttpResponseHeaders(HTTP_REPLY *Reply, SIZE_T *Length, const HTTP_RESPONSE_HEADERS *Headers, ULONG Body, BOOL NoBody)
+HttpResponseHeaders(HTTP_REPLY *Reply, size_t *Length, const HTTP_RESPONSE_HEADERS *Headers, ULONG Body, BOOL NoBody)
 {
     static const char *const Names[] = {
         "Cache-Control", NULL, "Date", NULL, "Pragma", NULL, NULL, NULL, "Via", "Warning",
@@ -669,7 +669,7 @@ HttpSendHttpResponse(HANDLE Queue, HTTP_REQUEST_ID Id, ULONG Flags, HTTP_RESPONS
     HTTP_REPLY *Reply;
     HTTP_RESPONSE_V1 *Base;
     ULONG Error, Body = 0, Index;
-    SIZE_T Length;
+    size_t Length;
     HTTP_DATA_CHUNK Chunks[16];
     USHORT Count;
     BOOL NoBody, More = Flags == HTTP_SEND_RESPONSE_FLAG_MORE_DATA;
