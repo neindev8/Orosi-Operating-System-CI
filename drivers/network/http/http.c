@@ -347,6 +347,8 @@ HttpServe(HTTP_QUEUE *Queue, PWSK_SOCKET Socket, SOCKADDR_IN *Addresses, PCSTR H
         Queue->Data[Frame.TargetOffset + Frame.TargetLength + 8] != '1' ||
         Frame.HostLength != HostLength ||
         RtlCompareMemory(Queue->Data + Frame.HostOffset, Host, HostLength) != HostLength ||
+        !HttpRouteMatches(Queue->Route.Path, Queue->Route.PathLength,
+                          Queue->Data + Frame.TargetOffset, Frame.TargetLength) ||
         !HttpDeliver(Queue, &Frame, Addresses))
         return;
     HttpWait(Queue, &Queue->Replied, 10);
@@ -424,7 +426,8 @@ HttpControl(HTTP_QUEUE *Queue, ULONG Code, PVOID Buffer, ULONG Size)
     OBJECT_ATTRIBUTES Attributes;
     NTSTATUS Status = STATUS_INVALID_PARAMETER;
     HTTP_REPLY *Reply = Buffer;
-    HTTP_QUEUE_ROUTE *Route = Buffer;
+    HTTP_QUEUE_ROUTE LocalRoute = {0};
+    HTTP_QUEUE_ROUTE *Route = &LocalRoute;
     KIRQL Level;
 
     KeWaitForSingleObject(&Queue->Control, Executive, KernelMode, FALSE, NULL);
@@ -466,13 +469,22 @@ HttpControl(HTTP_QUEUE *Queue, ULONG Code, PVOID Buffer, ULONG Size)
             }
         }
     }
-    else if (Size == sizeof(*Route))
+    else if (Size == sizeof(*Route) || Size == FIELD_OFFSET(HTTP_QUEUE_ROUTE, PathLength))
     {
+        RtlCopyMemory(Route, Buffer, Size);
+        if (Route->PathLength > sizeof(Route->Path) ||
+            !HttpRouteMatches(Route->Path, Route->PathLength, Route->Path, Route->PathLength))
+        {
+            KeReleaseMutex(&Queue->Control, FALSE);
+            return STATUS_INVALID_PARAMETER;
+        }
         Route->Process = Route->Group ? HandleToUlong(PsGetCurrentProcessId()) : 0;
         if (Code == IOCTL_HTTP_UNLISTEN)
         {
             Status = STATUS_OBJECT_NAME_NOT_FOUND;
             if (Queue->Thread && Route->Port == Queue->Route.Port &&
+                Route->PathLength == Queue->Route.PathLength &&
+                RtlCompareMemory(Route->Path, Queue->Route.Path, Route->PathLength) == Route->PathLength &&
                 Route->Group == Queue->Route.Group && Route->Process == Queue->Route.Process)
             {
                 HttpStop(Queue);

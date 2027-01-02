@@ -295,7 +295,12 @@ static ULONG
 HttpControlInput(HANDLE Queue, DWORD Code, PVOID Input, ULONG Size)
 {
     DWORD Signature = 0, Bytes = 0;
-    ULONG Error = HttpControlSync(Queue, Code, Input, Size, &Signature, sizeof(Signature), &Bytes);
+    ULONG Error;
+
+    if ((Code == IOCTL_HTTP_LISTEN || Code == IOCTL_HTTP_UNLISTEN) &&
+        Size == sizeof(HTTP_QUEUE_ROUTE) && !((HTTP_QUEUE_ROUTE *)Input)->PathLength)
+        Size = FIELD_OFFSET(HTTP_QUEUE_ROUTE, PathLength);
+    Error = HttpControlSync(Queue, Code, Input, Size, &Signature, sizeof(Signature), &Bytes);
 
     if (!Error && Code == IOCTL_HTTP_QUEUE_CHECK &&
         (Bytes != sizeof(Signature) || Signature != HTTP_QUEUE_SIGNATURE))
@@ -310,7 +315,7 @@ HttpQueueControl(HANDLE Queue, DWORD Code)
 }
 
 static ULONG
-HttpLoopbackPort(PCWSTR Url, ULONG *Result)
+HttpLoopbackRoute(PCWSTR Url, HTTP_QUEUE_ROUTE *Route)
 {
     static const WCHAR Prefix[] = L"http://127.0.0.1:";
     ULONG Port = 0;
@@ -330,9 +335,22 @@ HttpLoopbackPort(PCWSTR Url, ULONG *Result)
     }
     if (!Port || *Url != '/')
         return ERROR_INVALID_PARAMETER;
-    if (Url[1] || Port < 1024)
+    if (Port < 1024)
         return ERROR_NOT_SUPPORTED;
-    *Result = Port;
+    Route->Port = Port;
+    if (!Url[1])
+        return ERROR_SUCCESS;
+    while (*Url)
+    {
+        WCHAR Ch = *Url++;
+        if (Route->PathLength == ARRAYSIZE(Route->Path) || Ch > 127)
+            return ERROR_NOT_SUPPORTED;
+        if (Ch >= 'A' && Ch <= 'Z')
+            Ch += 'a' - 'A';
+        Route->Path[Route->PathLength++] = (CHAR)Ch;
+    }
+    if (Route->Path[Route->PathLength - 1] != '/')
+        return ERROR_INVALID_PARAMETER;
     return ERROR_SUCCESS;
 }
 
@@ -340,7 +358,7 @@ static ULONG
 HttpLoopbackUrl(HANDLE Queue, PCWSTR Url, DWORD Code)
 {
     HTTP_QUEUE_ROUTE Route = {0};
-    ULONG Error = HttpLoopbackPort(Url, &Route.Port);
+    ULONG Error = HttpLoopbackRoute(Url, &Route);
     if (Error)
         return Error;
     Error = HttpQueueControl(Queue, IOCTL_HTTP_QUEUE_CHECK);
@@ -398,7 +416,7 @@ HttpAddUrlToUrlGroup(HTTP_URL_GROUP_ID Id, PCWSTR Url, HTTP_URL_CONTEXT Context,
 
     if (Reserved)
         return ERROR_INVALID_PARAMETER;
-    Error = HttpLoopbackPort(Url, &Route.Port);
+    Error = HttpLoopbackRoute(Url, &Route);
     if (Error)
         return Error;
     Route.Group = Id;
@@ -425,17 +443,20 @@ ULONG WINAPI
 HttpRemoveUrlFromUrlGroup(HTTP_URL_GROUP_ID Id, PCWSTR Url, ULONG Flags)
 {
     HTTP_OBJECT *Group;
-    ULONG Error = ERROR_SUCCESS, Port = 0;
+    ULONG Error = ERROR_SUCCESS;
+    HTTP_QUEUE_ROUTE Route = {0};
 
     if (Flags & ~HTTP_URL_FLAG_REMOVE_ALL)
         return ERROR_INVALID_PARAMETER;
-    if (!Flags && (Error = HttpLoopbackPort(Url, &Port)))
+    if (!Flags && (Error = HttpLoopbackRoute(Url, &Route)))
         return Error;
     AcquireSRWLockExclusive(&HttpLock);
     Group = HttpLookupLocked(Id, TRUE);
     if (!Group)
         Error = ERROR_INVALID_PARAMETER;
-    else if (!Flags && Group->Route.Port != Port)
+    else if (!Flags && (Group->Route.Port != Route.Port ||
+                        Group->Route.PathLength != Route.PathLength ||
+                        memcmp(Group->Route.Path, Route.Path, Route.PathLength)))
         Error = ERROR_FILE_NOT_FOUND;
     else if (Group->Route.Port)
     {

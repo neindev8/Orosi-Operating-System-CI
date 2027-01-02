@@ -26,6 +26,8 @@ typedef struct _HTTP_QUEUE_ROUTE
     ULONGLONG Context;
     ULONG Process;
     ULONG Port;
+    ULONG PathLength;
+    CHAR Path[256];
 } HTTP_QUEUE_ROUTE;
 
 typedef struct _HTTP_REPLY

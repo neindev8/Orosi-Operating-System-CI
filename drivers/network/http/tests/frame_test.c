@@ -36,6 +36,14 @@ int main(void)
     CHECK(PARSE(HEAD "Content-Length: -1\r\n\r\n") == HttpParseInvalid);
     CHECK(PARSE(HEAD "Content-Length: 999999999999999999999\r\n\r\n") == HttpParseTooLarge);
     CHECK(PARSE(HEAD "Content-Length: 0\r\nTransfer-Encoding: chunked\r\n\r\n") == HttpParseUnsupported);
+    CHECK(HttpRouteMatches("/api/", 5, "/API/item?x=1", 13));
+    CHECK(HttpRouteMatches("/api/", 5, "/api/", 5));
+    CHECK(!HttpRouteMatches("/api/", 5, "/api", 4));
+    CHECK(!HttpRouteMatches("/api/", 5, "/apis/", 6));
+    CHECK(!HttpRouteMatches("/api/", 5, "/api/../b", 9));
+    CHECK(!HttpRouteMatches("/api/", 5, "/api/%2f", 8));
+    CHECK(!HttpRouteMatches("/api/", 5, "/api//b", 7));
+    CHECK(!HttpRouteMatches("/api/", 5, "/api/..", 7));
     memset(Long, 'A', sizeof(Long));
     CHECK(HttpParseFrame(Long, sizeof(Long), &Frame) == HttpParseTooLarge);
     memcpy(Long, HEAD, sizeof(HEAD) - 1);

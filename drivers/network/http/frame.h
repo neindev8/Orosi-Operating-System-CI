@@ -8,6 +8,8 @@
 
 #include <stddef.h>
 
+int HttpRouteMatches(const char *Prefix, size_t PrefixLength, const char *Target, size_t TargetLength);
+
 #define HTTP_MAX_HEADER_BYTES 16384
 #define HTTP_MAX_BODY_BYTES (1024 * 1024)
 #define HTTP_MAX_FIELDS 100

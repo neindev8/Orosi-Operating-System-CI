@@ -7,6 +7,37 @@
 
 #include "frame.h"
 
+int
+HttpRouteMatches(const char *Prefix, size_t PrefixLength, const char *Target, size_t TargetLength)
+{
+    size_t Index, Segment = 1;
+
+    if (!PrefixLength)
+        return 1;
+    if (TargetLength < PrefixLength || Prefix[0] != '/' || Prefix[PrefixLength - 1] != '/')
+        return 0;
+    for (Index = 0; Index < TargetLength; Index++)
+    {
+        char Ch = Target[Index];
+        if (Ch == '?')
+            break;
+        if (Ch >= 'A' && Ch <= 'Z')
+            Ch += 'a' - 'A';
+        if (Index < PrefixLength && Ch != Prefix[Index])
+            return 0;
+        if (Ch == '/')
+        {
+            if (Index && (Segment == Index || Target[Index - 1] == '.'))
+                return 0;
+            Segment = Index + 1;
+        }
+        else if (!(Ch >= 'a' && Ch <= 'z') && !(Ch >= '0' && Ch <= '9') &&
+                 Ch != '-' && Ch != '_' && Ch != '.' && Ch != '~')
+            return 0;
+    }
+    return Index >= PrefixLength && Target[Index - 1] != '.';
+}
+
 static int
 HttpToken(char Ch)
 {
