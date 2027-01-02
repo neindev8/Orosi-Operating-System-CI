@@ -207,49 +207,6 @@ DWORD WINAPI RasEnumAutodialAddressesW(LPWSTR *a, LPDWORD b, LPDWORD c)
 }
 
 /**************************************************************************
- *                 RasEnumDevicesA		[RASAPI32.19]
- *
- * Just return a virtual modem to see what other APIs programs will
- * call with it.
- */
-DWORD WINAPI RasEnumDevicesA(LPRASDEVINFOA lpRasDevinfo, LPDWORD lpcb, LPDWORD lpcDevices)
-{
-	if (!lpcb || !lpcDevices)
-            return ERROR_INVALID_PARAMETER;
-
-	FIXME("(%p,%p,%p),stub!\n",lpRasDevinfo,lpcb,lpcDevices);
-
-	if(lpRasDevinfo && lpRasDevinfo->dwSize != sizeof(RASDEVINFOA))
-		return ERROR_INVALID_SIZE;
-
-#ifdef __REACTOS__
-	if (!*lpcb) {
-		*lpcb = sizeof(RASDEVINFOA);
-		return ERROR_BUFFER_TOO_SMALL;
-	}
-#endif
-	*lpcDevices = 1;
-
-	if (!lpRasDevinfo || (*lpcb < sizeof(RASDEVINFOA))) {
-		*lpcb = sizeof(RASDEVINFOA);
-		return ERROR_BUFFER_TOO_SMALL;
-	}
-	/* honor dwSize ? */
-	strcpy(lpRasDevinfo->szDeviceType, RASDT_Modem);
-	strcpy(lpRasDevinfo->szDeviceName, "WINE virtmodem");
-	return 0;
-}
-
-/**************************************************************************
- *                 RasEnumDevicesW		[RASAPI32.20]
- */
-DWORD WINAPI RasEnumDevicesW(LPRASDEVINFOW a, LPDWORD b, LPDWORD c)
-{
-	FIXME("(%p,%p,%p),stub!\n",a,b,c);
-	return 0;
-}
-
-/**************************************************************************
  *                 RasGetAutodialAddressA	[RASAPI32.24]
  */
 DWORD WINAPI RasGetAutodialAddressA(LPCSTR a, LPDWORD b, LPRASAUTODIALENTRYA c,
