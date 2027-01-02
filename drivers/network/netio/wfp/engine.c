@@ -206,6 +206,24 @@ WfpFindSession(
     return Session;
 }
 
+BOOLEAN
+WfpSessionInTransaction(
+    _In_ HANDLE Handle)
+{
+    PWFP_SESSION Session;
+    BOOLEAN InTransaction = FALSE;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    Session = WfpFindSessionLocked(Handle);
+    if (Session != NULL)
+    {
+        InTransaction = Session->InTransaction;
+    }
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+    return InTransaction;
+}
+
 static
 PWFP_PROVIDER
 WfpFindProviderLocked(

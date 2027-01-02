@@ -728,7 +728,9 @@ WfpDeviceControl(
         case IOCTL_WFP_TRANSACTION_ABORT:
             Status = ControlCode == IOCTL_WFP_TRANSACTION_COMMIT ?
                      FwpmTransactionCommit0(File->Session) : FwpmTransactionAbort0(File->Session);
-            File->Transaction = FALSE;
+            /* Follow the engine, not the result: the transaction is over only
+             * when the engine says this session no longer has one */
+            File->Transaction = WfpSessionInTransaction(File->Session);
             return Status;
 
         case IOCTL_WFP_FILTER_ADD:

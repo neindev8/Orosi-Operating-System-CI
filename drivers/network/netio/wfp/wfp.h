@@ -236,6 +236,10 @@ extern NDIS_HANDLE WfpNblPool;
 VOID
 WfpInitialize(VOID);
 
+BOOLEAN
+WfpSessionInTransaction(
+    _In_ HANDLE Handle);
+
 PWFP_CALLOUT
 WfpFindCalloutById(
     _In_ UINT32 Id);
