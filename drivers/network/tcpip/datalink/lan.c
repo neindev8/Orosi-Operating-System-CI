@@ -345,6 +345,29 @@ static VOID LanCompleteNbl(
 {
     PVOID Buffer = Nbl->ProtocolReserved[0];
     PMDL Mdl = NET_BUFFER_FIRST_MDL(NET_BUFFER_LIST_FIRST_NB(Nbl));
+    PNET_BUFFER_LIST Merged = Nbl->ProtocolReserved[1];
+
+    /* A large send carries the payload of the frames merged into it (LanMergeLso):
+       the MDLs that described those go, then each frame completes as its own send */
+    if (Merged)
+    {
+        PMDL Next, Chained;
+        PNET_BUFFER_LIST NextNbl;
+
+        for (Chained = Mdl->Next; Chained; Chained = Next)
+        {
+            Next = Chained->Next;
+            NdisFreeMdl(Chained);
+        }
+        Mdl->Next = NULL;
+        Nbl->ProtocolReserved[1] = NULL;
+        for (; Merged; Merged = NextNbl)
+        {
+            NextNbl = NET_BUFFER_LIST_NEXT_NBL(Merged);
+            NET_BUFFER_LIST_NEXT_NBL(Merged) = NULL;
+            LanCompleteNbl(Adapter, Merged);
+        }
+    }
 
     NdisFreeNetBufferList(Nbl);
     NdisFreeMdl(Mdl);
@@ -1100,6 +1123,200 @@ static struct
 /* Statistics for the throughput runner: NBLs per NdisSendNetBufferLists call. */
 static ULONG LanBatchSends, LanBatchNbls, LanBatchMax;
 
+/* Large send (LSO v2) at the batch flush: lwIP cuts TCP data into MSS-sized
+ * segments, and a run of them that the adapter could have cut itself goes as
+ * one send. A frame joins the run before it when it is the next full segment
+ * of the same connection: TCP/IPv4 with its checksum handed over, a plain IP
+ * header that differs only in length, ID and checksum, the same TCP header
+ * except the sequence number (which follows on) and PSH, and payload after a
+ * segment that was a full MSS. The first frame's headers become the headers
+ * of every segment, with the sums LSO v2 asks for: IP checksum zero, TCP
+ * checksum the pseudo header sum without the length. The MDLs of the other
+ * frames' payload are chained after the first; LanCompleteNbl takes them off
+ * and completes every frame. */
+#define LAN_LSO_HEADER_MAX 60
+
+static ULONG LanTcpSegment(PLAN_ADAPTER Adapter, PNET_BUFFER_LIST Nbl, PUCHAR *Ip, PULONG Header)
+{
+    NDIS_TCP_IP_CHECKSUM_NET_BUFFER_LIST_INFO Info;
+    PNET_BUFFER Nb = NET_BUFFER_LIST_FIRST_NB(Nbl);
+    PUCHAR Data = Nbl->ProtocolReserved[0];
+    ULONG Length = NET_BUFFER_DATA_LENGTH(Nb), Total, Tcp;
+    PUCHAR Frame;
+
+    Info.Value = NET_BUFFER_LIST_INFO(Nbl, TcpIpChecksumNetBufferListInfo);
+    if (!Info.Transmit.IsIPv4 || !Info.Transmit.TcpChecksum || Nbl->ProtocolReserved[1] ||
+        NET_BUFFER_NEXT_NB(Nb) || NET_BUFFER_DATA_OFFSET(Nb) != 0 ||
+        NET_BUFFER_FIRST_MDL(Nb)->Next || Length < Adapter->HeaderSize + 40)
+        return 0;
+
+    Frame = Data + Adapter->HeaderSize;
+    Total = ((ULONG)Frame[2] << 8) | Frame[3];
+    if (Frame[0] != 0x45 || Total + Adapter->HeaderSize != Length)
+        return 0;
+    Tcp = (Frame[20 + 12] >> 4) * 4;
+    if (Tcp < 20 || Tcp > LAN_LSO_HEADER_MAX - 20 || 20 + Tcp > Total ||
+        (Frame[20 + 13] & ~0x18))   /* ACK and PSH only */
+        return 0;
+
+    *Ip = Frame;
+    *Header = 20 + Tcp;
+    return Total - (20 + Tcp);
+}
+
+static BOOLEAN LanSameFlow(PUCHAR A, PUCHAR B, ULONG Header, ULONG Payload)
+{
+    ULONG SeqA = ((ULONG)A[24] << 24) | ((ULONG)A[25] << 16) | ((ULONG)A[26] << 8) | A[27];
+    ULONG SeqB = ((ULONG)B[24] << 24) | ((ULONG)B[25] << 16) | ((ULONG)B[26] << 8) | B[27];
+
+    /* IP: version/length/TOS, flags/fragment offset, TTL/protocol, addresses */
+    if (A[1] != B[1] || !RtlEqualMemory(A + 6, B + 6, 3) || !RtlEqualMemory(A + 12, B + 12, 8))
+        return FALSE;
+    /* TCP: ports, then acknowledgment, data offset, window, urgent pointer and options */
+    if (!RtlEqualMemory(A + 20, B + 20, 4) || !RtlEqualMemory(A + 28, B + 28, 5) ||
+        !RtlEqualMemory(A + 34, B + 34, 2) || !RtlEqualMemory(A + 38, B + 38, Header - 38))
+        return FALSE;
+    return SeqB == SeqA + Payload;
+}
+
+static VOID LanStartLso(PLAN_ADAPTER Adapter, PNET_BUFFER_LIST Head, PUCHAR Ip, ULONG Header,
+                        ULONG Mss, ULONG Length, ULONG Frames, BOOLEAN Push)
+{
+    NDIS_TCP_LARGE_SEND_OFFLOAD_NET_BUFFER_LIST_INFO Lso;
+    ULONG Sum, Total = Length - Adapter->HeaderSize;
+
+    Ip[2] = (UCHAR)(Total >> 8);
+    Ip[3] = (UCHAR)Total;
+    Ip[10] = Ip[11] = 0;
+    if (Push)
+        Ip[20 + 13] |= 0x08;
+    Sum = ((ULONG)Ip[12] << 8 | Ip[13]) + ((ULONG)Ip[14] << 8 | Ip[15]) +
+          ((ULONG)Ip[16] << 8 | Ip[17]) + ((ULONG)Ip[18] << 8 | Ip[19]) + 6;
+    Sum = (Sum & 0xFFFF) + (Sum >> 16);
+    Sum = (Sum & 0xFFFF) + (Sum >> 16);
+    Ip[20 + 16] = (UCHAR)(Sum >> 8);
+    Ip[20 + 17] = (UCHAR)Sum;
+
+    NET_BUFFER_DATA_LENGTH(NET_BUFFER_LIST_FIRST_NB(Head)) = Length;
+    NET_BUFFER_LIST_INFO(Head, TcpIpChecksumNetBufferListInfo) = NULL;
+    Lso.Value = NULL;
+    Lso.LsoV2Transmit.Type = NDIS_TCP_LARGE_SEND_OFFLOAD_V2_TYPE;
+    Lso.LsoV2Transmit.IPVersion = NDIS_TCP_LARGE_SEND_OFFLOAD_IPv4;
+    Lso.LsoV2Transmit.MSS = Mss;
+    Lso.LsoV2Transmit.TcpHeaderOffset = Adapter->HeaderSize + 20;
+    NET_BUFFER_LIST_INFO(Head, TcpLargeSendNetBufferListInfo) = Lso.Value;
+
+    Adapter->TxLsoSends++;
+    Adapter->TxLsoFrames += Frames;
+#if DBG
+    if ((Adapter->TxLsoSends & 0x3FF) == 1)
+        DbgPrint("TCPIP: LSO: %lu large sends carried %lu TCP/IPv4 frames\n", Adapter->TxLsoSends, Adapter->TxLsoFrames);
+#endif
+}
+
+/* Merge the runs in a chain of frames for one adapter; returns the new chain */
+static PNET_BUFFER_LIST LanMergeLso(PLAN_ADAPTER Adapter, PNET_BUFFER_LIST Chain, PULONG Count)
+{
+    ULONG MaxSize = (ULONG)InterlockedCompareExchange(&Adapter->TxLsoV2MaxSize, 0, 0);
+    ULONG MinSegments = (ULONG)InterlockedCompareExchange(&Adapter->TxLsoV2MinSegments, 0, 0);
+    PNET_BUFFER_LIST Out = NULL, *OutTail = &Out, Nbl, Next;
+    PNET_BUFFER_LIST Head = NULL, *MergedTail = NULL;
+    PUCHAR HeadIp = NULL, LastIp = NULL, Ip = NULL;
+    PMDL LastMdl = NULL, Mdl;
+    ULONG Header = 0, Mss = 0, LastPayload = 0, Length = 0, Frames = 0, Payload, ThisHeader = 0;
+    BOOLEAN Push = FALSE;
+
+    if (MaxSize == 0 || Adapter->Media != NdisMedium802_3)
+        return Chain;
+    if (MinSegments < 2)
+        MinSegments = 2;
+
+    *Count = 0;
+    for (Nbl = Chain; ; Nbl = Next)
+    {
+        Next = Nbl ? NET_BUFFER_LIST_NEXT_NBL(Nbl) : NULL;
+        Payload = Nbl ? LanTcpSegment(Adapter, Nbl, &Ip, &ThisHeader) : 0;
+
+        if (Head && Payload && ThisHeader == Header && LastPayload == Mss && Payload <= Mss &&
+            Length + Payload <= MaxSize && LanSameFlow(LastIp, Ip, Header, LastPayload) &&
+            (Mdl = NdisAllocateMdl(Adapter->NdisHandle, Ip + Header, Payload)) != NULL)
+        {
+            /* The next segment of the run: its payload follows the one before it */
+            LastMdl->Next = Mdl;
+            LastMdl = Mdl;
+            NET_BUFFER_LIST_NEXT_NBL(Nbl) = NULL;
+            *MergedTail = Nbl;
+            MergedTail = &NET_BUFFER_LIST_NEXT_NBL(Nbl);
+            Push = Push || (Ip[20 + 13] & 0x08);
+            LastIp = Ip;
+            LastPayload = Payload;
+            Length += Payload;
+            Frames++;
+            continue;
+        }
+
+        /* The run ends: a long enough one goes as one large send, a short one as it was */
+        if (Head)
+        {
+            if (Frames >= MinSegments)
+            {
+                LanStartLso(Adapter, Head, HeadIp, Header, Mss, Length, Frames, Push);
+            }
+            else if (Head->ProtocolReserved[1])
+            {
+                PNET_BUFFER_LIST Back = Head->ProtocolReserved[1], BackNext;
+                PMDL Chained, ChainedNext;
+
+                for (Chained = NET_BUFFER_FIRST_MDL(NET_BUFFER_LIST_FIRST_NB(Head))->Next; Chained; Chained = ChainedNext)
+                {
+                    ChainedNext = Chained->Next;
+                    NdisFreeMdl(Chained);
+                }
+                NET_BUFFER_FIRST_MDL(NET_BUFFER_LIST_FIRST_NB(Head))->Next = NULL;
+                Head->ProtocolReserved[1] = NULL;
+                for (; Back; Back = BackNext)
+                {
+                    BackNext = NET_BUFFER_LIST_NEXT_NBL(Back);
+                    NET_BUFFER_LIST_NEXT_NBL(Head) = NULL;
+                    *OutTail = Head;
+                    OutTail = &NET_BUFFER_LIST_NEXT_NBL(Head);
+                    (*Count)++;
+                    Head = Back;
+                }
+            }
+            NET_BUFFER_LIST_NEXT_NBL(Head) = NULL;
+            *OutTail = Head;
+            OutTail = &NET_BUFFER_LIST_NEXT_NBL(Head);
+            (*Count)++;
+            Head = NULL;
+        }
+        if (!Nbl)
+            break;
+
+        if (Payload && Payload + ThisHeader + Adapter->HeaderSize < MaxSize)
+        {
+            /* A run may start here */
+            Head = Nbl;
+            HeadIp = LastIp = Ip;
+            Header = ThisHeader;
+            Mss = LastPayload = Payload;
+            Length = NET_BUFFER_DATA_LENGTH(NET_BUFFER_LIST_FIRST_NB(Nbl));
+            LastMdl = NET_BUFFER_FIRST_MDL(NET_BUFFER_LIST_FIRST_NB(Nbl));
+            Frames = 1;
+            Push = (Ip[20 + 13] & 0x08) != 0;
+            MergedTail = (PNET_BUFFER_LIST *)&Nbl->ProtocolReserved[1];
+            *MergedTail = NULL;
+            continue;
+        }
+
+        NET_BUFFER_LIST_NEXT_NBL(Nbl) = NULL;
+        *OutTail = Nbl;
+        OutTail = &NET_BUFFER_LIST_NEXT_NBL(Nbl);
+        (*Count)++;
+    }
+    return Out;
+}
+
 static VOID LANBatchFlush(VOID)
 {
     PNET_BUFFER_LIST Head = LanBatch.Head;
@@ -1125,6 +1342,8 @@ static VOID LANBatchFlush(VOID)
         }
         return;
     }
+
+    Head = LanMergeLso(Adapter, Head, &Count);
 
     LanBatchSends++;
     LanBatchNbls += Count;
@@ -1173,6 +1392,22 @@ LanUpdateTxOffload(
     InterlockedExchange(&Adapter->TxTcp4Checksum, Tcp4);
     TI_DbgPrint(MIN_TRACE, ("Adapter %p: TCP/IPv4 transmit checksum offload %s\n",
                             Adapter, Tcp4 ? "on" : "off"));
+
+    /* LSO v2 over IPv4 on Ethernet II, with the checksum path it builds on: the merged
+       frames are those whose TCP checksum was handed over (LanMergeLso) */
+    if (Tcp4 && Adapter->Media == NdisMedium802_3 &&
+        (Offload->LsoV2.IPv4.Encapsulation & NDIS_ENCAPSULATION_IEEE_802_3) &&
+        Offload->LsoV2.IPv4.MaxOffLoadSize > Adapter->MaxPacketSize * 2)
+    {
+        InterlockedExchange(&Adapter->TxLsoV2MinSegments, (LONG)Offload->LsoV2.IPv4.MinSegmentCount);
+        InterlockedExchange(&Adapter->TxLsoV2MaxSize, (LONG)min(Offload->LsoV2.IPv4.MaxOffLoadSize, 0xFFFF));
+    }
+    else
+    {
+        InterlockedExchange(&Adapter->TxLsoV2MaxSize, 0);
+    }
+    TI_DbgPrint(MIN_TRACE, ("Adapter %p: IPv4 large send %lu bytes\n",
+                            Adapter, (ULONG)Adapter->TxLsoV2MaxSize));
 }
 
 /* Hand the TCP checksum of one unfragmented IPv4 frame to the adapter. The field is
@@ -1300,6 +1535,9 @@ VOID LANTransmit(
     }
 
     Nbl->ProtocolReserved[0] = Data;
+    Nbl->ProtocolReserved[1] = NULL;   /* frames merged into this one (LanMergeLso) */
+    NET_BUFFER_LIST_INFO(Nbl, TcpIpChecksumNetBufferListInfo) = NULL;
+    NET_BUFFER_LIST_INFO(Nbl, TcpLargeSendNetBufferListInfo) = NULL;
     Nbl->SourceHandle = Adapter->NdisHandle;
 
     RtlCopyMemory(Data + Adapter->HeaderSize, OldData, OldSize);
