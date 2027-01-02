@@ -532,8 +532,10 @@ WfpNextObjects(HANDLE Engine, DWORD Kind, HANDLE Handle, UINT32 Requested,
         return ERROR_INVALID_PARAMETER;
     *Count = 0;
     *Entries = NULL;
+    /* Fewer entries than requested is a normal answer, and callers often
+     * ask for as many as there are (0xFFFFFFFF): hand out one page at most */
     if (Requested > WFP_ENUM_PAGE_LIMIT)
-        return ERROR_NOT_SUPPORTED;
+        Requested = WFP_ENUM_PAGE_LIMIT;
     Cursor.Kind = Kind;
     Cursor.Id = (ULONG_PTR)Handle;
     Cursor.Requested = Requested;
