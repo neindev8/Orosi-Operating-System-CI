@@ -105,19 +105,32 @@ ReadBooks(LPCWSTR Path, PHONEBOOK **Books)
     return Error;
 }
 
+/* The structure sizes earlier versions defined, which callers built for
+ * them still pass: RASENTRYNAME before Windows 2000 had no flags and no
+ * phonebook path, and RASENTRY grew in Windows NT 4.0 SP, 2000 and XP. */
+#define RAS_ENTRYNAME_V400(T) FIELD_OFFSET(T, dwFlags)
+#define RAS_ENTRY_V400(T) FIELD_OFFSET(T, dwSubEntries)
+#define RAS_ENTRY_V401(T) FIELD_OFFSET(T, dwType)
+#define RAS_ENTRY_V500(T) FIELD_OFFSET(T, dwfOptions2)
+
 static DWORD
 EnumEntries(LPCWSTR Path, void *Buffer, DWORD *Bytes, DWORD *Count, BOOL Ansi)
 {
     PHONEBOOK *Books;
     DWORD Size = Ansi ? sizeof(RASENTRYNAMEA) : sizeof(RASENTRYNAMEW);
+    DWORD Old = Ansi ? RAS_ENTRYNAME_V400(RASENTRYNAMEA) : RAS_ENTRYNAME_V400(RASENTRYNAMEW);
     DWORD Error, Index, Total = 0, Capacity;
     WCHAR *Name;
 
     if (!Bytes || !Count)
         return ERROR_INVALID_PARAMETER;
     Capacity = *Bytes;
-    if (Buffer && Capacity >= sizeof(DWORD) && *(DWORD *)Buffer != Size)
-        return ERROR_INVALID_SIZE;
+    if (Buffer && Capacity >= sizeof(DWORD))
+    {
+        if (*(DWORD *)Buffer != Size && *(DWORD *)Buffer != Old)
+            return ERROR_INVALID_SIZE;
+        Size = *(DWORD *)Buffer;
+    }
     Error = ReadBooks(Path, &Books);
     if (Error)
         return Error;
@@ -143,11 +156,13 @@ EnumEntries(LPCWSTR Path, void *Buffer, DWORD *Bytes, DWORD *Count, BOOL Ansi)
                 {
                     RASENTRYNAMEA *Entry = (RASENTRYNAMEA *)Cursor;
                     Entry->dwSize = Size;
-                    Entry->dwFlags = Books[Index].Flags;
+                    if (Size != Old)
+                        Entry->dwFlags = Books[Index].Flags;
                     if (!WideCharToMultiByte(CP_ACP, 0, Name, -1, Entry->szEntryName,
                                              ARRAYSIZE(Entry->szEntryName), NULL, NULL) ||
-                        !WideCharToMultiByte(CP_ACP, 0, Books[Index].Path, -1, Entry->szPhonebookPath,
-                                             ARRAYSIZE(Entry->szPhonebookPath), NULL, NULL))
+                        (Size != Old &&
+                         !WideCharToMultiByte(CP_ACP, 0, Books[Index].Path, -1, Entry->szPhonebookPath,
+                                              ARRAYSIZE(Entry->szPhonebookPath), NULL, NULL)))
                     {
                         Error = GetLastError();
                         break;
@@ -157,9 +172,12 @@ EnumEntries(LPCWSTR Path, void *Buffer, DWORD *Bytes, DWORD *Count, BOOL Ansi)
                 {
                     RASENTRYNAMEW *Entry = (RASENTRYNAMEW *)Cursor;
                     Entry->dwSize = Size;
-                    Entry->dwFlags = Books[Index].Flags;
                     StringCchCopyW(Entry->szEntryName, ARRAYSIZE(Entry->szEntryName), Name);
-                    StringCchCopyW(Entry->szPhonebookPath, ARRAYSIZE(Entry->szPhonebookPath), Books[Index].Path);
+                    if (Size != Old)
+                    {
+                        Entry->dwFlags = Books[Index].Flags;
+                        StringCchCopyW(Entry->szPhonebookPath, ARRAYSIZE(Entry->szPhonebookPath), Books[Index].Path);
+                    }
                 }
                 Cursor += Size;
             }
@@ -335,8 +353,18 @@ GetProperties(LPCWSTR Path, LPCWSTR Name, void *Output, DWORD *Size, DWORD *Devi
     if (!Size || !Name || !Name[0])
         return ERROR_INVALID_PARAMETER;
     Capacity = *Size;
-    if (Output && Capacity >= sizeof(DWORD) && *(DWORD *)Output != Required)
-        return ERROR_INVALID_SIZE;
+    if (Output && Capacity >= sizeof(DWORD))
+    {
+        DWORD Given = *(DWORD *)Output;
+        if (Given != Required &&
+            (Ansi ? Given != RAS_ENTRY_V400(RASENTRYA) && Given != RAS_ENTRY_V401(RASENTRYA) &&
+                    Given != RAS_ENTRY_V500(RASENTRYA) :
+                    Given != RAS_ENTRY_V400(RASENTRYW) && Given != RAS_ENTRY_V401(RASENTRYW) &&
+                    Given != RAS_ENTRY_V500(RASENTRYW)))
+            return ERROR_INVALID_SIZE;
+        /* An older structure gets the fields it has */
+        Required = Given;
+    }
     Error = FindEntry(Path, Name, Book);
     if (Error)
         return Error;
@@ -352,10 +380,11 @@ GetProperties(LPCWSTR Path, LPCWSTR Name, void *Output, DWORD *Size, DWORD *Devi
         return ERROR_BUFFER_TOO_SMALL;
     if (!Ansi)
     {
-        CopyMemory(Output, &Entry, sizeof(Entry));
+        Entry.dwSize = Required;
+        CopyMemory(Output, &Entry, Required);
         return ERROR_SUCCESS;
     }
-    Narrow.dwSize = sizeof(Narrow);
+    Narrow.dwSize = Required;
     Narrow.dwType = Entry.dwType;
     Narrow.dwCountryID = Entry.dwCountryID;
     Narrow.dwCountryCode = Entry.dwCountryCode;
@@ -368,7 +397,7 @@ GetProperties(LPCWSTR Path, LPCWSTR Name, void *Output, DWORD *Size, DWORD *Devi
         !WideCharToMultiByte(CP_ACP, 0, Entry.szLocalPhoneNumber, -1, Narrow.szLocalPhoneNumber,
                              ARRAYSIZE(Narrow.szLocalPhoneNumber), NULL, NULL))
         return GetLastError();
-    CopyMemory(Output, &Narrow, sizeof(Narrow));
+    CopyMemory(Output, &Narrow, Required);
     return ERROR_SUCCESS;
 }
 
