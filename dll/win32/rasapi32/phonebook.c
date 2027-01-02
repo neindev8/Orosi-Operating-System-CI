@@ -426,7 +426,7 @@ RasGetEntryPropertiesA(LPCSTR Path, LPCSTR Name, LPRASENTRYA Entry, LPDWORD Size
 static BOOL
 ValidPhone(LPCWSTR Phone)
 {
-    SIZE_T Length;
+    size_t Length;
     if (FAILED(StringCchLengthW(Phone, RAS_MaxPhoneNumber + 1, &Length)) ||
         !Length || Phone[0] == L' ' || Phone[Length - 1] == L' ')
         return FALSE;

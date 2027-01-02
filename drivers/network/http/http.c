@@ -502,7 +502,7 @@ HttpWorker(PVOID Context)
     const WSK_PROVIDER_LISTEN_DISPATCH *Ops = NULL;
     NTSTATUS Status = STATUS_INSUFFICIENT_RESOURCES;
     CHAR Host[24];
-    SIZE_T HostLength = 0;
+    size_t HostLength = 0;
     BOOLEAN Accepting;
     KIRQL Level;
     PIRP Irp;
