@@ -209,6 +209,37 @@ MpsStageDefaults(HANDLE Engine, const MPS_PROFILE_SETTINGS *Settings)
 }
 
 static DWORD
+MpsInstallStartupFallback(UINT32 Profile, DWORD PolicyError, HANDLE *Engine)
+{
+    const MPS_PROFILE_SETTINGS Safe = { TRUE, TRUE, TRUE, TRUE };
+    HANDLE Fallback = NULL;
+    DWORD Error;
+
+    MpsLog(L"profile %u: initial policy failed (%lu), staging inbound and outbound blocks\n",
+           Profile, PolicyError);
+    Error = MpsOpenEngine(FWPM_SESSION_FLAG_DYNAMIC, &Fallback);
+    if (Error != ERROR_SUCCESS)
+        return Error;
+
+    Error = FwpmTransactionBegin0(Fallback, 0);
+    if (Error == ERROR_SUCCESS)
+    {
+        Error = MpsStageDefaults(Fallback, &Safe);
+        if (Error == ERROR_SUCCESS)
+            Error = FwpmTransactionCommit0(Fallback);
+        if (Error != ERROR_SUCCESS)
+            FwpmTransactionAbort0(Fallback);
+    }
+    if (Error != ERROR_SUCCESS)
+    {
+        FwpmEngineClose0(Fallback);
+        return Error;
+    }
+    *Engine = Fallback;
+    return ERROR_SUCCESS;
+}
+
+static DWORD
 MpsOpenAndLoadEngine(
     _In_opt_ HKEY PolicyKey,
     _In_ BOOL Initial,
@@ -226,7 +257,7 @@ MpsOpenAndLoadEngine(
     Profile = MpsActiveProfile();
     Error = MpsReadProfileSettings(PolicyKey, Profile, &Settings);
     if (Error != ERROR_SUCCESS)
-        return Error;
+        return Initial ? MpsInstallStartupFallback(Profile, Error, Engine) : Error;
 
     Error = MpsOpenEngine(FWPM_SESSION_FLAG_DYNAMIC, &NewEngine);
     if (Error != ERROR_SUCCESS)
@@ -269,31 +300,10 @@ MpsOpenAndLoadEngine(
     {
         FwpmTransactionAbort0(NewEngine);
         FwpmEngineClose0(NewEngine);
-        if (!Initial || !Settings.Enabled || (!Settings.BlockInbound && !Settings.BlockOutbound))
-            return Error;
-
-        MpsLog(L"profile %u: policy failed (%lu), applying profile defaults only\n", Profile, Error);
-        Error = MpsOpenEngine(FWPM_SESSION_FLAG_DYNAMIC, &NewEngine);
-        if (Error != ERROR_SUCCESS)
-            return Error;
-        Error = FwpmTransactionBegin0(NewEngine, 0);
-        if (Error == ERROR_SUCCESS)
-        {
-            Error = MpsStageDefaults(NewEngine, &Settings);
-            if (Error == ERROR_SUCCESS)
-                Error = FwpmTransactionCommit0(NewEngine);
-            if (Error != ERROR_SUCCESS)
-                FwpmTransactionAbort0(NewEngine);
-        }
-        if (Error != ERROR_SUCCESS)
-        {
-            FwpmEngineClose0(NewEngine);
-            return Error;
-        }
+        return Initial && Settings.Enabled ? MpsInstallStartupFallback(Profile, Error, Engine) : Error;
     }
-    else
-        *Retry = FALSE;
 
+    *Retry = FALSE;
     *Engine = NewEngine;
     return ERROR_SUCCESS;
 }
