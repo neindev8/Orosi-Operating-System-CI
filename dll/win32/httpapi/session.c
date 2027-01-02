@@ -693,20 +693,21 @@ HttpReceiveHttpRequest(HANDLE Queue, HTTP_REQUEST_ID Id, ULONG Flags, HTTP_REQUE
                        ULONG Size, ULONG *Returned, OVERLAPPED *Overlapped)
 {
     DWORD Bytes = 0;
-    ULONG Error;
+    ULONG Error, Code;
 
     if (!Request || Size < sizeof(HTTP_REQUEST_V1))
         return ERROR_INVALID_PARAMETER;
     if (!Overlapped && !Returned)
         return ERROR_INVALID_PARAMETER;
-    if (Id || Flags || Size > HTTP_QUEUE_MAX_RECEIVE)
+    if (Id || (Flags & ~HTTP_RECEIVE_REQUEST_FLAG_COPY_BODY) || Size > HTTP_QUEUE_MAX_RECEIVE)
         return ERROR_NOT_SUPPORTED;
+    Code = Flags ? IOCTL_HTTP_RECEIVE_COPY : IOCTL_HTTP_QUEUE_RECEIVE;
     Error = HttpQueueControl(Queue, IOCTL_HTTP_QUEUE_CHECK);
     if (Error)
         return Error;
     if (!Overlapped)
-        return HttpControlSync(Queue, IOCTL_HTTP_QUEUE_RECEIVE, NULL, 0, Request, Size, Returned);
-    if (!DeviceIoControl(Queue, IOCTL_HTTP_QUEUE_RECEIVE, NULL, 0, Request, Size, &Bytes, Overlapped))
+        return HttpControlSync(Queue, Code, NULL, 0, Request, Size, Returned);
+    if (!DeviceIoControl(Queue, Code, NULL, 0, Request, Size, &Bytes, Overlapped))
         return GetLastError();
     if (Returned)
         *Returned = Bytes;

@@ -318,7 +318,7 @@ HttpDeliver(HTTP_QUEUE *Queue, HTTP_FRAME *Frame, SOCKADDR_IN *Addresses, HTTP_V
     HTTP_REQUEST_V1 *Base = &Request.s;
     ULONG Offset = sizeof(Request) + 2 * sizeof(SOCKADDR_IN);
     ULONG UnknownOffset = ALIGN_UP_BY(Offset + (ULONG)Frame->HeaderBytes, sizeof(PVOID));
-    ULONG UrlOffset, Size;
+    ULONG UrlOffset, Size, Copied = 0;
     PIRP Irp;
     PCHAR Output, User;
     KIRQL Level;
@@ -355,6 +355,26 @@ HttpDeliver(HTTP_QUEUE *Queue, HTTP_FRAME *Frame, SOCKADDR_IN *Addresses, HTTP_V
     }
     HttpCookUrl(&Base->CookedUrl, (PWCHAR)(Output + UrlOffset),
                 (PCWSTR)(User + UrlOffset), Queue->Data, Frame);
+    if (Frame->BodyBytes &&
+        IoGetCurrentIrpStackLocation(Irp)->Parameters.DeviceIoControl.IoControlCode == IOCTL_HTTP_RECEIVE_COPY)
+    {
+        ULONG ChunkOffset = ALIGN_UP_BY(Size, TYPE_ALIGNMENT(HTTP_DATA_CHUNK));
+        ULONG BodyOffset = ChunkOffset + sizeof(HTTP_DATA_CHUNK);
+        ULONG Capacity = MmGetMdlByteCount(Irp->MdlAddress);
+        if (Capacity > BodyOffset)
+        {
+            PHTTP_DATA_CHUNK Chunk = (PHTTP_DATA_CHUNK)(Output + ChunkOffset);
+            Copied = min(Capacity - BodyOffset, (ULONG)Frame->BodyBytes);
+            RtlZeroMemory(Output + Size, BodyOffset - Size);
+            Chunk->DataChunkType = HttpDataChunkFromMemory;
+            Chunk->FromMemory.pBuffer = User + BodyOffset;
+            Chunk->FromMemory.BufferLength = Copied;
+            RtlCopyMemory(Output + BodyOffset, Queue->Data + Frame->HeaderBytes, Copied);
+            Base->EntityChunkCount = 1;
+            Base->pEntityChunks = (PHTTP_DATA_CHUNK)(User + ChunkOffset);
+            Size = BodyOffset + Copied;
+        }
+    }
     User += sizeof(Request);
     Base->Address.pLocalAddress = (PSOCKADDR)User;
     Base->Address.pRemoteAddress = (PSOCKADDR)(User + sizeof(SOCKADDR_IN));
@@ -364,7 +384,7 @@ HttpDeliver(HTTP_QUEUE *Queue, HTTP_FRAME *Frame, SOCKADDR_IN *Addresses, HTTP_V
     Base->Verb = Verb;
     Base->UrlContext = Queue->Route.Context;
     Base->BytesReceived = Frame->HeaderBytes + Frame->BodyBytes;
-    if (Frame->BodyBytes)
+    if (Frame->BodyBytes > Copied)
         Base->Flags |= HTTP_REQUEST_FLAG_MORE_ENTITY_BODY_EXISTS;
     Base->RawUrlLength = (USHORT)Frame->TargetLength;
     Base->pRawUrl = User + Frame->TargetOffset;
@@ -374,8 +394,8 @@ HttpDeliver(HTTP_QUEUE *Queue, HTTP_FRAME *Frame, SOCKADDR_IN *Addresses, HTTP_V
     RtlCopyMemory(Output + Offset, Queue->Data, Frame->HeaderBytes);
     KeAcquireSpinLock(&Queue->Lock, &Level);
     KeClearEvent(&Queue->Replied);
-    Queue->BodyOffset = (ULONG)Frame->HeaderBytes;
-    Queue->BodyRemaining = (ULONG)Frame->BodyBytes;
+    Queue->BodyOffset = (ULONG)Frame->HeaderBytes + Copied;
+    Queue->BodyRemaining = (ULONG)Frame->BodyBytes - Copied;
     Queue->Id = Base->RequestId;
     KeReleaseSpinLock(&Queue->Lock, Level);
     HttpComplete(Irp, STATUS_SUCCESS, Size);
@@ -707,6 +727,7 @@ HttpDispatch(PDEVICE_OBJECT Device, PIRP Irp)
                 break;
 
             case IOCTL_HTTP_QUEUE_RECEIVE:
+            case IOCTL_HTTP_RECEIVE_COPY:
 #ifdef _WIN64
                 if (IoIs32bitProcess(Irp))
                 {
