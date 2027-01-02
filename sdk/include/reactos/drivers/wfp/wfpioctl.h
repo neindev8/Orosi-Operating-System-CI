@@ -160,6 +160,16 @@ typedef struct _WFP_IOCTL_FILTER_RESULT
     WFP_IOCTL_FILTER Filter;
 } WFP_IOCTL_FILTER_RESULT;
 
+typedef struct _WFP_IOCTL_FILTER_OPEN
+{
+    WFP_IOCTL_CURSOR Cursor;
+    ULONG EnumType;
+    ULONG ActionMask;
+    ULONG Flags;
+    ULONG HasCallout;
+    WFP_IOCTL_FILTER Match;
+} WFP_IOCTL_FILTER_OPEN;
+
 
 /* ---------------- M3 stage 0: enforcement mode + event ring ----------------
  * These are additive; filters/callouts/sessions above are unchanged. The enums and

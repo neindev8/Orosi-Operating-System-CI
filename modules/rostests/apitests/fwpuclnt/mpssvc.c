@@ -106,6 +106,59 @@ ConnectLoopback(
     return TRUE;
 }
 
+static VOID
+CheckDefaultFilters(HANDLE Engine, const GUID *Layer)
+{
+    FWPM_FILTER_ENUM_TEMPLATE0 Template = {0};
+    FWPM_FILTER0 **Entries = NULL, *Copy = NULL;
+    HANDLE Cursor = NULL;
+    UINT32 Page, Count, Index;
+    DWORD Error;
+    BOOL Block = FALSE, Loopback = FALSE;
+
+    Template.layerKey = *Layer;
+    Template.actionMask = MAXDWORD;
+    Template.enumType = FWP_FILTER_ENUM_OVERLAPPING;
+    Error = FwpmFilterCreateEnumHandle0(Engine, &Template, &Cursor);
+    ok(!Error, "Opening filter cursor returned %#lx\n", Error);
+    if (Error)
+        return;
+    for (Page = 0; Page < 128 && !(Block && Loopback); Page++)
+    {
+        Error = FwpmFilterEnum0(Engine, Cursor, 8, &Entries, &Count);
+        ok(!Error, "Filter enumeration returned %#lx\n", Error);
+        if (Error || !Count)
+            break;
+        for (Index = 0; Index < Count; Index++)
+        {
+            FWPM_FILTER0 *Item = Entries[Index];
+            ok(IsEqualGUID(&Item->layerKey, Layer), "Unexpected filter layer\n");
+            if (!IsEqualGUID(&Item->subLayerKey, &TestSubLayer))
+                continue;
+            Error = FwpmFilterGetById0(Engine, Item->filterId, &Copy);
+            ok(!Error && Copy && IsEqualGUID(&Copy->filterKey, &Item->filterKey),
+               "Filter ID lookup returned %#lx\n", Error);
+            if (Copy)
+                FwpmFreeMemory0((void **)&Copy);
+            Error = FwpmFilterGetByKey0(Engine, &Item->filterKey, &Copy);
+            ok(!Error && Copy && Copy->filterId == Item->filterId, "Filter key lookup returned %#lx\n", Error);
+            if (Copy)
+                FwpmFreeMemory0((void **)&Copy);
+            if (Item->action.type == FWP_ACTION_BLOCK && !Item->numFilterConditions)
+                Block = TRUE;
+            if (Item->action.type == FWP_ACTION_PERMIT && Item->numFilterConditions == 1 &&
+                IsEqualGUID(&Item->filterCondition->fieldKey, &FWPM_CONDITION_FLAGS) &&
+                Item->filterCondition->conditionValue.type == FWP_UINT32 &&
+                Item->filterCondition->conditionValue.uint32 == FWP_CONDITION_FLAG_IS_LOOPBACK)
+                Loopback = TRUE;
+        }
+        FwpmFreeMemory0((void **)&Entries);
+    }
+    ok(Block && Loopback, "Missing default block or loopback permit\n");
+    Error = FwpmFilterDestroyEnumHandle0(Engine, Cursor);
+    ok(!Error, "Closing filter cursor returned %#lx\n", Error);
+}
+
 START_TEST(mpssvc)
 {
     static const WCHAR Supported[] =
@@ -472,6 +525,8 @@ START_TEST(mpssvc)
         ok(Error == ERROR_SUCCESS, "MpsAddDefaultInboundBlock returned %lu\n", Error);
         Error = MpsAddDefaultOutboundBlock(Engine, &TestSubLayer);
         ok(Error == ERROR_SUCCESS, "MpsAddDefaultOutboundBlock returned %lu\n", Error);
+        CheckDefaultFilters(Engine, &FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4);
+        CheckDefaultFilters(Engine, &FWPM_LAYER_ALE_AUTH_CONNECT_V4);
         ok(ConnectLoopback(Listener, Port, &WsaError), "The default inbound block stopped loopback: %d\n", WsaError);
         FwpmEngineClose0(Engine);
     }

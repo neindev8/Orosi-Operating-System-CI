@@ -41,18 +41,15 @@ C_ASSERT(FIELD_OFFSET(WFP_IOCTL_FILTER, Conditions) == 120);
 
 #include <drivers/wfp/wfpfilter.h>
 
-NTSTATUS
-WfpAddFilter(
-    _In_ HANDLE Session,
+static NTSTATUS
+WfpCaptureFilter(
     _In_ PWFP_IOCTL_FILTER Encoded,
     _In_ ULONG Length,
-    _Out_ PUINT64 Id)
+    _Out_ FWPM_FILTER0 *Filter)
 {
     FWPM_FILTER_CONDITION0 *Conditions = NULL;
     PWFP_SCRATCH Scratch = NULL;
-    FWPM_FILTER0 Filter;
     NTSTATUS Status = STATUS_SUCCESS;
-    ULONG Index;
 
 #ifndef WFP_PEND_NO_RUST
     /* The Rust check decides; the C checks below stay as its oracle (and for builds without it) */
@@ -80,22 +77,75 @@ WfpAddFilter(
         Scratch = (PWFP_SCRATCH)(Conditions + Encoded->ConditionCount);
     }
 
-    Status = WfpDecodeFilter(Encoded, Length, Conditions, Scratch, &Filter);
+    Status = WfpDecodeFilter(Encoded, Length, Conditions, Scratch, Filter);
     if (NT_SUCCESS(Status))
-    {
-        Status = FwpmFilterAdd0(Session, &Filter, NULL, Id);
-    }
+        return Status;
 #ifndef WFP_PEND_NO_RUST
     else
     {
         /* Accepted by the Rust check, refused by the C decoder: the two disagree */
-        DPRINT1("WFP: filter add request accepted by the Rust check, refused by the C decoder: 0x%lx\n", Status);
+        DPRINT1("WFP: filter accepted by the Rust check, refused by the C decoder: 0x%lx\n", Status);
     }
 #endif
 
     if (Conditions != NULL)
     {
         ExFreePoolWithTag(Conditions, WFP_TAG);
+    }
+    return Status;
+}
+
+NTSTATUS
+WfpAddFilter(
+    _In_ HANDLE Session,
+    _In_ PWFP_IOCTL_FILTER Encoded,
+    _In_ ULONG Length,
+    _Out_ PUINT64 Id)
+{
+    FWPM_FILTER0 Filter;
+    NTSTATUS Status = WfpCaptureFilter(Encoded, Length, &Filter);
+
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = FwpmFilterAdd0(Session, &Filter, NULL, Id);
+    if (Filter.filterCondition)
+        ExFreePoolWithTag(Filter.filterCondition, WFP_TAG);
+    return Status;
+}
+
+static NTSTATUS
+WfpOpenFilterCursor(HANDLE Session, WFP_IOCTL_FILTER_OPEN *Open, ULONG Length,
+                    ULONG OutputLength, PULONG_PTR Information)
+{
+    FWPM_FILTER_ENUM_TEMPLATE0 Template = {0};
+    FWPM_FILTER0 Match;
+    ULONG Offset = FIELD_OFFSET(WFP_IOCTL_FILTER_OPEN, Match);
+    HANDLE Id;
+    NTSTATUS Status;
+
+    if (OutputLength < sizeof(UINT64))
+        return STATUS_BUFFER_TOO_SMALL;
+    if (Length < Offset + FIELD_OFFSET(WFP_IOCTL_FILTER, Conditions) ||
+        Length > WFP_QUERY_MAX_BYTES || Open->HasCallout > 1 || Open->Cursor.HasProvider > 1)
+        return STATUS_INVALID_PARAMETER;
+    Status = WfpCaptureFilter(&Open->Match, Length - Offset, &Match);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Template.enumType = Open->EnumType;
+    Template.flags = Open->Flags;
+    Template.providerKey = Open->Cursor.HasProvider ? &Open->Cursor.Provider : NULL;
+    Template.layerKey = Match.layerKey;
+    Template.actionMask = Open->ActionMask;
+    Template.calloutKey = Open->HasCallout ? &Match.action.calloutKey : NULL;
+    Template.numFilterConditions = Match.numFilterConditions;
+    Template.filterCondition = Match.filterCondition;
+    Status = FwpmFilterCreateEnumHandle0(Session, &Template, &Id);
+    if (Match.filterCondition)
+        ExFreePoolWithTag(Match.filterCondition, WFP_TAG);
+    if (NT_SUCCESS(Status))
+    {
+        *(UINT64 *)Open = (ULONG_PTR)Id;
+        *Information = sizeof(UINT64);
     }
     return Status;
 }
@@ -323,6 +373,8 @@ WfpCursorControl(PWFP_FILE File, ULONG Code, PVOID Buffer, ULONG InputLength,
     Providers = Cursor.Kind == IOCTL_WFP_PROVIDER_GET_KEY;
     Callouts = Cursor.Kind == IOCTL_WFP_CALLOUT_GET_KEY;
     Filters = Cursor.Kind == IOCTL_WFP_FILTER_GET_KEY;
+    if (Filters && Code == IOCTL_WFP_ENUM_OPEN && InputLength != sizeof(Cursor))
+        return WfpOpenFilterCursor(Session, Buffer, InputLength, OutputLength, Information);
     if (InputLength != (Callouts && Code == IOCTL_WFP_ENUM_OPEN ?
                         sizeof(WFP_IOCTL_CALLOUT_OPEN) : sizeof(Cursor)))
         return STATUS_INVALID_PARAMETER;

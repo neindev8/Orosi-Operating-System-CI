@@ -453,12 +453,25 @@ WfpQueryObject(HANDLE Engine, DWORD Code, const void *Key, void **Output)
 }
 
 static DWORD
-WfpOpenCursor(HANDLE Engine, DWORD Kind, const GUID *Provider, const GUID *Layer, HANDLE *Handle)
+WfpRequestCursor(HANDLE Engine, void *Input, DWORD Size, HANDLE *Handle)
 {
-    WFP_IOCTL_CALLOUT_OPEN Open = {0};
     UINT64 Id = 0;
     ULONG_PTR Returned;
     DWORD Error;
+
+    Error = WfpControlWithSize(Engine, IOCTL_WFP_ENUM_OPEN, Input, Size, &Id, sizeof(Id), &Returned);
+    if (Error)
+        return Error;
+    if (Returned != sizeof(Id) || !Id || (UINT64)(ULONG_PTR)Id != Id)
+        return ERROR_INVALID_DATA;
+    *Handle = (HANDLE)(ULONG_PTR)Id;
+    return ERROR_SUCCESS;
+}
+
+static DWORD
+WfpOpenCursor(HANDLE Engine, DWORD Kind, const GUID *Provider, const GUID *Layer, HANDLE *Handle)
+{
+    WFP_IOCTL_CALLOUT_OPEN Open = {0};
 
     if (!Handle)
         return ERROR_INVALID_PARAMETER;
@@ -471,15 +484,8 @@ WfpOpenCursor(HANDLE Engine, DWORD Kind, const GUID *Provider, const GUID *Layer
     }
     if (Layer)
         Open.Layer = *Layer;
-    Error = WfpControlWithSize(Engine, IOCTL_WFP_ENUM_OPEN, &Open,
-                               Kind == IOCTL_WFP_CALLOUT_GET_KEY ? sizeof(Open) : sizeof(Open.Cursor),
-                               &Id, sizeof(Id), &Returned);
-    if (Error)
-        return Error;
-    if (Returned != sizeof(Id) || !Id || (UINT64)(ULONG_PTR)Id != Id)
-        return ERROR_INVALID_DATA;
-    *Handle = (HANDLE)(ULONG_PTR)Id;
-    return ERROR_SUCCESS;
+    return WfpRequestCursor(Engine, &Open,
+                            Kind == IOCTL_WFP_CALLOUT_GET_KEY ? sizeof(Open) : sizeof(Open.Cursor), Handle);
 }
 
 static DWORD
@@ -874,12 +880,47 @@ FwpmFilterGetByKey0(HANDLE Engine, const GUID *Key, FWPM_FILTER0 **Filter)
 DWORD WINAPI
 FwpmFilterCreateEnumHandle0(HANDLE Engine, const FWPM_FILTER_ENUM_TEMPLATE0 *Template, HANDLE *Handle)
 {
+    WFP_IOCTL_FILTER_OPEN *Open;
+    FWPM_FILTER0 Match = {0};
+    ULONG Offset = FIELD_OFFSET(WFP_IOCTL_FILTER_OPEN, Match);
+    ULONG Used;
+    DWORD Error;
+
     if (!Handle)
         return ERROR_INVALID_PARAMETER;
     *Handle = NULL;
-    if (Template)
+    if (!Template)
+        return WfpOpenCursor(Engine, IOCTL_WFP_FILTER_GET_KEY, NULL, NULL, Handle);
+    if (Template->providerContextTemplate)
         return ERROR_NOT_SUPPORTED;
-    return WfpOpenCursor(Engine, IOCTL_WFP_FILTER_GET_KEY, NULL, NULL, Handle);
+    if (Template->numFilterConditions && !Template->filterCondition)
+        return ERROR_INVALID_PARAMETER;
+    Open = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, WFP_QUERY_MAX_BYTES);
+    if (!Open)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    Open->Cursor.Kind = IOCTL_WFP_FILTER_GET_KEY;
+    if (Template->providerKey)
+    {
+        Open->Cursor.HasProvider = TRUE;
+        Open->Cursor.Provider = *Template->providerKey;
+    }
+    if (Template->calloutKey)
+    {
+        Open->HasCallout = TRUE;
+        Match.action.calloutKey = *Template->calloutKey;
+    }
+    Open->ActionMask = Template->actionMask;
+    Open->Flags = Template->flags;
+    Open->EnumType = Template->enumType;
+    Match.layerKey = Template->layerKey;
+    Match.numFilterConditions = Template->numFilterConditions;
+    Match.filterCondition = Template->filterCondition;
+    if (WfpEncodeFilter(&Match, &Open->Match, WFP_QUERY_MAX_BYTES - Offset, &Used))
+        Error = WfpRequestCursor(Engine, Open, Offset + Used, Handle);
+    else
+        Error = FWP_E_TYPE_MISMATCH;
+    HeapFree(GetProcessHeap(), 0, Open);
+    return Error;
 }
 
 DWORD WINAPI
