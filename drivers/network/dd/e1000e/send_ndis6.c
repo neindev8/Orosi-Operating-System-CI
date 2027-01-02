@@ -485,6 +485,69 @@ E1000SendNetBufferLists(
 
 
 /* ============================================================================
+ * E1000PrepareLsoV2 - Check one LSO v2 send and work out the TSE context
+ *
+ * IPv4 only (the 8254x TSE in this driver is not set up for IPv6). The TCP
+ * header offset comes from the request; the TCP header length is read from the
+ * frame. A send the adapter did not enable, or whose headers do not fit the
+ * context descriptor, fails: it cannot be sent as one frame either.
+ * ============================================================================ */
+
+static NDIS_STATUS
+E1000PrepareLsoV2(
+    _In_ PE1000_ADAPTER Adapter,
+    _In_ PNET_BUFFER NetBuffer,
+    _In_ ULONG DataLength,
+    _In_ PNDIS_TCP_LARGE_SEND_OFFLOAD_NET_BUFFER_LIST_INFO Info,
+    _Out_ PE1000_LSO_FRAME Lso
+    )
+{
+    UCHAR Storage[E1000_LSO_MAX_HEADER];
+    PUCHAR Frame;
+    ULONG TcpStart = Info->LsoV2Transmit.TcpHeaderOffset;
+    ULONG TcpLength;
+
+    NdisZeroMemory(Lso, sizeof(*Lso));
+
+    if (!Adapter->ChecksumOffload.TxLsoV2Enabled ||
+        Info->LsoV2Transmit.IPVersion != NDIS_TCP_LARGE_SEND_OFFLOAD_IPv4 ||
+        TcpStart < E1000_ETH_HEADER_SIZE + 20 || TcpStart + 20 > DataLength ||
+        TcpStart + 20 > sizeof(Storage) || DataLength > E1000_LSO_MAX_SIZE)
+    {
+        return NDIS_STATUS_INVALID_PACKET;
+    }
+
+    Frame = NdisGetDataBuffer(NetBuffer, TcpStart + 20, Storage, 1, 0);
+    if (Frame == NULL || Frame[12] != 0x08 || Frame[13] != 0x00 ||
+        (Frame[E1000_ETH_HEADER_SIZE] >> 4) != 4 ||
+        E1000_ETH_HEADER_SIZE + (Frame[E1000_ETH_HEADER_SIZE] & 0x0F) * 4 != TcpStart ||
+        Frame[E1000_ETH_HEADER_SIZE + 9] != 6)
+    {
+        return NDIS_STATUS_INVALID_PACKET;
+    }
+
+    TcpLength = (Frame[TcpStart + 12] >> 4) * 4;
+    if (TcpLength < 20 || TcpStart + TcpLength >= DataLength || TcpStart + TcpLength > 0xFF)
+    {
+        return NDIS_STATUS_INVALID_PACKET;
+    }
+
+    Lso->TcpStart = TcpStart;
+    Lso->HeaderLength = TcpStart + TcpLength;
+    Lso->PayloadLength = DataLength - Lso->HeaderLength;
+    Lso->Mss = Info->LsoV2Transmit.MSS;
+
+    /* A segment must still fit a frame; one that would not is not a send the stack may ask for */
+    if (Lso->Mss + Lso->HeaderLength > E1000_MAX_FRAME_SIZE)
+    {
+        return NDIS_STATUS_INVALID_PACKET;
+    }
+
+    return NDIS_STATUS_SUCCESS;
+}
+
+
+/* ============================================================================
  * E1000TransmitNetBuffer - Queue a single NET_BUFFER for transmission
  *
  * Sets up descriptors for the NET_BUFFER and adds it to the TX ring.
@@ -517,11 +580,26 @@ E1000TransmitNetBuffer(
     BOOLEAN ContextIsTcp = FALSE;
     ULONG ContextSlots = 0;
     NDIS_TCP_IP_CHECKSUM_NET_BUFFER_LIST_INFO ChecksumInfo;
+    NDIS_TCP_LARGE_SEND_OFFLOAD_NET_BUFFER_LIST_INFO LsoInfo;
+    E1000_LSO_FRAME Lso;
+    BOOLEAN IsLso = FALSE;
 
     /* Get data length */
     DataLength = NET_BUFFER_DATA_LENGTH(NetBuffer);
 
-    if (DataLength == 0 || DataLength > E1000_MAX_FRAME_SIZE)
+    /* A large send is one TCP/IPv4 frame the hardware cuts into MSS-sized segments */
+    LsoInfo.Value = NET_BUFFER_LIST_INFO(NetBufferList, TcpLargeSendNetBufferListInfo);
+    if (LsoInfo.Transmit.Type == NDIS_TCP_LARGE_SEND_OFFLOAD_V2_TYPE && LsoInfo.LsoV2Transmit.MSS != 0)
+    {
+        Status = E1000PrepareLsoV2(Adapter, NetBuffer, DataLength, &LsoInfo, &Lso);
+        if (Status != NDIS_STATUS_SUCCESS)
+        {
+            return Status;
+        }
+        IsLso = TRUE;
+    }
+
+    if (DataLength == 0 || (DataLength > E1000_MAX_FRAME_SIZE && !IsLso))
     {
         return NDIS_STATUS_INVALID_LENGTH;
     }
@@ -560,7 +638,16 @@ E1000TransmitNetBuffer(
     /* Check for checksum offload */
     ChecksumInfo.Value = NET_BUFFER_LIST_INFO(NetBufferList, TcpIpChecksumNetBufferListInfo);
 
-    if ((ChecksumInfo.Transmit.IsIPv4 || ChecksumInfo.Transmit.IsIPv6) &&
+    if (IsLso)
+    {
+        /* TSE computes both checksums of every segment it builds */
+        Offload = TRUE;
+        ChecksumStart = (UCHAR)Lso.TcpStart;
+        ChecksumOffset = (UCHAR)(Lso.TcpStart + 16);
+        ContextIsIpv4 = TRUE;
+        ContextIsTcp = TRUE;
+    }
+    else if ((ChecksumInfo.Transmit.IsIPv4 || ChecksumInfo.Transmit.IsIPv6) &&
         ((ChecksumInfo.Transmit.TcpChecksum && Adapter->ChecksumOffload.TxTcpChecksumEnabled) ||
          (ChecksumInfo.Transmit.UdpChecksum && Adapter->ChecksumOffload.TxUdpChecksumEnabled)))
     {
@@ -617,6 +704,15 @@ E1000TransmitNetBuffer(
         Context->CmdTypeLen = E1000_TXD_CMD_DEXT | E1000_TXD_DTYP_C |
                               (ContextIsIpv4 ? E1000_TXD_CMD_IP : 0) |
                               (ContextIsTcp ? E1000_TXD_CMD_TCP : 0);
+        if (IsLso)
+        {
+            /* PAYLEN is the TCP payload of the whole send, HDRLEN the headers repeated in front
+               of each segment; IP total length, IP checksum, TCP sequence and checksum are the
+               hardware's per segment, from the pseudo header sum (no length) the stack left */
+            Context->CmdTypeLen |= E1000_TXD_CMD_TSE | (Lso.PayloadLength & 0x000FFFFF);
+            Context->HdrLen = (UCHAR)Lso.HeaderLength;
+            Context->MSS = (USHORT)Lso.Mss;
+        }
         ContextSlots = 1;
         TxQueue->Tail = (TxIndex + 1) % TxQueue->Count;
     }
@@ -644,10 +740,15 @@ E1000TransmitNetBuffer(
         TxDesc->Address = PhysicalAddress.QuadPart;
         TxDesc->Length = (USHORT)SegmentLength;
         TxDesc->ChecksumOffset = Offload ? (UCHAR)(E1000_TXD_DTYP_D >> 16) : 0;
-        TxDesc->ChecksumStartField = Offload ? 0x02 /* POPTS.TXSM */ : 0;
+        TxDesc->ChecksumStartField = IsLso ? (E1000_TXD_POPTS_IXSM | E1000_TXD_POPTS_TXSM) :
+                                     Offload ? E1000_TXD_POPTS_TXSM : 0;
         TxDesc->Status = 0;
         TxDesc->Special = 0;
         TxDesc->Command = Offload ? (Command | E1000_TXDESC_DEXT) : Command;
+        if (IsLso)
+        {
+            TxDesc->Command |= E1000_TXD_DCMD_TSE;
+        }
 
         if (Descriptor == 0)
         {
@@ -668,6 +769,15 @@ E1000TransmitNetBuffer(
     KeMemoryBarrier();
 
     InterlockedExchangeAdd(&TxQueue->Available, -(LONG)(DescriptorsNeeded + ContextSlots));
+
+    if (IsLso)
+    {
+        /* What LSO v2 asks of the miniport at completion: the type, nothing else */
+        LsoInfo.Value = NULL;
+        LsoInfo.LsoV2TransmitComplete.Type = NDIS_TCP_LARGE_SEND_OFFLOAD_V2_TYPE;
+        NET_BUFFER_LIST_INFO(NetBufferList, TcpLargeSendNetBufferListInfo) = LsoInfo.Value;
+        InterlockedIncrement(&TxQueue->LsoSends);
+    }
 
     /* Update statistics */
     InterlockedExchangeAdd64((LONG64*)&TxQueue->BytesSent, DataLength);

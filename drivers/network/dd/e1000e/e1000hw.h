@@ -162,6 +162,14 @@ typedef struct _E1000_CONTEXT_DESCRIPTOR
 #define E1000_TXD_CMD_IP        0x02000000  /* IP packet */
 #define E1000_TXD_CMD_TSE       0x04000000  /* TCP Seg enable */
 
+/* Extended data descriptor: DCMD.TSE (the Command byte) and POPTS (the byte the legacy
+   format calls CSS) */
+#define E1000_TXD_DCMD_TSE      0x04
+#define E1000_TXD_POPTS_IXSM    0x01        /* Insert IP checksum */
+#define E1000_TXD_POPTS_TXSM    0x02        /* Insert TCP/UDP checksum */
+
+#define E1000_ETH_HEADER_SIZE   14
+
 #pragma pack(pop)
 
 

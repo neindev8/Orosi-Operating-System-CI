@@ -72,7 +72,11 @@ E1000InitializeOffloadCapabilities(
      * Can be added later for better performance with large transfers.
      */
     OffloadCapabilities->LsoV1.IPv4.Encapsulation = NDIS_ENCAPSULATION_NOT_SUPPORTED;
-    OffloadCapabilities->LsoV2.IPv4.Encapsulation = NDIS_ENCAPSULATION_NOT_SUPPORTED;
+
+    /* LSO v2 over IPv4: the TCP segmentation engine (TSE), send_ndis6.c */
+    OffloadCapabilities->LsoV2.IPv4.Encapsulation = NDIS_ENCAPSULATION_IEEE_802_3;
+    OffloadCapabilities->LsoV2.IPv4.MaxOffLoadSize = E1000_LSO_MAX_OFFLOAD_SIZE;
+    OffloadCapabilities->LsoV2.IPv4.MinSegmentCount = E1000_LSO_MIN_SEGMENTS;
     OffloadCapabilities->LsoV2.IPv6.Encapsulation = NDIS_ENCAPSULATION_NOT_SUPPORTED;
 
     /* IPsec offload not supported */
@@ -82,6 +86,7 @@ E1000InitializeOffloadCapabilities(
     Adapter->ChecksumOffload.TxIpChecksumEnabled = FALSE;
     Adapter->ChecksumOffload.TxTcpChecksumEnabled = TRUE;
     Adapter->ChecksumOffload.TxUdpChecksumEnabled = TRUE;
+    Adapter->ChecksumOffload.TxLsoV2Enabled = TRUE;
     Adapter->ChecksumOffload.RxIpChecksumEnabled = TRUE;
     Adapter->ChecksumOffload.RxTcpChecksumEnabled = TRUE;
     Adapter->ChecksumOffload.RxUdpChecksumEnabled = TRUE;
@@ -196,6 +201,16 @@ E1000SetOffloadParameters(
         case NDIS_OFFLOAD_PARAMETERS_NO_CHANGE:
         default:
             break;
+    }
+
+    /* LSO v2 over IPv4 (TSE) */
+    if (OffloadParams->LsoV2IPv4 == NDIS_OFFLOAD_PARAMETERS_LSOV2_DISABLED)
+    {
+        Adapter->ChecksumOffload.TxLsoV2Enabled = FALSE;
+    }
+    else if (OffloadParams->LsoV2IPv4 == NDIS_OFFLOAD_PARAMETERS_LSOV2_ENABLED)
+    {
+        Adapter->ChecksumOffload.TxLsoV2Enabled = TRUE;
     }
 
     /* Configure hardware RX checksum offload */

@@ -116,6 +116,25 @@ e1000e.sys
 HKR, Ndi,            Service,    0, "e1000e"
 HKR, Ndi\Interfaces, UpperRange, 0, "ndis5"
 HKR, Ndi\Interfaces, LowerRange, 0, "ethernet"
+HKR, Ndi\params\*TCPChecksumOffloadIPv4,        ParamDesc, 0, %TCPChksumOffv4%
+HKR, Ndi\params\*TCPChecksumOffloadIPv4,        Type,      0, "enum"
+HKR, Ndi\params\*TCPChecksumOffloadIPv4,        Default,   0, "3"
+HKR, Ndi\params\*TCPChecksumOffloadIPv4\enum,   "0",       0, %Disabled%
+HKR, Ndi\params\*TCPChecksumOffloadIPv4\enum,   "1",       0, %TxEnabled%
+HKR, Ndi\params\*TCPChecksumOffloadIPv4\enum,   "2",       0, %RxEnabled%
+HKR, Ndi\params\*TCPChecksumOffloadIPv4\enum,   "3",       0, %RxTxEnabled%
+HKR, Ndi\params\*UDPChecksumOffloadIPv4,        ParamDesc, 0, %UDPChksumOffv4%
+HKR, Ndi\params\*UDPChecksumOffloadIPv4,        Type,      0, "enum"
+HKR, Ndi\params\*UDPChecksumOffloadIPv4,        Default,   0, "3"
+HKR, Ndi\params\*UDPChecksumOffloadIPv4\enum,   "0",       0, %Disabled%
+HKR, Ndi\params\*UDPChecksumOffloadIPv4\enum,   "1",       0, %TxEnabled%
+HKR, Ndi\params\*UDPChecksumOffloadIPv4\enum,   "2",       0, %RxEnabled%
+HKR, Ndi\params\*UDPChecksumOffloadIPv4\enum,   "3",       0, %RxTxEnabled%
+HKR, Ndi\params\*LsoV2IPv4,        ParamDesc, 0, %LsoV2v4%
+HKR, Ndi\params\*LsoV2IPv4,        Type,      0, "enum"
+HKR, Ndi\params\*LsoV2IPv4,        Default,   0, "1"
+HKR, Ndi\params\*LsoV2IPv4\enum,   "0",       0, %Disabled%
+HKR, Ndi\params\*LsoV2IPv4\enum,   "1",       0, %Enabled%
 
 [E1000_HwAddReg.NT]
 HKR, Interrupt Management,,0x00000010
@@ -141,6 +160,14 @@ LiberNT = "Orosi Project"
 IntelMfg = "Intel"
 
 ; Localizable
+TCPChksumOffv4 = "TCP Checksum Offload (IPv4)"
+UDPChksumOffv4 = "UDP Checksum Offload (IPv4)"
+LsoV2v4 = "Large Send Offload V2 (IPv4)"
+Disabled = "Disabled"
+Enabled = "Enabled"
+TxEnabled = "Tx Enabled"
+RxEnabled = "Rx Enabled"
+RxTxEnabled = "Rx & Tx Enabled"
 IntelE1000_1000.DeviceDesc = "Intel 82542-based PCI Ethernet Adapter"
 IntelE1000_1001.DeviceDesc = "Intel 82543GC Fiber PCI Ethernet Adapter"
 IntelE1000_1004.DeviceDesc = "Intel 82543GC Copper PCI Ethernet Adapter"

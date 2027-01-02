@@ -223,7 +223,25 @@ typedef struct DECLSPEC_ALIGN(E1000_CACHE_LINE_SIZE) _E1000_TX_QUEUE
     /* TX Queue Flow Control */
     volatile LONG           Flags;          /* E1000_TX_QUEUE_STOPPED, etc. */
 
+    /* Large sends handed to TSE */
+    volatile LONG           LsoSends;
+
 } E1000_TX_QUEUE, *PE1000_TX_QUEUE;
+
+/* LSO v2 (TSE): one send of up to E1000_LSO_MAX_SIZE bytes, headers included, cut by the
+   hardware into segments of MSS payload bytes. The offered MaxOffLoadSize leaves room for them. */
+#define E1000_LSO_MAX_SIZE          64000
+#define E1000_LSO_MAX_OFFLOAD_SIZE  62000
+#define E1000_LSO_MIN_SEGMENTS      2
+#define E1000_LSO_MAX_HEADER        128
+
+typedef struct _E1000_LSO_FRAME
+{
+    ULONG TcpStart;         /* Offset of the TCP header in the frame */
+    ULONG HeaderLength;     /* Ethernet, IP and TCP headers, repeated per segment */
+    ULONG PayloadLength;    /* TCP payload of the whole send */
+    ULONG Mss;
+} E1000_LSO_FRAME, *PE1000_LSO_FRAME;
 
 /* ============================================================================
  * Receive Queue Structure
@@ -323,6 +341,7 @@ typedef struct _E1000_CHECKSUM_OFFLOAD
     BOOLEAN                 TxIpChecksumEnabled;
     BOOLEAN                 TxTcpChecksumEnabled;
     BOOLEAN                 TxUdpChecksumEnabled;
+    BOOLEAN                 TxLsoV2Enabled;         /* TCP segmentation (TSE), IPv4 */
 
     /* RX offload capabilities enabled */
     BOOLEAN                 RxIpChecksumEnabled;

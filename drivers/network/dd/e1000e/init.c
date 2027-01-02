@@ -703,6 +703,87 @@ E1000SetGeneralAttributes(
  * E1000SetOffloadAttributes - Set miniport offload attributes
  * ============================================================================ */
 
+/* A standard offload keyword: missing or out of range keeps the default */
+static ULONG
+E1000ReadOffloadKeyword(
+    _In_opt_ NDIS_HANDLE Configuration,
+    _In_ PCWSTR Name,
+    _In_ ULONG Default,
+    _In_ ULONG Maximum
+    )
+{
+    PNDIS_CONFIGURATION_PARAMETER Parameter;
+    NDIS_STRING Keyword;
+    NDIS_STATUS Status;
+
+    if (Configuration == NULL)
+        return Default;
+    NdisInitUnicodeString(&Keyword, Name);
+    NdisReadConfiguration(&Status, &Parameter, Configuration, &Keyword, NdisParameterInteger);
+    if (Status != NDIS_STATUS_SUCCESS || Parameter->ParameterData.IntegerData > Maximum)
+        return Default;
+    return Parameter->ParameterData.IntegerData;
+}
+
+/* *TCPChecksumOffloadIPv4 / *UDPChecksumOffloadIPv4 (0 off, 1 Tx, 2 Rx, 3 both) and *LsoV2IPv4
+   (0 off, 1 on): what they turn off is off in the adapter and in the default configuration the
+   protocols are given, while the hardware capabilities stay, so the property can turn it back on */
+static VOID
+E1000ApplyOffloadKeywords(
+    _In_ PE1000_ADAPTER Adapter,
+    _Inout_ PNDIS_OFFLOAD DefaultOffload
+    )
+{
+    NDIS_CONFIGURATION_OBJECT ConfigurationObject;
+    NDIS_HANDLE Configuration = NULL;
+    ULONG Tcp, Udp, Lso;
+
+    ConfigurationObject.Header.Type = NDIS_OBJECT_TYPE_CONFIGURATION_OBJECT;
+    ConfigurationObject.Header.Revision = NDIS_CONFIGURATION_OBJECT_REVISION_1;
+    ConfigurationObject.Header.Size = NDIS_SIZEOF_CONFIGURATION_OBJECT_REVISION_1;
+    ConfigurationObject.NdisHandle = Adapter->MiniportAdapterHandle;
+    ConfigurationObject.Flags = 0;
+    if (NdisOpenConfigurationEx(&ConfigurationObject, &Configuration) != NDIS_STATUS_SUCCESS)
+        Configuration = NULL;
+
+    Tcp = E1000ReadOffloadKeyword(Configuration, L"*TCPChecksumOffloadIPv4", 3, 3);
+    Udp = E1000ReadOffloadKeyword(Configuration, L"*UDPChecksumOffloadIPv4", 3, 3);
+    Lso = E1000ReadOffloadKeyword(Configuration, L"*LsoV2IPv4", 1, 1);
+    if (Configuration != NULL)
+        NdisCloseConfiguration(Configuration);
+
+    /* TSE computes the TCP checksum of every segment, so it needs TCP transmit checksum */
+    if (!(Tcp & 1))
+        Lso = 0;
+
+    Adapter->ChecksumOffload.TxTcpChecksumEnabled = (Tcp & 1) != 0;
+    Adapter->ChecksumOffload.RxTcpChecksumEnabled = (Tcp & 2) != 0;
+    Adapter->ChecksumOffload.TxUdpChecksumEnabled = (Udp & 1) != 0;
+    Adapter->ChecksumOffload.RxUdpChecksumEnabled = (Udp & 2) != 0;
+    Adapter->ChecksumOffload.TxLsoV2Enabled = Lso != 0;
+
+    if (!(Tcp & 1))
+        DefaultOffload->Checksum.IPv4Transmit.TcpChecksum = FALSE;
+    if (!(Udp & 1))
+        DefaultOffload->Checksum.IPv4Transmit.UdpChecksum = FALSE;
+    if (!DefaultOffload->Checksum.IPv4Transmit.TcpChecksum &&
+        !DefaultOffload->Checksum.IPv4Transmit.UdpChecksum &&
+        !DefaultOffload->Checksum.IPv4Transmit.IpChecksum)
+        DefaultOffload->Checksum.IPv4Transmit.Encapsulation = NDIS_ENCAPSULATION_NOT_SUPPORTED;
+    if (!(Tcp & 2))
+        DefaultOffload->Checksum.IPv4Receive.TcpChecksum = FALSE;
+    if (!(Udp & 2))
+        DefaultOffload->Checksum.IPv4Receive.UdpChecksum = FALSE;
+    if (!Lso)
+    {
+        DefaultOffload->LsoV2.IPv4.Encapsulation = NDIS_ENCAPSULATION_NOT_SUPPORTED;
+        DefaultOffload->LsoV2.IPv4.MaxOffLoadSize = 0;
+        DefaultOffload->LsoV2.IPv4.MinSegmentCount = 0;
+    }
+
+    DPRINT1("E1000: offload keywords TCP=%lu UDP=%lu (1 Tx, 2 Rx) LSOv2=%lu\n", Tcp, Udp, Lso);
+}
+
 static NDIS_STATUS
 E1000SetOffloadAttributes(
     _In_ PE1000_ADAPTER Adapter
@@ -730,6 +811,7 @@ E1000SetOffloadAttributes(
 
     /* Copy hardware capabilities to default (what's currently enabled) */
     NdisMoveMemory(&DefaultOffload, &HardwareOffload, sizeof(NDIS_OFFLOAD));
+    E1000ApplyOffloadKeywords(Adapter, &DefaultOffload);
 
     OffloadAttrs.DefaultOffloadConfiguration = &DefaultOffload;
     OffloadAttrs.HardwareOffloadCapabilities = &HardwareOffload;
