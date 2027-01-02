@@ -672,9 +672,23 @@ TestTransmitChecksumOffload(void)
            slot is a frame the NIC would try to segment. */
         ok_eq_ulonglong(Records[i].LsoInfo, 0ULL);
 
-        /* The field itself: handing the work over means leaving it, not
-           computing it and asking for it to be computed again. */
-        ok_eq_uint(*(PUSHORT)&Frame[HeaderLength + 16], (USHORT)0);
+        /* The field itself: the adapter adds the segment to what is there, so
+           the protocol leaves the pseudo header sum (length included, not
+           complemented), as Windows 11 26100 does on e1000e (field ce36 for
+           a 66-byte SYN, net/tcpip-m1/win11-26100-lsofilter-e1000e.txt).
+           A full checksum here would be computed twice and come out wrong;
+           zero would be right only for a NIC that builds the sum itself. */
+        {
+            ULONG TotalLength = ((ULONG)Frame[2] << 8) | Frame[3];
+            ULONG Sum = (((ULONG)Frame[12] << 8) | Frame[13]) + (((ULONG)Frame[14] << 8) | Frame[15]) +
+                        (((ULONG)Frame[16] << 8) | Frame[17]) + (((ULONG)Frame[18] << 8) | Frame[19]) +
+                        IPPROTO_TCP + (TotalLength - HeaderLength);
+            USHORT Field = (USHORT)(((ULONG)Frame[HeaderLength + 16] << 8) | Frame[HeaderLength + 17]);
+
+            Sum = (Sum & 0xFFFF) + (Sum >> 16);
+            Sum = (Sum & 0xFFFF) + (Sum >> 16);
+            ok_eq_uint(Field, (USHORT)Sum);
+        }
 
         /* And the half that was not offloaded is still done: a zero here
            would be a protocol that offloaded everything the moment it was
