@@ -38,3 +38,6 @@
 #define IDS_DOMAIN                   205
 #define IDS_PRIVATE                  206
 #define IDS_PUBLIC                   207
+#define IDS_MODE_OFF                 208
+#define IDS_MODE_ON                  209
+#define IDS_MODE_UNKNOWN             210

@@ -11,6 +11,8 @@
 #define WIN32_NO_STATUS
 #define COBJMACROS
 #include <windows.h>
+#include <winioctl.h>
+#include <drivers/wfp/wfpioctl.h>
 #include <ole2.h>
 #include <netfw.h>
 #include <netsh.h>
@@ -25,6 +27,30 @@
 DEFINE_GUID(GUID_AUTHFWCFG, 0x7d3e9f52, 0x6b0a, 0x4c3e, 0x9c, 0x1d, 0x4e, 0x8b, 0x2a, 0x6f, 0x5d, 0x10);
 
 static HINSTANCE hDllInstance;
+
+static UINT
+EnforcementMessage(VOID)
+{
+    DWORD mode, bytes;
+    BOOL ok;
+    HANDLE engine = CreateFileW(WFP_ENGINE_WIN32_NAME, GENERIC_READ,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                                OPEN_EXISTING, 0, NULL);
+    if (engine == INVALID_HANDLE_VALUE)
+        return IDS_MODE_UNKNOWN;
+
+    ok = DeviceIoControl(engine, IOCTL_WFP_GET_MODE, NULL, 0,
+                         &mode, sizeof(mode), &bytes, NULL);
+    CloseHandle(engine);
+    if (!ok || bytes != sizeof(mode))
+        return IDS_MODE_UNKNOWN;
+    switch (mode)
+    {
+        case WfpModeOn: return IDS_MODE_ON;
+        case WfpModeOff: return IDS_MODE_OFF;
+        default: return IDS_MODE_UNKNOWN;
+    }
+}
 
 static FN_HANDLE_CMD ShowProfile;
 static FN_HANDLE_CMD SetProfile;
@@ -190,6 +216,7 @@ ShowProfile(
         PrintMessageFromModule(hDllInstance, IDS_PROFILE_HEADER, Name);
         PrintMessageFromModule(hDllInstance, IDS_STATE, State);
     }
+    PrintMessageFromModule(hDllInstance, EnforcementMessage());
     PrintMessageFromModule(hDllInstance, IDS_OK);
     return ERROR_SUCCESS;
 }
@@ -239,6 +266,7 @@ SetProfile(
     if (Error != ERROR_SUCCESS)
         return Error;
 
+    PrintMessageFromModule(hDllInstance, EnforcementMessage());
     PrintMessageFromModule(hDllInstance, IDS_OK);
     return ERROR_SUCCESS;
 }
