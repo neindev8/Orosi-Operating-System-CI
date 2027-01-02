@@ -25,6 +25,7 @@ typedef struct _HTTP_QUEUE
     LIST_ENTRY Waiters;
     ULONG Count;
     BOOLEAN Shutdown;
+    volatile LONG Inactive;
     KMUTEX Control;
     HANDLE Thread;
     KEVENT Stop, Started, Ready, Replied, Sent, Completed;
@@ -324,7 +325,7 @@ HttpDeliver(HTTP_QUEUE *Queue, HTTP_FRAME *Frame, SOCKADDR_IN *Addresses, HTTP_V
     PCHAR Output, User;
     KIRQL Level;
 
-    if (!HttpWait(Queue, &Queue->Ready, 5))
+    if (!HttpWait(Queue, &Queue->Ready, 5) || Queue->Inactive)
         return FALSE;
     Irp = IoCsqRemoveNextIrp(&Queue->Csq, NULL);
     if (!Irp)
@@ -432,8 +433,16 @@ HttpServe(HTTP_QUEUE *Queue, PWSK_SOCKET Socket, SOCKADDR_IN *Addresses, PCSTR H
         Frame.HostLength != HostLength ||
         RtlCompareMemory(Queue->Data + Frame.HostOffset, Host, HostLength) != HostLength ||
         !HttpRouteMatches(Queue->Route.Path, Queue->Route.PathLength,
-                          Queue->Data + Frame.TargetOffset, Frame.TargetLength) ||
-        !HttpDeliver(Queue, &Frame, Addresses, Verb))
+                          Queue->Data + Frame.TargetOffset, Frame.TargetLength))
+        return;
+    if (Queue->Inactive)
+    {
+        static const CHAR Unavailable[] = "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
+        RtlCopyMemory(Queue->Data, Unavailable, sizeof(Unavailable) - 1);
+        HttpTransfer(Queue, Socket, TRUE, 0, sizeof(Unavailable) - 1);
+        return;
+    }
+    if (!HttpDeliver(Queue, &Frame, Addresses, Verb))
         return;
     do
     {
@@ -728,6 +737,32 @@ HttpDispatch(PDEVICE_OBJECT Device, PIRP Irp)
         Length = Stack->Parameters.DeviceIoControl.OutputBufferLength;
         switch (Stack->Parameters.DeviceIoControl.IoControlCode)
         {
+            case IOCTL_HTTP_QUERY_STATE:
+                if (Queue->Shutdown)
+                    Status = STATUS_CANCELLED;
+                else if (Length < sizeof(ULONG))
+                    Status = STATUS_BUFFER_TOO_SMALL;
+                else
+                {
+                    *(PULONG)Irp->AssociatedIrp.SystemBuffer = Queue->Inactive;
+                    Bytes = sizeof(ULONG);
+                    Status = STATUS_SUCCESS;
+                }
+                break;
+
+            case IOCTL_HTTP_SET_STATE:
+                if (Queue->Shutdown)
+                    Status = STATUS_CANCELLED;
+                else if (Stack->Parameters.DeviceIoControl.InputBufferLength != sizeof(ULONG) ||
+                         *(PULONG)Irp->AssociatedIrp.SystemBuffer > HttpEnabledStateInactive)
+                    Status = STATUS_INVALID_PARAMETER;
+                else
+                {
+                    InterlockedExchange(&Queue->Inactive, *(PLONG)Irp->AssociatedIrp.SystemBuffer);
+                    Status = STATUS_SUCCESS;
+                }
+                break;
+
             case IOCTL_HTTP_QUEUE_CHECK:
                 if (Length < sizeof(ULONG))
                     Status = STATUS_BUFFER_TOO_SMALL;

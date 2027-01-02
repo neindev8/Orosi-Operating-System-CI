@@ -729,6 +729,55 @@ HttpSendHttpResponse(HANDLE Queue, HTTP_REQUEST_ID Id, ULONG Flags, HTTP_RESPONS
 }
 
 ULONG WINAPI
+HttpQueryRequestQueueProperty(HANDLE Queue, HTTP_SERVER_PROPERTY Property, void *Value,
+                              ULONG Length, ULONG Reserved1, ULONG *Returned, void *Reserved2)
+{
+    HTTP_STATE_INFO State = {0};
+    DWORD Bytes, Error;
+    if (Reserved1 || Reserved2 || (!Value && Length))
+        return ERROR_INVALID_PARAMETER;
+    if (Property != HttpServerStateProperty)
+        return ERROR_NOT_SUPPORTED;
+    Error = HttpQueueControl(Queue, IOCTL_HTTP_QUEUE_CHECK);
+    if (Error)
+        return Error;
+    if (Returned)
+        *Returned = sizeof(State);
+    if (Length < sizeof(State))
+        return ERROR_MORE_DATA;
+    Error = HttpControlSync(Queue, IOCTL_HTTP_QUERY_STATE, NULL, 0, &State.State,
+                            sizeof(State.State), &Bytes);
+    if (Error)
+        return Error;
+    if (Bytes != sizeof(State.State) || (State.State != HttpEnabledStateActive &&
+                                        State.State != HttpEnabledStateInactive))
+        return ERROR_INVALID_DATA;
+    State.Flags.Present = TRUE;
+    CopyMemory(Value, &State, sizeof(State));
+    return ERROR_SUCCESS;
+}
+
+ULONG WINAPI
+HttpSetRequestQueueProperty(HANDLE Queue, HTTP_SERVER_PROPERTY Property, void *Value,
+                            ULONG Length, ULONG Reserved1, void *Reserved2)
+{
+    HTTP_STATE_INFO State;
+    ULONG Error;
+    if (Reserved1 || Reserved2 || !Value)
+        return ERROR_INVALID_PARAMETER;
+    if (Property != HttpServerStateProperty)
+        return ERROR_NOT_SUPPORTED;
+    if (Length != sizeof(State))
+        return ERROR_INVALID_PARAMETER;
+    CopyMemory(&State, Value, sizeof(State));
+    if (!State.Flags.Present || (State.State != HttpEnabledStateActive &&
+                                 State.State != HttpEnabledStateInactive))
+        return ERROR_INVALID_PARAMETER;
+    Error = HttpQueueControl(Queue, IOCTL_HTTP_QUEUE_CHECK);
+    return Error ? Error : HttpControlInput(Queue, IOCTL_HTTP_SET_STATE, &State.State, sizeof(State.State));
+}
+
+ULONG WINAPI
 HttpShutdownRequestQueue(HANDLE Queue)
 {
     ULONG Error = HttpQueueControl(Queue, IOCTL_HTTP_QUEUE_CHECK);

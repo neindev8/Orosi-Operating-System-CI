@@ -424,6 +424,18 @@ typedef struct _HTTP_PROPERTY_FLAGS
     ULONG Present : 1;
 } HTTP_PROPERTY_FLAGS, *PHTTP_PROPERTY_FLAGS;
 
+typedef enum _HTTP_ENABLED_STATE
+{
+    HttpEnabledStateActive,
+    HttpEnabledStateInactive
+} HTTP_ENABLED_STATE, *PHTTP_ENABLED_STATE;
+
+typedef struct _HTTP_STATE_INFO
+{
+    HTTP_PROPERTY_FLAGS Flags;
+    HTTP_ENABLED_STATE State;
+} HTTP_STATE_INFO, *PHTTP_STATE_INFO;
+
 typedef struct _HTTP_BINDING_INFO
 {
     HTTP_PROPERTY_FLAGS Flags;
@@ -435,6 +447,8 @@ ULONG WINAPI HttpAddUrl(HANDLE,PCWSTR,PVOID);
 ULONG WINAPI HttpAddUrlToUrlGroup(HTTP_URL_GROUP_ID id, const WCHAR *url, HTTP_URL_CONTEXT context, ULONG reserved);
 ULONG WINAPI HttpCloseRequestQueue(HANDLE handle);
 ULONG WINAPI HttpShutdownRequestQueue(HANDLE handle);
+ULONG WINAPI HttpQueryRequestQueueProperty(HANDLE queue, HTTP_SERVER_PROPERTY property, void *value, ULONG length, ULONG reserved1, ULONG *returned, void *reserved2);
+ULONG WINAPI HttpSetRequestQueueProperty(HANDLE queue, HTTP_SERVER_PROPERTY property, void *value, ULONG length, ULONG reserved1, void *reserved2);
 ULONG WINAPI HttpCloseServerSession(HTTP_SERVER_SESSION_ID id);
 ULONG WINAPI HttpCloseUrlGroup(HTTP_URL_GROUP_ID id);
 ULONG WINAPI HttpCreateHttpHandle(PHANDLE,ULONG);

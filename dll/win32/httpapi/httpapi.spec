@@ -48,6 +48,8 @@
 @ stub HttpShutdownAppPool
 @ stub HttpShutdownFilter
 @ stdcall HttpShutdownRequestQueue(ptr)
+@ stdcall HttpQueryRequestQueueProperty(ptr long ptr long long ptr ptr)
+@ stdcall HttpSetRequestQueueProperty(ptr long ptr long long ptr)
 @ stdcall HttpTerminate(long ptr)
 @ stub HttpWaitForDemandStart
 @ stub HttpWaitForDisconnect
