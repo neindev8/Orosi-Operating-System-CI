@@ -364,12 +364,17 @@ WfpCursorControl(PWFP_FILE File, ULONG Code, PVOID Buffer, ULONG InputLength,
     Filters = Cursor.Kind == IOCTL_WFP_FILTER_GET_KEY;
     if (Filters && Code == IOCTL_WFP_ENUM_OPEN && InputLength != sizeof(Cursor))
         return WfpOpenFilterCursor(Session, Buffer, InputLength, OutputLength, Information);
+    if (Cursor.Kind == IOCTL_WFP_SA_QUERY)
+    {
+        BOOLEAN Extended = Code == IOCTL_WFP_ENUM_OPEN && InputLength == sizeof(WFP_IOCTL_SA_OPEN);
+        if (!Extended && InputLength != sizeof(Cursor))
+            return STATUS_INVALID_PARAMETER;
+        return WfpSaEnumerate(Session, &File->SaContexts, &File->SaCursors, Code,
+                              &Cursor, Extended ? Buffer : NULL, Buffer, OutputLength, Information);
+    }
     if (InputLength != (Callouts && Code == IOCTL_WFP_ENUM_OPEN ?
                         sizeof(WFP_IOCTL_CALLOUT_OPEN) : sizeof(Cursor)))
         return STATUS_INVALID_PARAMETER;
-    if (Cursor.Kind == IOCTL_WFP_SA_QUERY)
-        return WfpSaEnumerate(Session, &File->SaContexts, &File->SaCursors, Code,
-                              &Cursor, Buffer, OutputLength, Information);
     if (!Providers && !Callouts && !Filters && Cursor.Kind != IOCTL_WFP_SUBLAYER_GET_KEY)
         return STATUS_INVALID_PARAMETER;
     if (Code == IOCTL_WFP_ENUM_OPEN)

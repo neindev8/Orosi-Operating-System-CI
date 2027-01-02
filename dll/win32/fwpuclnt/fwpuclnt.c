@@ -1007,15 +1007,55 @@ IPsecSaContextDeleteById0(HANDLE Engine, UINT64 Id)
     return WfpControl(Engine, IOCTL_WFP_SA_DELETE, &Id, sizeof(Id), NULL, 0);
 }
 
+static DWORD
+WfpSaSubnet(const FWP_CONDITION_VALUE0 *Value, WFP_IOCTL_SA_SUBNET *Subnet)
+{
+    UINT32 Mask;
+    if (Value->type == FWP_EMPTY)
+        return ERROR_SUCCESS;
+    if (Value->type == FWP_V4_ADDR_MASK)
+    {
+        if (!Value->v4AddrMask)
+            return ERROR_INVALID_PARAMETER;
+        Mask = Value->v4AddrMask->mask;
+        if (~Mask & (~Mask + 1U))
+            return ERROR_INVALID_PARAMETER;
+        Subnet->Family = 4;
+        for (; Mask; Mask <<= 1)
+            Subnet->Prefix++;
+        CopyMemory(Subnet->Address, &Value->v4AddrMask->addr, sizeof(UINT32));
+    }
+    else if (Value->type == FWP_V6_ADDR_MASK)
+    {
+        if (!Value->v6AddrMask || Value->v6AddrMask->prefixLength > 128)
+            return ERROR_INVALID_PARAMETER;
+        Subnet->Family = 6;
+        Subnet->Prefix = Value->v6AddrMask->prefixLength;
+        CopyMemory(Subnet->Address, Value->v6AddrMask->addr, sizeof(Subnet->Address));
+    }
+    else
+        return ERROR_INVALID_PARAMETER;
+    return ERROR_SUCCESS;
+}
+
 DWORD WINAPI
 IPsecSaContextCreateEnumHandle0(HANDLE Engine, const IPSEC_SA_CONTEXT_ENUM_TEMPLATE0 *Template, HANDLE *Handle)
 {
+    WFP_IOCTL_SA_OPEN Open = {0};
+    DWORD Error;
+
     if (!Handle)
         return ERROR_INVALID_PARAMETER;
     *Handle = NULL;
-    if (Template && (Template->localSubNet.type != FWP_EMPTY || Template->remoteSubNet.type != FWP_EMPTY))
-        return ERROR_NOT_SUPPORTED;
-    return WfpOpenCursor(Engine, IOCTL_WFP_SA_QUERY, NULL, NULL, Handle);
+    if (!Template || (Template->localSubNet.type == FWP_EMPTY && Template->remoteSubNet.type == FWP_EMPTY))
+        return WfpOpenCursor(Engine, IOCTL_WFP_SA_QUERY, NULL, NULL, Handle);
+    Open.Cursor.Kind = IOCTL_WFP_SA_QUERY;
+    Error = WfpSaSubnet(&Template->localSubNet, &Open.Local);
+    if (!Error)
+        Error = WfpSaSubnet(&Template->remoteSubNet, &Open.Remote);
+    if (Error)
+        return Error;
+    return WfpRequestCursor(Engine, &Open, sizeof(Open), Handle);
 }
 
 DWORD WINAPI

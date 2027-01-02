@@ -81,6 +81,20 @@ typedef struct _WFP_IOCTL_CURSOR
     GUID Provider;
 } WFP_IOCTL_CURSOR;
 
+typedef struct _WFP_IOCTL_SA_SUBNET
+{
+    ULONG Family;
+    ULONG Prefix;
+    UCHAR Address[16];
+} WFP_IOCTL_SA_SUBNET;
+
+typedef struct _WFP_IOCTL_SA_OPEN
+{
+    WFP_IOCTL_CURSOR Cursor;
+    WFP_IOCTL_SA_SUBNET Local;
+    WFP_IOCTL_SA_SUBNET Remote;
+} WFP_IOCTL_SA_OPEN;
+
 typedef struct _WFP_IOCTL_PAGE
 {
     ULONG Count;

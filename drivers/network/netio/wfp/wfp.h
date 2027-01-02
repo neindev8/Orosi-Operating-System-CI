@@ -27,7 +27,8 @@ WfpSaCleanup(PLIST_ENTRY Contexts);
 
 NTSTATUS
 WfpSaEnumerate(HANDLE Session, PLIST_ENTRY Contexts, PLIST_ENTRY Cursors, ULONG Code,
-               const WFP_IOCTL_CURSOR *Request, PVOID Buffer, ULONG Length, PULONG_PTR Information);
+               const WFP_IOCTL_CURSOR *Request, const WFP_IOCTL_SA_OPEN *Selector,
+               PVOID Buffer, ULONG Length, PULONG_PTR Information);
 
 VOID
 WfpSaCloseCursors(PLIST_ENTRY Cursors);

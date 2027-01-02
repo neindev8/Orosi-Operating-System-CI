@@ -94,9 +94,38 @@ WfpSaValidateFilter(HANDLE Session, const WFP_IOCTL_SA_TRAFFIC *Traffic)
     return Status;
 }
 
+static BOOLEAN
+WfpSaValidSubnet(const WFP_IOCTL_SA_SUBNET *Subnet)
+{
+    return (!Subnet->Family && !Subnet->Prefix) ||
+           (Subnet->Family == 4 && Subnet->Prefix <= 32) ||
+           (Subnet->Family == 6 && Subnet->Prefix <= 128);
+}
+
+static BOOLEAN
+WfpSaMatchesSubnet(const WFP_IOCTL_SA_SUBNET *Subnet, ULONG Version, const UCHAR *Address)
+{
+    ULONG Bytes = Subnet->Prefix / 8, Bits = Subnet->Prefix % 8;
+    ULONG Value, Network;
+
+    if (!Subnet->Family)
+        return TRUE;
+    if (Version == FWP_IP_VERSION_V4)
+    {
+        RtlCopyMemory(&Value, Address, sizeof(Value));
+        RtlCopyMemory(&Network, Subnet->Address, sizeof(Network));
+        return Subnet->Family == 4 && (!Subnet->Prefix ||
+               ((Value ^ Network) >> (32 - Subnet->Prefix)) == 0);
+    }
+    return Subnet->Family == 6 &&
+           RtlCompareMemory(Address, Subnet->Address, Bytes) == Bytes &&
+           (!Bits || ((Address[Bytes] ^ Subnet->Address[Bytes]) >> (8 - Bits)) == 0);
+}
+
 NTSTATUS
 WfpSaEnumerate(HANDLE Session, PLIST_ENTRY Contexts, PLIST_ENTRY Cursors, ULONG Code,
-               const WFP_IOCTL_CURSOR *Request, PVOID Buffer, ULONG Length, PULONG_PTR Information)
+               const WFP_IOCTL_CURSOR *Request, const WFP_IOCTL_SA_OPEN *Selector,
+               PVOID Buffer, ULONG Length, PULONG_PTR Information)
 {
     PLIST_ENTRY Link;
     WFP_SA_CURSOR *Cursor;
@@ -108,6 +137,8 @@ WfpSaEnumerate(HANDLE Session, PLIST_ENTRY Contexts, PLIST_ENTRY Cursors, ULONG 
         return STATUS_INVALID_PARAMETER;
     if (Code == IOCTL_WFP_ENUM_OPEN)
     {
+        if (Selector && (!WfpSaValidSubnet(&Selector->Local) || !WfpSaValidSubnet(&Selector->Remote)))
+            return STATUS_INVALID_PARAMETER;
         if (Length < sizeof(UINT64))
             return STATUS_BUFFER_TOO_SMALL;
         for (Link = Cursors->Flink; Link != Cursors; Link = Link->Flink)
@@ -131,6 +162,10 @@ WfpSaEnumerate(HANDLE Session, PLIST_ENTRY Contexts, PLIST_ENTRY Cursors, ULONG 
         for (Link = Contexts->Flink; Link != Contexts; Link = Link->Flink)
         {
             WFP_SA_CONTEXT *Context = CONTAINING_RECORD(Link, WFP_SA_CONTEXT, Link);
+            if (Selector &&
+                (!WfpSaMatchesSubnet(&Selector->Local, Context->Traffic.Version, Context->Traffic.Local) ||
+                 !WfpSaMatchesSubnet(&Selector->Remote, Context->Traffic.Version, Context->Traffic.Remote)))
+                continue;
             Status = WfpSaValidateFilter(Session, &Context->Traffic);
             if (Status == STATUS_FWP_FILTER_NOT_FOUND)
                 continue;
