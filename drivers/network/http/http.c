@@ -25,6 +25,7 @@ typedef struct _HTTP_QUEUE
     LIST_ENTRY Waiters;
     ULONG Count;
     BOOLEAN Shutdown;
+    BOOLEAN Ended;
     volatile LONG Inactive;
     KMUTEX Control;
     HANDLE Thread;
@@ -79,6 +80,8 @@ HttpInsert(PIO_CSQ Csq, PIRP Irp, PVOID Context)
     UNREFERENCED_PARAMETER(Context);
     if (Queue->Shutdown)
         return STATUS_CANCELLED;
+    if (Queue->Ended)
+        return STATUS_CONNECTION_ABORTED;
     if (Queue->Count >= HTTP_MAX_WAITERS)
         return STATUS_QUOTA_EXCEEDED;
     InsertTailList(&Queue->Waiters, &Irp->Tail.Overlay.ListEntry);
@@ -500,6 +503,9 @@ HttpWorker(PVOID Context)
     NTSTATUS Status = STATUS_INSUFFICIENT_RESOURCES;
     CHAR Host[24];
     SIZE_T HostLength = 0;
+    BOOLEAN Accepting;
+    KIRQL Level;
+    PIRP Irp;
 
     Addresses[0].sin_family = AF_INET;
     Addresses[0].sin_port = RtlUshortByteSwap((USHORT)Queue->Route.Port);
@@ -524,6 +530,7 @@ HttpWorker(PVOID Context)
     if (NT_SUCCESS(Status))
         Status = RtlStringCbLengthA(Host, sizeof(Host), &HostLength);
     Queue->Result = Status;
+    Accepting = NT_SUCCESS(Status);
     KeSetEvent(&Queue->Started, IO_NO_INCREMENT, FALSE);
     while (NT_SUCCESS(Status) && !KeReadStateEvent(&Queue->Stop))
     {
@@ -538,6 +545,16 @@ HttpWorker(PVOID Context)
             Addresses[1].sin_addr.s_addr == RtlUlongByteSwap(0x7f000001))
             HttpServe(Queue, Socket, Addresses, Host, HostLength);
         HttpDisconnect(Queue, Socket);
+    }
+    if (Accepting && !KeReadStateEvent(&Queue->Stop))
+    {
+        /* The listener failed on its own: say so to the receives waiting and
+         * to those that come, and let the next listen start again. */
+        KeAcquireSpinLock(&Queue->Lock, &Level);
+        Queue->Ended = TRUE;
+        KeReleaseSpinLock(&Queue->Lock, Level);
+        while ((Irp = IoCsqRemoveNextIrp(&Queue->Csq, NULL)) != NULL)
+            HttpComplete(Irp, STATUS_CONNECTION_ABORTED, 0);
     }
     if (Listener)
         HttpDisconnect(Queue, Listener);
@@ -633,10 +650,14 @@ HttpControl(HTTP_QUEUE *Queue, ULONG Code, PVOID Buffer, ULONG Size)
                 Status = STATUS_SUCCESS;
             }
         }
-        else if (Queue->Thread)
+        else if (Queue->Thread && !Queue->Ended)
             Status = STATUS_OBJECT_NAME_COLLISION;
         else if (Route->Port >= 1024 && Route->Port <= 65535)
         {
+            HttpStop(Queue);
+            KeAcquireSpinLock(&Queue->Lock, &Level);
+            Queue->Ended = FALSE;
+            KeReleaseSpinLock(&Queue->Lock, Level);
             Queue->Route = *Route;
             KeClearEvent(&Queue->Stop);
             InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
