@@ -190,6 +190,8 @@ MpsReadProfileSettings(
         Error = MpsReadPolicyDword(PolicyKey, Profile, L"DefaultOutboundAction", 0, &Settings->BlockOutbound);
     if (Error == ERROR_SUCCESS)
         Error = MpsReadPolicyDword(PolicyKey, Profile, L"DoNotAllowExceptions", 0, &Settings->NoExceptions);
+    if (Error == ERROR_SUCCESS && Settings->NoExceptions)
+        Settings->BlockInbound = TRUE;
     return Error;
 }
 
