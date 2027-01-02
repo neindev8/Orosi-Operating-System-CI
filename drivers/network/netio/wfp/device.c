@@ -10,6 +10,7 @@
 #include <wdmsec.h>
 #include <drivers/wfp/wfpioctl.h>
 #include <drivers/wfp/wfpcontext.h>
+#include <drivers/wfp/wfpmgmt.h>
 
 typedef struct _WFP_FILE
 {
@@ -95,11 +96,13 @@ WfpCaptureFilter(
     return Status;
 }
 
-NTSTATUS
-WfpAddFilter(
+static NTSTATUS
+WfpAddFilterWithData(
     _In_ HANDLE Session,
     _In_ PWFP_IOCTL_FILTER Encoded,
     _In_ ULONG Length,
+    _In_opt_ FWPM_DISPLAY_DATA0 *Display,
+    _In_opt_ FWP_BYTE_BLOB *Data,
     _Out_ PUINT64 Id)
 {
     FWPM_FILTER0 Filter;
@@ -107,10 +110,20 @@ WfpAddFilter(
 
     if (!NT_SUCCESS(Status))
         return Status;
+    if (Display)
+        Filter.displayData = *Display;
+    if (Data)
+        Filter.providerData = *Data;
     Status = FwpmFilterAdd0(Session, &Filter, NULL, Id);
     if (Filter.filterCondition)
         ExFreePoolWithTag(Filter.filterCondition, WFP_TAG);
     return Status;
+}
+
+NTSTATUS
+WfpAddFilter(HANDLE Session, PWFP_IOCTL_FILTER Encoded, ULONG Length, PUINT64 Id)
+{
+    return WfpAddFilterWithData(Session, Encoded, Length, NULL, NULL, Id);
 }
 
 static NTSTATUS
@@ -162,10 +175,7 @@ WfpPackObject(
 {
     FWPM_DISPLAY_DATA0 *Display;
     FWP_BYTE_BLOB *Data;
-    PWSTR Strings[3];
-    NTSTATUS Status;
-    ULONG Index, Used = Callout ? sizeof(WFP_IOCTL_CALLOUT_RESULT) : sizeof(*Result);
-    SIZE_T Length;
+    ULONG Bytes, Used = Callout ? sizeof(WFP_IOCTL_CALLOUT_RESULT) : sizeof(*Result);
 
     if (OutputLength < Used)
         return STATUS_BUFFER_TOO_SMALL;
@@ -184,7 +194,6 @@ WfpPackObject(
             Result->ProviderKey = *Callout->providerKey;
         }
         Display = &Callout->displayData;
-        Strings[2] = NULL;
         Data = &Callout->providerData;
     }
     else if (Provider)
@@ -192,7 +201,6 @@ WfpPackObject(
         Result->Key = Provider->providerKey;
         Result->Flags = Provider->flags;
         Display = &Provider->displayData;
-        Strings[2] = Provider->serviceName;
         Data = &Provider->providerData;
     }
     else
@@ -206,34 +214,15 @@ WfpPackObject(
             Result->ProviderKey = *SubLayer->providerKey;
         }
         Display = &SubLayer->displayData;
-        Strings[2] = NULL;
         Data = &SubLayer->providerData;
     }
 
     OutputLength = min(OutputLength, WFP_QUERY_MAX_BYTES);
-    Strings[0] = Display->name;
-    Strings[1] = Display->description;
-    Status = STATUS_BUFFER_TOO_SMALL;
-    for (Index = 0; Index < RTL_NUMBER_OF(Strings); Index++)
-    {
-        if (!Strings[Index])
-            continue;
-        if (OutputLength - Used < sizeof(WCHAR) ||
-            !NT_SUCCESS(RtlStringCchLengthW(Strings[Index], (OutputLength - Used) / sizeof(WCHAR), &Length)))
-            goto Exit;
-        Result->StringBytes[Index] = (ULONG)((Length + 1) * sizeof(WCHAR));
-        RtlCopyMemory((PUCHAR)Result + Used, Strings[Index], Result->StringBytes[Index]);
-        Used += Result->StringBytes[Index];
-    }
-    if (Data->size > OutputLength - Used)
-        goto Exit;
-    Result->DataBytes = Data->size;
-    if (Data->size)
-        RtlCopyMemory((PUCHAR)Result + Used, Data->data, Data->size);
-    *Information = Used + Data->size;
-    Status = STATUS_SUCCESS;
-Exit:
-    return Status;
+    if (!WfpPackFields((PUCHAR)Result + Used, OutputLength - Used, Result->StringBytes,
+                       &Result->DataBytes, Display, Provider ? Provider->serviceName : NULL, Data, &Bytes))
+        return STATUS_BUFFER_TOO_SMALL;
+    *Information = Used + Bytes;
+    return STATUS_SUCCESS;
 }
 
 static NTSTATUS
@@ -524,6 +513,9 @@ WfpDeviceControl(
     _Out_ PULONG_PTR Information)
 {
     PWFP_IOCTL_OBJECT Object = Buffer;
+    PWSTR Strings[3] = {NULL};
+    FWPM_DISPLAY_DATA0 Display = {0};
+    FWP_BYTE_BLOB Data = {0};
     FWPM_PROVIDER0 Provider;
     FWPM_SUBLAYER0 SubLayer;
     FWPM_CALLOUT0 Callout;
@@ -639,6 +631,31 @@ WfpDeviceControl(
         return STATUS_INVALID_HANDLE;
     }
 
+    if (ControlCode == IOCTL_WFP_ADD_WITH_DATA)
+    {
+        WFP_IOCTL_ADD *Add = Buffer;
+        ULONG Remaining;
+
+        if (InputLength < sizeof(*Add) || Add->ObjectBytes > InputLength - sizeof(*Add) ||
+            Add->ObjectBytes > 1024 * 1024 || (Add->ObjectBytes & 1))
+            return STATUS_INVALID_PARAMETER;
+        Remaining = InputLength - sizeof(*Add) - Add->ObjectBytes;
+        if (Add->Code != IOCTL_WFP_FILTER_ADD &&
+            (Add->ObjectBytes != sizeof(WFP_IOCTL_OBJECT) ||
+             (Add->Code != IOCTL_WFP_PROVIDER_ADD && Add->Code != IOCTL_WFP_SUBLAYER_ADD &&
+              Add->Code != IOCTL_WFP_CALLOUT_ADD)))
+            return STATUS_INVALID_PARAMETER;
+        Object = (PWFP_IOCTL_OBJECT)(Add + 1);
+        if (Remaining > WFP_QUERY_MAX_BYTES ||
+            !WfpReadFields((PUCHAR)Object + Add->ObjectBytes, Remaining, Add->StringBytes,
+                           Add->DataBytes, Strings, &Data) ||
+            (Strings[2] && Add->Code != IOCTL_WFP_PROVIDER_ADD))
+            return STATUS_INVALID_PARAMETER;
+        Display.name = Strings[0];
+        Display.description = Strings[1];
+        ControlCode = Add->Code;
+        InputLength = Add->ObjectBytes;
+    }
     switch (ControlCode)
     {
         case IOCTL_WFP_CONTEXT_ADD:
@@ -694,7 +711,8 @@ WfpDeviceControl(
             {
                 return STATUS_BUFFER_TOO_SMALL;
             }
-            Status = WfpAddFilter(File->Session, Buffer, InputLength, &FilterId);
+            Status = WfpAddFilterWithData(File->Session, (PWFP_IOCTL_FILTER)Object, InputLength,
+                                          &Display, &Data, &FilterId);
             if (NT_SUCCESS(Status))
             {
                 *(PUINT64)Buffer = FilterId;
@@ -747,6 +765,9 @@ WfpDeviceControl(
             RtlZeroMemory(&Provider, sizeof(Provider));
             Provider.providerKey = Object->Key;
             Provider.flags = Object->Flags;
+            Provider.displayData = Display;
+            Provider.providerData = Data;
+            Provider.serviceName = Strings[2];
             return FwpmProviderAdd0(File->Session, &Provider, NULL);
 
         case IOCTL_WFP_PROVIDER_DELETE:
@@ -757,6 +778,8 @@ WfpDeviceControl(
             SubLayer.subLayerKey = Object->Key;
             SubLayer.flags = Object->Flags;
             SubLayer.weight = Object->Weight;
+            SubLayer.displayData = Display;
+            SubLayer.providerData = Data;
             SubLayer.providerKey = Object->HasProvider ? &Object->ProviderKey : NULL;
             return FwpmSubLayerAdd0(File->Session, &SubLayer, NULL);
 
@@ -772,6 +795,8 @@ WfpDeviceControl(
             Callout.calloutKey = Object->Key;
             Callout.flags = Object->Flags;
             Callout.applicableLayer = Object->LayerKey;
+            Callout.displayData = Display;
+            Callout.providerData = Data;
             Callout.providerKey = Object->HasProvider ? &Object->ProviderKey : NULL;
             Status = FwpmCalloutAdd0(File->Session, &Callout, NULL, &CalloutId);
             if (NT_SUCCESS(Status))

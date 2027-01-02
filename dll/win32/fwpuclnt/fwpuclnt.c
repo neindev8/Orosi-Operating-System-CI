@@ -20,6 +20,7 @@
 #include <drivers/wfp/wfpioctl.h>
 #include <drivers/wfp/wfpcontext.h>
 #include <drivers/wfp/wfpfilter.h>
+#include <drivers/wfp/wfpmgmt.h>
 
 #define WFP_MAX_FILTER_BYTES (1024UL * 1024)
 #define FWP_FACILITY_STATUS 0xC0220000
@@ -82,6 +83,35 @@ WfpControl(
     _In_ ULONG OutputLength)
 {
     return WfpControlWithSize(EngineHandle, ControlCode, Input, InputLength, Output, OutputLength, NULL);
+}
+
+static DWORD
+WfpAddObject(HANDLE Engine, DWORD Code, PVOID Object, ULONG Size,
+             const FWPM_DISPLAY_DATA0 *Display, PCWSTR Service, const FWP_BYTE_BLOB *Data,
+             ULONG OutputLength)
+{
+    WFP_IOCTL_ADD *Add;
+    ULONG Bytes;
+    DWORD Error;
+
+    if (!Display->name && !Display->description && !Service && !Data->size)
+        return WfpControl(Engine, Code, Object, Size, OutputLength ? Object : NULL, OutputLength);
+    if (Size > WFP_MAX_FILTER_BYTES)
+        return FWP_E_OUT_OF_BOUNDS;
+    Add = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Add) + Size + WFP_QUERY_MAX_BYTES);
+    if (!Add)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    Add->Code = Code;
+    Add->ObjectBytes = Size;
+    CopyMemory(Add + 1, Object, Size);
+    if (WfpPackFields((BYTE *)(Add + 1) + Size, WFP_QUERY_MAX_BYTES, Add->StringBytes,
+                      &Add->DataBytes, Display, Service, Data, &Bytes))
+        Error = WfpControl(Engine, IOCTL_WFP_ADD_WITH_DATA, Add, sizeof(*Add) + Size + Bytes,
+                           OutputLength ? Object : NULL, OutputLength);
+    else
+        Error = ERROR_INVALID_PARAMETER;
+    HeapFree(GetProcessHeap(), 0, Add);
+    return Error;
 }
 
 static
@@ -222,7 +252,8 @@ FwpmProviderAdd0(
         return ERROR_INVALID_PARAMETER;
     }
     WfpEncodeObject(&Object, &provider->providerKey, NULL, NULL, provider->flags, 0);
-    return WfpControl(engineHandle, IOCTL_WFP_PROVIDER_ADD, &Object, sizeof(Object), NULL, 0);
+    return WfpAddObject(engineHandle, IOCTL_WFP_PROVIDER_ADD, &Object, sizeof(Object),
+                        &provider->displayData, provider->serviceName, &provider->providerData, 0);
 }
 
 DWORD
@@ -258,7 +289,8 @@ FwpmSubLayerAdd0(
         return ERROR_INVALID_PARAMETER;
     }
     WfpEncodeObject(&Object, &subLayer->subLayerKey, subLayer->providerKey, NULL, subLayer->flags, subLayer->weight);
-    return WfpControl(engineHandle, IOCTL_WFP_SUBLAYER_ADD, &Object, sizeof(Object), NULL, 0);
+    return WfpAddObject(engineHandle, IOCTL_WFP_SUBLAYER_ADD, &Object, sizeof(Object),
+                        &subLayer->displayData, NULL, &subLayer->providerData, 0);
 }
 
 DWORD
@@ -292,23 +324,13 @@ WfpDecodeObject(DWORD Code, PWFP_IOCTL_QUERY_RESULT Result, ULONG_PTR Returned,
     FWP_BYTE_BLOB *Data;
     PWSTR Strings[3] = {NULL};
     BOOL Callout = Code == IOCTL_WFP_CALLOUT_GET_KEY || Code == IOCTL_WFP_CALLOUT_GET_ID;
-    DWORD Index, Used = Callout ? sizeof(WFP_IOCTL_CALLOUT_RESULT) : sizeof(*Result);
+    DWORD Used = Callout ? sizeof(WFP_IOCTL_CALLOUT_RESULT) : sizeof(*Result);
+    FWP_BYTE_BLOB Blob;
 
     if (Returned < Used || Returned > WFP_QUERY_MAX_BYTES || Result->HasProvider > 1)
         return ERROR_INVALID_DATA;
-    for (Index = 0; Index < ARRAYSIZE(Strings); Index++)
-    {
-        DWORD Bytes = Result->StringBytes[Index];
-        if (!Bytes)
-            continue;
-        if (Bytes % sizeof(WCHAR) || Bytes > Returned - Used)
-            return ERROR_INVALID_DATA;
-        Strings[Index] = (PWSTR)((BYTE *)Result + Used);
-        if (Strings[Index][Bytes / sizeof(WCHAR) - 1])
-            return ERROR_INVALID_DATA;
-        Used += Bytes;
-    }
-    if (Result->DataBytes != Returned - Used)
+    if (!WfpReadFields((BYTE *)Result + Used, (ULONG)Returned - Used, Result->StringBytes,
+                       Result->DataBytes, Strings, &Blob))
         return ERROR_INVALID_DATA;
 
     if (Callout)
@@ -344,9 +366,7 @@ WfpDecodeObject(DWORD Code, PWFP_IOCTL_QUERY_RESULT Result, ULONG_PTR Returned,
             Object->SubLayer.providerKey = &Result->ProviderKey;
         Data = &Object->SubLayer.providerData;
     }
-    Data->size = Result->DataBytes;
-    if (Data->size)
-        Data->data = (BYTE *)Result + Used;
+    *Data = Blob;
     return ERROR_SUCCESS;
 }
 
@@ -748,7 +768,8 @@ FwpmCalloutAdd0(
         return ERROR_INVALID_PARAMETER;
     }
     WfpEncodeObject(&Buffer.Object, &callout->calloutKey, callout->providerKey, &callout->applicableLayer, callout->flags, 0);
-    Error = WfpControl(engineHandle, IOCTL_WFP_CALLOUT_ADD, &Buffer, sizeof(Buffer), &Buffer, sizeof(Buffer));
+    Error = WfpAddObject(engineHandle, IOCTL_WFP_CALLOUT_ADD, &Buffer, sizeof(Buffer),
+                         &callout->displayData, NULL, &callout->providerData, sizeof(UINT32));
     if (Error == ERROR_SUCCESS && id != NULL)
     {
         *id = Buffer.Id;
@@ -831,7 +852,8 @@ FwpmFilterAdd0(
         return FWP_E_TYPE_MISMATCH;
     }
 
-    Error = WfpControl(engineHandle, IOCTL_WFP_FILTER_ADD, Encoded, Total, Encoded, sizeof(UINT64));
+    Error = WfpAddObject(engineHandle, IOCTL_WFP_FILTER_ADD, Encoded, Total,
+                         &filter->displayData, NULL, &filter->providerData, sizeof(UINT64));
     if (Error == ERROR_SUCCESS && id != NULL)
     {
         *id = *(UINT64 *)Encoded;

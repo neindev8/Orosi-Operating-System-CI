@@ -10,6 +10,42 @@
 #include <objbase.h>
 #include <fwpmu.h>
 
+static void
+TestProviderData(HANDLE Engine)
+{
+    FWPM_PROVIDER0 Input = {0}, *Output = NULL;
+    BYTE Data[] = {0x45, 0, 0x12};
+    DWORD Error;
+
+    if (FAILED(CoCreateGuid(&Input.providerKey)))
+    {
+        skip("Could not allocate provider key\n");
+        return;
+    }
+    Input.displayData.name = L"Orosi provider test";
+    Input.displayData.description = L"Binary data";
+    Input.providerData.size = sizeof(Data);
+    Input.providerData.data = Data;
+    Error = FwpmProviderAdd0(Engine, &Input, NULL);
+    ok(!Error, "Provider add returned %#lx\n", Error);
+    if (Error)
+        return;
+    Error = FwpmProviderGetByKey0(Engine, &Input.providerKey, &Output);
+    ok(!Error && Output, "Provider read returned %#lx\n", Error);
+    if (Output)
+    {
+        ok(Output->displayData.name && !wcscmp(Output->displayData.name, Input.displayData.name),
+           "Provider name mismatch\n");
+        ok(Output->displayData.description && !wcscmp(Output->displayData.description, Input.displayData.description),
+           "Provider description mismatch\n");
+        ok(Output->providerData.size == sizeof(Data) && Output->providerData.data &&
+           !memcmp(Output->providerData.data, Data, sizeof(Data)), "Provider data mismatch\n");
+        FwpmFreeMemory0((void **)&Output);
+    }
+    Error = FwpmProviderDeleteByKey0(Engine, &Input.providerKey);
+    ok(!Error, "Provider delete returned %#lx\n", Error);
+}
+
 START_TEST(contexts)
 {
     BYTE Bytes[] = {0x41, 0x00, 0xfe, 0x22, 0xa3};
@@ -30,6 +66,7 @@ START_TEST(contexts)
     ok(!Error, "Engine open returned %lu\n", Error);
     if (Error)
         return;
+    TestProviderData(Engine);
     if (FAILED(CoCreateGuid(&Input.providerContextKey)))
     {
         skip("Could not allocate a test key\n");

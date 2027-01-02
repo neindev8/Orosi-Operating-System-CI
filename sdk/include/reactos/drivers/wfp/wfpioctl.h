@@ -50,6 +50,15 @@
 #define IOCTL_WFP_CALLOUT_GET_ID      WFP_IOCTL_READ(35)
 #define IOCTL_WFP_FILTER_GET_KEY      WFP_IOCTL_READ(36)
 #define IOCTL_WFP_FILTER_GET_ID       WFP_IOCTL_READ(37)
+#define IOCTL_WFP_ADD_WITH_DATA       WFP_IOCTL_WRITE(38)
+
+typedef struct _WFP_IOCTL_ADD
+{
+    ULONG Code;
+    ULONG ObjectBytes;
+    ULONG StringBytes[3];
+    ULONG DataBytes;
+} WFP_IOCTL_ADD;
 
 typedef struct _WFP_IOCTL_SA_TRAFFIC
 {
