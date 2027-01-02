@@ -261,14 +261,64 @@ HttpHeaders(HTTP_QUEUE *Queue, HTTP_FRAME *Frame, HTTP_REQUEST_HEADERS *Headers,
     return TRUE;
 }
 
+static HTTP_VERB
+HttpMethod(PCSTR Method, const HTTP_FRAME *Frame)
+{
+    if (Frame->MethodLength == 3)
+    {
+        if (!Frame->BodyBytes && RtlCompareMemory(Method, "GET", 3) == 3)
+            return HttpVerbGET;
+        if (RtlCompareMemory(Method, "PUT", 3) == 3)
+            return HttpVerbPUT;
+    }
+    if (Frame->MethodLength == 4 && RtlCompareMemory(Method, "POST", 4) == 4)
+        return HttpVerbPOST;
+    if (Frame->MethodLength == 6 && RtlCompareMemory(Method, "DELETE", 6) == 6)
+        return HttpVerbDELETE;
+    if (Frame->MethodLength == 7 && RtlCompareMemory(Method, "OPTIONS", 7) == 7)
+        return HttpVerbOPTIONS;
+    return HttpVerbInvalid;
+}
+
+static VOID
+HttpCookUrl(PHTTP_COOKED_URL Url, PWCHAR Output, PCWSTR User, PCSTR Data,
+            const HTTP_FRAME *Frame)
+{
+    SIZE_T Index, PathLength = Frame->TargetLength;
+    PCSTR Target = Data + Frame->TargetOffset;
+
+    RtlCopyMemory(Output, L"http://", 7 * sizeof(WCHAR));
+    Url->pFullUrl = User;
+    Url->pHost = User + 7;
+    Url->HostLength = (USHORT)(Frame->HostLength * sizeof(WCHAR));
+    for (Index = 0; Index < Frame->HostLength; Index++)
+        Output[7 + Index] = Data[Frame->HostOffset + Index];
+    Url->pAbsPath = Url->pHost + Frame->HostLength;
+    Output += 7 + Frame->HostLength;
+    for (Index = 0; Index < Frame->TargetLength; Index++)
+    {
+        if (Target[Index] == '?' && PathLength == Frame->TargetLength)
+            PathLength = Index;
+        Output[Index] = Target[Index];
+    }
+    Output[Index] = UNICODE_NULL;
+    Url->AbsPathLength = (USHORT)(PathLength * sizeof(WCHAR));
+    Url->FullUrlLength = (USHORT)((7 + Frame->HostLength + Frame->TargetLength) * sizeof(WCHAR));
+    if (PathLength < Frame->TargetLength)
+    {
+        Url->pQueryString = Url->pAbsPath + PathLength;
+        Url->QueryStringLength = (USHORT)((Frame->TargetLength - PathLength) * sizeof(WCHAR));
+    }
+}
+
 static BOOLEAN
-HttpDeliver(HTTP_QUEUE *Queue, HTTP_FRAME *Frame, SOCKADDR_IN *Addresses)
+HttpDeliver(HTTP_QUEUE *Queue, HTTP_FRAME *Frame, SOCKADDR_IN *Addresses, HTTP_VERB Verb)
 {
     HTTP_REQUEST Request;
     HTTP_REQUEST_V1 *Base = &Request.s;
     ULONG Offset = sizeof(Request) + 2 * sizeof(SOCKADDR_IN);
     ULONG UnknownOffset = ALIGN_UP_BY(Offset + (ULONG)Frame->HeaderBytes, sizeof(PVOID));
-    ULONG Size;
+    ULONG UrlOffset, Size;
     PIRP Irp;
     PCHAR Output, User;
     KIRQL Level;
@@ -285,7 +335,8 @@ HttpDeliver(HTTP_QUEUE *Queue, HTTP_FRAME *Frame, SOCKADDR_IN *Addresses)
         HttpComplete(Irp, STATUS_INVALID_PARAMETER, 0);
         return FALSE;
     }
-    Size = UnknownOffset + Base->Headers.UnknownHeaderCount * sizeof(HTTP_UNKNOWN_HEADER);
+    UrlOffset = UnknownOffset + Base->Headers.UnknownHeaderCount * sizeof(HTTP_UNKNOWN_HEADER);
+    Size = UrlOffset + (ULONG)(8 + Frame->HostLength + Frame->TargetLength) * sizeof(WCHAR);
     if (MmGetMdlByteCount(Irp->MdlAddress) < Size)
     {
         HttpComplete(Irp, STATUS_BUFFER_TOO_SMALL, 0);
@@ -300,15 +351,17 @@ HttpDeliver(HTTP_QUEUE *Queue, HTTP_FRAME *Frame, SOCKADDR_IN *Addresses)
     if (Base->Headers.UnknownHeaderCount)
     {
         Base->Headers.pUnknownHeaders = (PHTTP_UNKNOWN_HEADER)(User + UnknownOffset);
-        RtlCopyMemory(Output + UnknownOffset, Queue->Unknown, Size - UnknownOffset);
+        RtlCopyMemory(Output + UnknownOffset, Queue->Unknown, UrlOffset - UnknownOffset);
     }
+    HttpCookUrl(&Base->CookedUrl, (PWCHAR)(Output + UrlOffset),
+                (PCWSTR)(User + UrlOffset), Queue->Data, Frame);
     User += sizeof(Request);
     Base->Address.pLocalAddress = (PSOCKADDR)User;
     Base->Address.pRemoteAddress = (PSOCKADDR)(User + sizeof(SOCKADDR_IN));
     User += 2 * sizeof(SOCKADDR_IN);
     Base->ConnectionId = Base->RawConnectionId = Base->RequestId = InterlockedIncrement64(&NextId);
     Base->Version.MajorVersion = Base->Version.MinorVersion = 1;
-    Base->Verb = Frame->MethodLength == 4 ? HttpVerbPOST : HttpVerbGET;
+    Base->Verb = Verb;
     Base->UrlContext = Queue->Route.Context;
     Base->BytesReceived = Frame->HeaderBytes + Frame->BodyBytes;
     if (Frame->BodyBytes)
@@ -338,6 +391,7 @@ HttpServe(HTTP_QUEUE *Queue, PWSK_SOCKET Socket, SOCKADDR_IN *Addresses, PCSTR H
     ULONG Reads = 0;
     ULONGLONG Started = KeQueryInterruptTime();
     HTTP_PARSE_STATUS Parsed;
+    HTTP_VERB Verb;
     BOOLEAN Reply;
     do
     {
@@ -348,15 +402,16 @@ HttpServe(HTTP_QUEUE *Queue, PWSK_SOCKET Socket, SOCKADDR_IN *Addresses, PCSTR H
         Used += (ULONG)Queue->Operation->IoStatus.Information;
         Parsed = HttpParseFrame(Queue->Data, Used, &Frame);
     } while (Parsed == HttpParseIncomplete);
-    if (Parsed != HttpParseComplete || Frame.HeaderBytes + Frame.BodyBytes != Used ||
-        !((Frame.MethodLength == 3 && !Frame.BodyBytes && RtlCompareMemory(Queue->Data, "GET", 3) == 3) ||
-          (Frame.MethodLength == 4 && RtlCompareMemory(Queue->Data, "POST", 4) == 4)) ||
+    if (Parsed != HttpParseComplete || Frame.HeaderBytes + Frame.BodyBytes != Used)
+        return;
+    Verb = HttpMethod(Queue->Data, &Frame);
+    if (Verb == HttpVerbInvalid ||
         Queue->Data[Frame.TargetOffset + Frame.TargetLength + 8] != '1' ||
         Frame.HostLength != HostLength ||
         RtlCompareMemory(Queue->Data + Frame.HostOffset, Host, HostLength) != HostLength ||
         !HttpRouteMatches(Queue->Route.Path, Queue->Route.PathLength,
                           Queue->Data + Frame.TargetOffset, Frame.TargetLength) ||
-        !HttpDeliver(Queue, &Frame, Addresses))
+        !HttpDeliver(Queue, &Frame, Addresses, Verb))
         return;
     HttpWait(Queue, &Queue->Replied, 10);
     KeAcquireSpinLock(&Queue->Lock, &Level);
