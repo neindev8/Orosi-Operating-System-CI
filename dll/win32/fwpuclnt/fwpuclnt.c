@@ -517,6 +517,24 @@ WfpCloseCursor(HANDLE Engine, DWORD Kind, HANDLE Handle)
     return WfpControl(Engine, IOCTL_WFP_ENUM_CLOSE, &Cursor, sizeof(Cursor), NULL, 0);
 }
 
+static SIZE_T
+WfpFilterStorageBytes(const WFP_IOCTL_FILTER_RESULT *Wire, ULONG Length)
+{
+    ULONG Fixed = FIELD_OFFSET(WFP_IOCTL_FILTER_RESULT, Filter) + FIELD_OFFSET(WFP_IOCTL_FILTER, Conditions);
+    SIZE_T Conditions;
+
+    /* WfpUnpackFilter refuses more conditions than the entry can carry */
+    if (Length < Fixed)
+        return 0;
+    Conditions = min(Wire->Filter.ConditionCount, (Length - Fixed) / sizeof(WFP_IOCTL_CONDITION));
+    return (Conditions * (sizeof(FWPM_FILTER_CONDITION0) + sizeof(WFP_SCRATCH)) + 7) & ~(SIZE_T)7;
+}
+
+/* The engine hands out at most WFP_ENUM_PAGE_LIMIT entries per
+ * IOCTL_WFP_ENUM_NEXT, while callers may ask for any number (0xFFFFFFFF
+ * for all of them). Fetch page after page until Requested entries arrived
+ * or a page came back short, keeping the raw entries, then decode them
+ * all into the one block the caller frees with FwpmFreeMemory0. */
 static DWORD
 WfpNextObjects(HANDLE Engine, DWORD Kind, HANDLE Handle, UINT32 Requested,
                void ***Entries, UINT32 *Count)
@@ -524,64 +542,113 @@ WfpNextObjects(HANDLE Engine, DWORD Kind, HANDLE Handle, UINT32 Requested,
     WFP_IOCTL_CURSOR Cursor = {0};
     WFP_IOCTL_PAGE *Page;
     WFP_QUERY_OBJECT *Objects;
-    void **Block;
-    DWORD Error, Size, Index, Offset;
+    ULONG *Lengths = NULL;
+    BYTE *Raw = NULL, *Data, *Storage;
+    void **Block = NULL, *Grown;
+    SIZE_T RawBytes = 0, StorageBytes = 0, Pointers, Decoded, Bytes;
+    UINT32 Received = 0, Ask, Index;
+    DWORD Error, Size, Offset, Length;
     ULONG_PTR Returned;
+    BOOL Filters = Kind == IOCTL_WFP_FILTER_GET_KEY;
 
     if (!Count || !Entries)
         return ERROR_INVALID_PARAMETER;
     *Count = 0;
     *Entries = NULL;
-    /* Fewer entries than requested is a normal answer, and callers often
-     * ask for as many as there are (0xFFFFFFFF): hand out one page at most */
-    if (Requested > WFP_ENUM_PAGE_LIMIT)
-        Requested = WFP_ENUM_PAGE_LIMIT;
+    Page = HeapAlloc(GetProcessHeap(), 0, sizeof(*Page) + min(Requested, WFP_ENUM_PAGE_LIMIT) * WFP_QUERY_MAX_BYTES);
+    if (!Page)
+        return ERROR_NOT_ENOUGH_MEMORY;
     Cursor.Kind = Kind;
     Cursor.Id = (ULONG_PTR)Handle;
-    Cursor.Requested = Requested;
-    Size = sizeof(*Page) + Requested * WFP_QUERY_MAX_BYTES;
-    Offset = (Requested * sizeof(*Block) + 7) & ~7u;
-    Block = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Offset + Requested * sizeof(*Objects) + Size +
-                      (Kind == IOCTL_WFP_FILTER_GET_KEY ? Requested * WFP_FILTER_STORAGE : 0));
-    if (!Block)
-        return ERROR_NOT_ENOUGH_MEMORY;
-    Objects = (WFP_QUERY_OBJECT *)((BYTE *)Block + Offset);
-    Page = (WFP_IOCTL_PAGE *)(Objects + Requested);
-    Error = WfpControlWithSize(Engine, IOCTL_WFP_ENUM_NEXT, &Cursor, sizeof(Cursor), Page, Size, &Returned);
-    if (Error)
-        goto Exit;
-    Error = ERROR_INVALID_DATA;
-    if (Returned < sizeof(*Page) || Returned > Size || Page->Count > Requested)
-        goto Exit;
-    Offset = sizeof(*Page);
-    for (Index = 0; Index < Page->Count; Index++)
+    do
     {
-        DWORD Length = Page->Length[Index];
-        if (Length > WFP_QUERY_MAX_BYTES || ((Length + 7) & ~7u) > Returned - Offset)
+        Ask = min(Requested - Received, WFP_ENUM_PAGE_LIMIT);
+        Cursor.Requested = Ask;
+        Size = sizeof(*Page) + Ask * WFP_QUERY_MAX_BYTES;
+        Error = WfpControlWithSize(Engine, IOCTL_WFP_ENUM_NEXT, &Cursor, sizeof(Cursor), Page, Size, &Returned);
+        if (Error)
             goto Exit;
-        if (Kind == IOCTL_WFP_FILTER_GET_KEY)
+        Error = ERROR_INVALID_DATA;
+        if (Returned < sizeof(*Page) || Returned > Size || Page->Count > Ask)
+            goto Exit;
+        Offset = sizeof(*Page);
+        for (Index = 0; Index < Page->Count; Index++)
         {
-            if (WfpUnpackFilter((WFP_IOCTL_FILTER_RESULT *)((BYTE *)Page + Offset), Length,
-                                &Objects[Index].Filter, (BYTE *)Page + Size + Index * WFP_FILTER_STORAGE))
+            Length = Page->Length[Index];
+            if (!Length || Length > WFP_QUERY_MAX_BYTES || ((Length + 7) & ~7u) > Returned - Offset)
                 goto Exit;
+            Offset += (Length + 7) & ~7u;
         }
-        else if (WfpDecodeObject(Kind, (PWFP_IOCTL_QUERY_RESULT)((BYTE *)Page + Offset),
-                                 Length, &Objects[Index]))
+        if (Offset != Returned)
+            goto Exit;
+        if (!Page->Count)
+            break;
+        Error = ERROR_NOT_ENOUGH_MEMORY;
+        Bytes = (SIZE_T)(Received + Page->Count) * sizeof(*Lengths);
+        Grown = Lengths ? HeapReAlloc(GetProcessHeap(), 0, Lengths, Bytes) : HeapAlloc(GetProcessHeap(), 0, Bytes);
+        if (!Grown)
+            goto Exit;
+        Lengths = Grown;
+        Bytes = RawBytes + (Returned - sizeof(*Page));
+        Grown = Raw ? HeapReAlloc(GetProcessHeap(), 0, Raw, Bytes) : HeapAlloc(GetProcessHeap(), 0, Bytes);
+        if (!Grown)
+            goto Exit;
+        Raw = Grown;
+        CopyMemory(Lengths + Received, Page->Length, Page->Count * sizeof(*Lengths));
+        CopyMemory(Raw + RawBytes, (BYTE *)Page + sizeof(*Page), Returned - sizeof(*Page));
+        RawBytes = Bytes;
+        Received += Page->Count;
+    } while (Received < Requested && Page->Count == Ask);
+
+    Error = ERROR_SUCCESS;
+    if (!Received)
+        goto Exit;
+    Error = ERROR_NOT_ENOUGH_MEMORY;
+    for (Index = 0, Data = Raw; Filters && Index < Received; Data += (Lengths[Index++] + 7) & ~7u)
+    {
+        Bytes = WfpFilterStorageBytes((WFP_IOCTL_FILTER_RESULT *)Data, Lengths[Index]);
+        if (Bytes > MAXSIZE_T - 16 - RawBytes - StorageBytes)
+            goto Exit;
+        StorageBytes += Bytes;
+    }
+    if (Received > (MAXSIZE_T - RawBytes - StorageBytes - 16) / (sizeof(*Block) + sizeof(*Objects)))
+        goto Exit;
+    Pointers = ((SIZE_T)Received * sizeof(*Block) + 7) & ~(SIZE_T)7;
+    Decoded = ((SIZE_T)Received * sizeof(*Objects) + 7) & ~(SIZE_T)7;
+    Block = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Pointers + Decoded + RawBytes + StorageBytes);
+    if (!Block)
+        goto Exit;
+    Objects = (WFP_QUERY_OBJECT *)((BYTE *)Block + Pointers);
+    Data = (BYTE *)Block + Pointers + Decoded;
+    Storage = Data + RawBytes;
+    CopyMemory(Data, Raw, RawBytes);
+    Error = ERROR_INVALID_DATA;
+    for (Index = 0; Index < Received; Index++)
+    {
+        Length = Lengths[Index];
+        if (Filters)
+        {
+            if (WfpUnpackFilter((WFP_IOCTL_FILTER_RESULT *)Data, Length, &Objects[Index].Filter, Storage))
+                goto Exit;
+            Storage += WfpFilterStorageBytes((WFP_IOCTL_FILTER_RESULT *)Data, Length);
+        }
+        else if (WfpDecodeObject(Kind, (PWFP_IOCTL_QUERY_RESULT)Data, Length, &Objects[Index]))
             goto Exit;
         Block[Index] = &Objects[Index];
-        Offset += (Length + 7) & ~7u;
+        Data += (Length + 7) & ~7u;
     }
-    if (Offset != Returned)
-        goto Exit;
+    *Entries = Block;
+    *Count = Received;
+    Block = NULL;
     Error = ERROR_SUCCESS;
-    if (Page->Count)
-    {
-        *Entries = Block;
-        *Count = Page->Count;
-        return ERROR_SUCCESS;
-    }
 Exit:
-    HeapFree(GetProcessHeap(), 0, Block);
+    if (Block)
+        HeapFree(GetProcessHeap(), 0, Block);
+    if (Raw)
+        HeapFree(GetProcessHeap(), 0, Raw);
+    if (Lengths)
+        HeapFree(GetProcessHeap(), 0, Lengths);
+    HeapFree(GetProcessHeap(), 0, Page);
     return Error;
 }
 
