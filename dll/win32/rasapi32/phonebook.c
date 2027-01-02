@@ -51,14 +51,12 @@ ReadBook(PHONEBOOK *Book, LPCWSTR Path, BOOL Common)
     {
         DWORD Error = GetLastError();
 
-        /* Absence means two different things here, and which one depends on who
-         * named the file. The two default books are missing on any machine with
-         * no RAS entries, so their absence IS no entries. A book the caller
-         * named is a path the caller believes in: answering "no entries" for a
-         * path that is not there hides the mistake, and RasValidateEntryName
-         * would go on to call every name free in a book it never opened, which
-         * is the answer that invites a write. */
-        if ((Error == ERROR_FILE_NOT_FOUND || Error == ERROR_PATH_NOT_FOUND) && !Path)
+        /* A book that is not there, or whose directory is not there, is an empty
+         * book, whether it is a default book or one the caller named: Windows 11
+         * 26100 answers a missing named file or directory with no entries, and
+         * RasValidateEntryName calls the name free
+         * (net/win11-26100-ras-missing-empty-pbk.txt). */
+        if (Error == ERROR_FILE_NOT_FOUND || Error == ERROR_PATH_NOT_FOUND)
             return ERROR_SUCCESS;
         return ERROR_CANNOT_OPEN_PHONEBOOK;
     }
