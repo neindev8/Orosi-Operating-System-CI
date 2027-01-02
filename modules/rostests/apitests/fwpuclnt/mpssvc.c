@@ -333,7 +333,18 @@ START_TEST(mpssvc)
        "Second local address was not parsed\n");
 
     ok(ParseRule(AddressRangeRule, &Rule) == ERROR_SUCCESS, "Failed to parse address range rule\n");
-    ok(Rule.Unsupported, "Address range rule was not marked unsupported\n");
+    ok(!Rule.Unsupported && Rule.RemoteAddressCount == 4, "Expected four IPv4 prefixes\n");
+    ok(Rule.RemoteAddresses[0].Address == 0x0A000001 && Rule.RemoteAddresses[0].Mask == 0xFFFFFFFF &&
+       Rule.RemoteAddresses[1].Address == 0x0A000002 && Rule.RemoteAddresses[1].Mask == 0xFFFFFFFE &&
+       Rule.RemoteAddresses[2].Address == 0x0A000004 && Rule.RemoteAddresses[2].Mask == 0xFFFFFFFC &&
+       Rule.RemoteAddresses[3].Address == 0x0A000008 && Rule.RemoteAddresses[3].Mask == 0xFFFFFFFE,
+       "IPv4 range coverage is incorrect\n");
+    ok(ParseRule(L"v2.10|Action=Block|Active=TRUE|Dir=In|LA4=0.0.0.0-255.255.255.255|", &Rule) == ERROR_SUCCESS &&
+       Rule.LocalAddressCount == 1 && Rule.LocalAddresses[0].Mask == 0, "Expected IPv4 /0\n");
+    ok(ParseRule(L"v2.10|Action=Block|Active=TRUE|Dir=Out|RA4=10.0.0.9-10.0.0.1|", &Rule) == ERROR_INVALID_DATA,
+       "Descending range was accepted\n");
+    ok(ParseRule(L"v2.10|Action=Block|Active=TRUE|Dir=Out|RA4=0.0.0.1-255.255.255.254|", &Rule) == ERROR_BUFFER_OVERFLOW,
+       "Excessive prefix count was accepted\n");
 
     ok(ParseRule(BadAddressRule, &Rule) == ERROR_INVALID_DATA, "Out of range address octet was accepted\n");
 

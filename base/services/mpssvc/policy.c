@@ -142,7 +142,7 @@ MpsParseIpv4AddressAndMask(
 
     for (Index = 0; Index < Length; Index++)
     {
-        if (Text[Index] == L',' || Text[Index] == L'-')
+        if (Text[Index] == L',')
         {
             *Unsupported = TRUE;
             return ERROR_SUCCESS;
@@ -195,9 +195,37 @@ MpsAddAddress(
 {
     MPS_V4_SUBNET *Addresses = Local ? Rule->LocalAddresses : Rule->RemoteAddresses;
     UINT32 *Count = Local ? &Rule->LocalAddressCount : &Rule->RemoteAddressCount;
-    UINT32 Address, Mask;
+    UINT32 Address, Mask, Last;
+    SIZE_T Dash = 0;
     BOOL Unsupported;
     DWORD Error;
+
+    while (Dash < Length && Text[Dash] != L'-')
+        Dash++;
+    if (Dash < Length)
+    {
+        if (MpsParseIpv4DottedQuad(Text, Dash, &Address) != ERROR_SUCCESS ||
+            MpsParseIpv4DottedQuad(Text + Dash + 1, Length - Dash - 1, &Last) != ERROR_SUCCESS ||
+            Address > Last)
+            return ERROR_INVALID_DATA;
+
+        for (;;)
+        {
+            if (*Count >= MPS_MAX_ADDRESSES)
+                return ERROR_BUFFER_OVERFLOW;
+            Mask = 0xFFFFFFFFU;
+            while (Mask && (Address & ~(Mask << 1)) == 0 &&
+                   (Address | ~(Mask << 1)) <= Last)
+                Mask <<= 1;
+
+            Addresses[*Count].Address = Address;
+            Addresses[*Count].Mask = Mask;
+            (*Count)++;
+            if ((Address | ~Mask) == Last)
+                return ERROR_SUCCESS;
+            Address = (Address | ~Mask) + 1;
+        }
+    }
 
     Error = MpsParseIpv4AddressAndMask(Text, Length, &Address, &Mask, &Unsupported);
     if (Error != ERROR_SUCCESS)
