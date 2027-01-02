@@ -496,3 +496,60 @@ AfdGetInformation(
 
     return Status;
 }
+
+static DWORD WINAPI LocalAcceptThread(PVOID Parameter)
+{
+    LOCAL_PEER *Peer = Parameter;
+    SOCKET Accepted;
+    char Buffer[64];
+
+    Accepted = accept(Peer->Socket, NULL, NULL);
+    if (Accepted == INVALID_SOCKET)
+        return 0;
+
+    while (recv(Accepted, Buffer, sizeof(Buffer), 0) > 0)
+        ;
+    closesocket(Accepted);
+    return 0;
+}
+
+BOOL StartLocalPeer(LOCAL_PEER *Peer, int Type)
+{
+    int Length = sizeof(Peer->Address);
+
+    ZeroMemory(Peer, sizeof(*Peer));
+    Peer->Socket = socket(AF_INET, Type, Type == SOCK_STREAM ? IPPROTO_TCP : IPPROTO_UDP);
+    if (Peer->Socket == INVALID_SOCKET)
+    {
+        trace("local peer: socket failed with %d\n", WSAGetLastError());
+        return FALSE;
+    }
+
+    Peer->Address.sin_family = AF_INET;
+    Peer->Address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    Peer->Address.sin_port = 0;
+    if (bind(Peer->Socket, (struct sockaddr *)&Peer->Address, sizeof(Peer->Address)) != 0 ||
+        getsockname(Peer->Socket, (struct sockaddr *)&Peer->Address, &Length) != 0 ||
+        (Type == SOCK_STREAM && listen(Peer->Socket, 1) != 0))
+    {
+        trace("local peer: setup failed with %d\n", WSAGetLastError());
+        closesocket(Peer->Socket);
+        Peer->Socket = INVALID_SOCKET;
+        return FALSE;
+    }
+
+    if (Type == SOCK_STREAM)
+        Peer->Thread = CreateThread(NULL, 0, LocalAcceptThread, Peer, 0, NULL);
+    return TRUE;
+}
+
+VOID StopLocalPeer(LOCAL_PEER *Peer)
+{
+    if (Peer->Socket != INVALID_SOCKET)
+        closesocket(Peer->Socket);
+    if (Peer->Thread)
+    {
+        WaitForSingleObject(Peer->Thread, 10000);
+        CloseHandle(Peer->Thread);
+    }
+}

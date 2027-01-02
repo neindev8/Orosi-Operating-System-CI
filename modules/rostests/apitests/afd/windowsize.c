@@ -11,6 +11,7 @@ static
 void
 TestTcp(void)
 {
+    LOCAL_PEER Peer;
     NTSTATUS Status;
     HANDLE SocketHandle;
     struct sockaddr_in addr;
@@ -97,10 +98,8 @@ TestTcp(void)
     Status = AfdSetInformation(SocketHandle, AFD_INFO_SEND_WINDOW_SIZE, NULL, &SendSize, NULL);
     ok(Status == STATUS_SUCCESS, "AfdSetInformation failed with %lx\n", Status);
 
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = inet_addr("8.8.8.8");
-    addr.sin_port = htons(53);
+    StartLocalPeer(&Peer, SOCK_STREAM);
+    addr = Peer.Address;
 
     Status = AfdConnect(SocketHandle, (const struct sockaddr *)&addr, sizeof(addr));
     if (Status != STATUS_SUCCESS)
@@ -170,6 +169,7 @@ TestTcp(void)
     ok(SendSize == OrigSendSize, "Invalid size: %lu %lu\n", SendSize, OrigSendSize);
 
     NtClose(SocketHandle);
+    StopLocalPeer(&Peer);
 }
 
 static
@@ -302,6 +302,12 @@ TestUdp(void)
 
 START_TEST(windowsize)
 {
+    WSADATA Data;
+
+    /* For the local peer only; the sockets under test are opened on AFD directly */
+    if (WSAStartup(MAKEWORD(2, 2), &Data) != 0)
+        trace("WSAStartup failed with %d\n", WSAGetLastError());
     TestTcp();
     TestUdp();
+    WSACleanup();
 }
