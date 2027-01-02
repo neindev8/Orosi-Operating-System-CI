@@ -164,6 +164,12 @@ FwpmCalloutDeleteByKey0(
     _In_ HANDLE engineHandle,
     _In_ const GUID *key);
 
+DWORD WINAPI FwpmFilterGetById0(HANDLE, UINT64, FWPM_FILTER0 **);
+DWORD WINAPI FwpmFilterGetByKey0(HANDLE, const GUID *, FWPM_FILTER0 **);
+DWORD WINAPI FwpmFilterCreateEnumHandle0(HANDLE, const FWPM_FILTER_ENUM_TEMPLATE0 *, HANDLE *);
+DWORD WINAPI FwpmFilterDestroyEnumHandle0(HANDLE, HANDLE);
+DWORD WINAPI FwpmFilterEnum0(HANDLE, HANDLE, UINT32, FWPM_FILTER0 ***, UINT32 *);
+
 DWORD
 WINAPI
 FwpmFilterAdd0(

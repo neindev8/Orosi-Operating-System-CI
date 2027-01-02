@@ -48,6 +48,8 @@
 #define IOCTL_WFP_BFE_READY           WFP_IOCTL_WRITE(33)
 #define IOCTL_WFP_CALLOUT_GET_KEY     WFP_IOCTL_READ(34)
 #define IOCTL_WFP_CALLOUT_GET_ID      WFP_IOCTL_READ(35)
+#define IOCTL_WFP_FILTER_GET_KEY      WFP_IOCTL_READ(36)
+#define IOCTL_WFP_FILTER_GET_ID       WFP_IOCTL_READ(37)
 
 typedef struct _WFP_IOCTL_SA_TRAFFIC
 {
@@ -149,6 +151,14 @@ typedef struct _WFP_IOCTL_FILTER
     BOOLEAN HasProvider;
     WFP_IOCTL_CONDITION Conditions[ANYSIZE_ARRAY];
 } WFP_IOCTL_FILTER, *PWFP_IOCTL_FILTER;
+
+typedef struct _WFP_IOCTL_FILTER_RESULT
+{
+    UINT64 Id;
+    ULONG FilterBytes;
+    ULONG Reserved;
+    WFP_IOCTL_FILTER Filter;
+} WFP_IOCTL_FILTER_RESULT;
 
 
 /* ---------------- M3 stage 0: enforcement mode + event ring ----------------
