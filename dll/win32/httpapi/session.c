@@ -286,7 +286,7 @@ HttpControlSync(HANDLE Queue, DWORD Code, PVOID Input, ULONG Size,
             Error = GetOverlappedResult(Queue, &Overlapped, &Bytes, TRUE) ? ERROR_SUCCESS : GetLastError();
     }
     CloseHandle(Event);
-    if (!Error && Transferred)
+    if ((!Error || Error == ERROR_MORE_DATA) && Transferred)
         *Transferred = Bytes;
     return Error;
 }
@@ -805,16 +805,23 @@ HttpReceiveHttpRequest(HANDLE Queue, HTTP_REQUEST_ID Id, ULONG Flags, HTTP_REQUE
         return ERROR_INVALID_PARAMETER;
     if (!Overlapped && !Returned)
         return ERROR_INVALID_PARAMETER;
-    if (Id || (Flags & ~HTTP_RECEIVE_REQUEST_FLAG_COPY_BODY) || Size > HTTP_QUEUE_MAX_RECEIVE)
+    if ((Flags & ~HTTP_RECEIVE_REQUEST_FLAG_COPY_BODY) || Size > HTTP_QUEUE_MAX_RECEIVE)
         return ERROR_NOT_SUPPORTED;
     Code = Flags ? IOCTL_HTTP_RECEIVE_COPY : IOCTL_HTTP_QUEUE_RECEIVE;
     Error = HttpQueueControl(Queue, IOCTL_HTTP_QUEUE_CHECK);
     if (Error)
         return Error;
     if (!Overlapped)
-        return HttpControlSync(Queue, Code, NULL, 0, Request, Size, Returned);
-    if (!DeviceIoControl(Queue, Code, NULL, 0, Request, Size, &Bytes, Overlapped))
-        return GetLastError();
+        return HttpControlSync(Queue, Code, Id ? &Id : NULL, Id ? sizeof(Id) : 0,
+                               Request, Size, Returned);
+    if (!DeviceIoControl(Queue, Code, Id ? &Id : NULL, Id ? sizeof(Id) : 0,
+                         Request, Size, &Bytes, Overlapped))
+    {
+        Error = GetLastError();
+        if (Error == ERROR_MORE_DATA && Returned)
+            *Returned = Bytes;
+        return Error;
+    }
     if (Returned)
         *Returned = Bytes;
     return ERROR_SUCCESS;

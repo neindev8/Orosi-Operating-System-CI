@@ -320,31 +320,54 @@ HttpDeliver(HTTP_QUEUE *Queue, HTTP_FRAME *Frame, SOCKADDR_IN *Addresses, HTTP_V
     HTTP_REQUEST_V1 *Base = &Request.s;
     ULONG Offset = sizeof(Request) + 2 * sizeof(SOCKADDR_IN);
     ULONG UnknownOffset = ALIGN_UP_BY(Offset + (ULONG)Frame->HeaderBytes, sizeof(PVOID));
-    ULONG UrlOffset, Size, Copied = 0;
+    ULONG UrlOffset, Size, Copied = 0, Tries;
+    ULONGLONG Id = InterlockedIncrement64(&NextId);
     PIRP Irp;
     PCHAR Output, User;
     KIRQL Level;
 
-    if (!HttpWait(Queue, &Queue->Ready, 5) || Queue->Inactive)
-        return FALSE;
-    Irp = IoCsqRemoveNextIrp(&Queue->Csq, NULL);
-    if (!Irp)
-        return FALSE;
-    RtlZeroMemory(&Request, sizeof(Request));
-    User = MmGetMdlVirtualAddress(Irp->MdlAddress);
-    HttpHeaders(Queue, Frame, &Base->Headers, User + Offset);
-    UrlOffset = UnknownOffset + Base->Headers.UnknownHeaderCount * sizeof(HTTP_UNKNOWN_HEADER);
-    Size = UrlOffset + (ULONG)(8 + Frame->HostLength + Frame->TargetLength) * sizeof(WCHAR);
-    if (MmGetMdlByteCount(Irp->MdlAddress) < Size)
+    /* A receive whose buffer is too small gets ERROR_MORE_DATA, the size it
+     * needs and this request's ID, and the request waits for a receive that
+     * asks for that ID (or for any request) with a buffer large enough. */
+    for (Tries = 0;; Tries++)
     {
-        HttpComplete(Irp, STATUS_BUFFER_TOO_SMALL, 0);
-        return FALSE;
-    }
-    Output = MmGetSystemAddressForMdlSafe(Irp->MdlAddress, NormalPagePriority);
-    if (!Output)
-    {
-        HttpComplete(Irp, STATUS_INSUFFICIENT_RESOURCES, 0);
-        return FALSE;
+        PIO_STACK_LOCATION Stack;
+        ULONGLONG Wanted = 0;
+
+        if (Tries >= 4 || !HttpWait(Queue, &Queue->Ready, 5) || Queue->Inactive)
+            return FALSE;
+        Irp = IoCsqRemoveNextIrp(&Queue->Csq, NULL);
+        if (!Irp)
+            continue;
+        Stack = IoGetCurrentIrpStackLocation(Irp);
+        if (Stack->Parameters.DeviceIoControl.InputBufferLength == sizeof(Wanted))
+            Wanted = *(ULONGLONG *)Irp->AssociatedIrp.SystemBuffer;
+        if (Wanted && Wanted != Id)
+        {
+            HttpComplete(Irp, STATUS_CONNECTION_INVALID, 0);
+            continue;
+        }
+        RtlZeroMemory(&Request, sizeof(Request));
+        User = MmGetMdlVirtualAddress(Irp->MdlAddress);
+        HttpHeaders(Queue, Frame, &Base->Headers, User + Offset);
+        UrlOffset = UnknownOffset + Base->Headers.UnknownHeaderCount * sizeof(HTTP_UNKNOWN_HEADER);
+        Size = UrlOffset + (ULONG)(8 + Frame->HostLength + Frame->TargetLength) * sizeof(WCHAR);
+        Output = MmGetSystemAddressForMdlSafe(Irp->MdlAddress, NormalPagePriority);
+        if (!Output)
+        {
+            HttpComplete(Irp, STATUS_INSUFFICIENT_RESOURCES, 0);
+            return FALSE;
+        }
+        if (MmGetMdlByteCount(Irp->MdlAddress) >= Size)
+            break;
+        if (MmGetMdlByteCount(Irp->MdlAddress) < sizeof(HTTP_REQUEST_V1))
+        {
+            HttpComplete(Irp, STATUS_BUFFER_TOO_SMALL, 0);
+            continue;
+        }
+        RtlZeroMemory(Output, sizeof(HTTP_REQUEST_V1));
+        ((HTTP_REQUEST_V1 *)Output)->RequestId = Id;
+        HttpComplete(Irp, STATUS_BUFFER_OVERFLOW, Size);
     }
     if (Base->Headers.UnknownHeaderCount)
     {
@@ -377,7 +400,7 @@ HttpDeliver(HTTP_QUEUE *Queue, HTTP_FRAME *Frame, SOCKADDR_IN *Addresses, HTTP_V
     Base->Address.pLocalAddress = (PSOCKADDR)User;
     Base->Address.pRemoteAddress = (PSOCKADDR)(User + sizeof(SOCKADDR_IN));
     User += 2 * sizeof(SOCKADDR_IN);
-    Base->ConnectionId = Base->RawConnectionId = Base->RequestId = InterlockedIncrement64(&NextId);
+    Base->ConnectionId = Base->RawConnectionId = Base->RequestId = Id;
     Base->Version.MajorVersion = Base->Version.MinorVersion = 1;
     Base->Verb = Verb;
     Base->UrlContext = Queue->Route.Context;
